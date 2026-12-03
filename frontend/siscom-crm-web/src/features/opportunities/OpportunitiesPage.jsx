@@ -38,7 +38,8 @@ const Amount = ({ o }) => (isFull(o) ? <span style={{ whiteSpace: 'nowrap', colo
 const Owner = ({ o }) => (o.owner ? <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}><Avatar name={o.owner.fullName} size={20} />{o.owner.fullName}</span> : dash);
 
 // ───── Biểu mẫu Tạo cơ hội ─────
-export function CustomerPicker({ ui, value, onPick, error, disabled }) {
+// onNew (tuỳ chọn): nơi gọi cho phép nhập khách CHƯA có trong CRM (trang "Tạo báo giá") => thêm lựa chọn "Thêm khách hàng mới" sau khi đã tìm.
+export function CustomerPicker({ ui, value, onPick, error, disabled, onNew = null }) {
   const [q, setQ] = React.useState('');
   const [found, setFound] = React.useState({ status: 'idle', items: [] });
   React.useEffect(() => {
@@ -75,6 +76,9 @@ export function CustomerPicker({ ui, value, onPick, error, disabled }) {
             </button></li>
           ))}
         </ul>
+      ) : null}
+      {onNew && found.status === 'ready' && q.trim().length >= 2 ? (
+        <div><Button size="sm" variant="ghost" icon="plus" disabled={disabled} onClick={() => onNew(q.trim())}>{'Thêm khách hàng mới: "' + q.trim() + '"'}</Button></div>
       ) : null}
     </div>
   );

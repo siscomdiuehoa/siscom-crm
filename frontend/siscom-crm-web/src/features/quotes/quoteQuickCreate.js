@@ -6,15 +6,19 @@ import { fromVersion, validateDraft } from './quotesModel.js';
 
 // Giá trị của ô "Gắn vào cơ hội" khi người dùng chọn tạo cơ hội mới.
 export const NEW_OPPORTUNITY = '__new__';
-export const EMPTY_QUICK = { customerId: '', templateId: '', itemName: '', target: '', typeId: '', projectName: '', offerScope: '' };
+// newCustomer: { name, contactName, phone } khi người dùng nhập khách CHƯA có trong CRM (khi đó không có customerId; khách được tạo lúc lưu báo giá).
+export const EMPTY_QUICK = { customerId: '', newCustomer: null, templateId: '', itemName: '', target: '', typeId: '', projectName: '', offerScope: '' };
 
 const t = (v) => String(v == null ? '' : v).trim();
 // Biểu mẫu tạo cơ hội ngầm: tiêu đề = hạng mục; KHÔNG điền giá trị dự kiến (báo giá gửi đi sẽ đồng bộ), nhu cầu, ngày chốt.
-const oppForm = (f) => ({ ...EMPTY_CREATE, customerId: f.customerId, title: t(f.itemName), typeId: f.typeId, projectName: f.projectName || '', offerScope: f.offerScope || '' });
+const oppForm = (f) => ({ ...EMPTY_CREATE, customerId: f.customerId || (f.newCustomer ? 'new' : ''), title: t(f.itemName), typeId: f.typeId, projectName: f.projectName || '', offerScope: f.offerScope || '' });
 
 export function validateQuick(form, meta) {
   const e = {};
-  if (!t(form.customerId)) e.customerId = 'Chọn khách hàng.';
+  if (form.newCustomer) {
+    const name = t(form.newCustomer.name);
+    if (!name) e.newCustomerName = 'Nhập tên công ty / khách hàng.'; else if (name.length > 200) e.newCustomerName = 'Tối đa 200 ký tự.';
+  } else if (!t(form.customerId)) e.customerId = 'Chọn khách hàng.';
   if (!t(form.templateId)) e.templateId = 'Chọn loại báo giá.';
   const item = t(form.itemName);
   if (!item) e.itemName = 'Nhập hạng mục.'; else if (item.length > 120) e.itemName = 'Tối đa 120 ký tự.';
@@ -89,7 +93,16 @@ export async function runQuickSave(ctl, quick, draft, progress = {}) {
     const target = prog.createdOpportunity ? prog.createdOpportunity.id : quick.target;
     const fieldErrors = { ...validateQuick({ ...quick, target }, meta), ...validateDraft(draft) };
     if (Object.keys(fieldErrors).length) return { ok: false, invalid: true, fieldErrors, progress: prog };
-    const r = await runQuickCreate(ctl, { ...quick, target });
+    // Khách mới: lưu vào Quản lý khách hàng TRƯỚC (cơ hội và báo giá cần khách đã có). Chỉ sau khi mọi ô đã hợp lệ; đã tạo rồi thì không tạo lại.
+    if (quick.newCustomer && !prog.createdCustomer) {
+      const nc = quick.newCustomer;
+      const c = await ctl.customers.create({ name: t(nc.name), contactName: t(nc.contactName), phone: t(nc.phone) });
+      if (c.duplicate) return { ok: false, duplicate: true, progress: prog };
+      if (!c.ok) { const fe = {}; for (const [k, v] of Object.entries(c.fieldErrors || {})) fe[k === 'name' ? 'newCustomerName' : k === 'phone' ? 'newCustomerPhone' : k] = v; return { ok: false, stage: 'customer', error: c.error || null, fieldErrors: fe, progress: prog }; }
+      prog = { ...prog, createdCustomer: c.customer };
+    }
+    const customerId = prog.createdCustomer ? prog.createdCustomer.id : quick.customerId;
+    const r = await runQuickCreate(ctl, { ...quick, newCustomer: null, customerId, target });
     if (r.duplicate) return { ok: false, duplicate: true, progress: prog };
     if (r.createdOpportunity) prog = { ...prog, createdOpportunity: r.createdOpportunity };
     if (!r.ok) return { ok: false, stage: r.stage, error: r.error, fieldErrors: r.fieldErrors || {}, progress: prog };

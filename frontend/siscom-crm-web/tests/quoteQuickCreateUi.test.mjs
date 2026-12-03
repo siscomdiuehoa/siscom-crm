@@ -11,6 +11,7 @@ const BASE = 'http://127.0.0.1:3000/api/v1';
 const ON = { VITE_CRM_API_ENABLED: 'true', VITE_CRM_API_BASE: BASE };
 const res = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 const ME = 'e-me'; const CID = '0b9f1c52-3a0e-4c3e-9d6f-0a1b2c3d4e5f';
+const CNEW = '22222222-0000-4000-8000-000000000001';
 const OID = (n) => '00000000-0000-4000-8000-00000000000' + n; const ONEW = '00000000-0000-4000-8000-0000000000ff';
 const META = { stages: [{ id: 's1', code: 'PROSPECTING', label: 'Tiếp cận', defaultProbability: 10 }], lostReasons: [],
   types: [{ id: 't-supply', code: 'SUPPLY', label: 'Cung cấp thiết bị, vật tư', requiresProject: false }, { id: 't-install', code: 'INSTALLATION', label: 'Thi công', requiresProject: true }] };
@@ -27,16 +28,19 @@ const opp = (n, over = {}) => ({ id: OID(n), code: 'CH-000' + n, title: 'Cơ h�
   type: { id: 't-supply', code: 'SUPPLY', label: 'Cung cấp thiết bị, vật tư' }, stage: { id: 's1', code: 'PROSPECTING', label: 'Tiếp cận' }, expectedAmountVnd: null, probability: 10, expectedCloseDate: null, version: 1, ...over });
 const page = (items) => res(200, { data: { items, page: 1, pageSize: 20, total: items.length, totalPages: items.length ? 1 : 0 } });
 
-const server = ({ opps = [], quoteWrite = (n, oppId) => res(201, { data: created(oppId) }), saveWrite = () => res(200, { data: created(ONEW, { version: 2 }) }) } = {}) => {
+const server = ({ opps = [], quoteWrite = (n, oppId) => res(201, { data: created(oppId) }), saveWrite = () => res(200, { data: created(ONEW, { version: 2 }) }),
+  customerWrite = (body) => res(201, { data: { id: CNEW, code: 'KH-00099', name: body.name, phone: body.phone || null, owner: { id: ME, fullName: 'Tôi' }, tags: [], version: 1 } }) } = {}) => {
   const calls = [];
   const f = async (url, init = {}) => {
     const method = init.method || 'GET'; const u = new URL(url); const p = u.pathname.replace('/api/v1', ''); const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ p, method, body });
+    if (method === 'POST' && p === '/customers') return customerWrite(body);
+    if (method === 'POST' && /^\/customers\/[^/]+\/contacts$/.test(p)) return res(201, { data: { id: 'k-new', code: 'LH-9', fullName: body.fullName, phone: body.phone || null, email: null, isPrimary: true, version: 1 } });
     if (method === 'POST' && p === '/opportunities') return res(201, { data: opp(7, { id: ONEW, code: 'CH-0077', title: body.title }) });
     if (method === 'POST' && /^\/opportunities\/[^/]+\/quotes$/.test(p)) return quoteWrite(calls.filter((c) => c.method === 'POST' && c.p === p).length, p.split('/')[2]);
     if (method === 'PUT' && /^\/quotes\/[^/]+\/versions\/1$/.test(p)) return saveWrite(calls.filter((c) => c.method === 'PUT').length);
     if (p === '/opportunities/meta') return res(200, { data: META });
-    if (p === '/customers') return res(200, { data: { items: [{ id: CID, code: 'KH-1', name: 'Công ty A', shortName: 'Cty A', version: 1 }], page: 1, pageSize: 8, total: 1, totalPages: 1 } });
+    if (p === '/customers') return res(200, { data: { items: /moi|mới/i.test(u.searchParams.get('search') || '') ? [] : [{ id: CID, code: 'KH-1', name: 'Công ty A', shortName: 'Cty A', version: 1 }], page: 1, pageSize: 8, total: 1, totalPages: 1 } });
     if (p === '/customers/' + CID + '/opportunities') return page(opps);
     if (p === '/customers/' + CID) return res(200, { data: { id: CID, code: 'KH-1', name: 'Công ty A', shortName: 'Cty A', phone: '028 1111', email: 'cty@example.test', address: 'Số 1 Đường X', owner: { id: ME, fullName: 'Tôi' }, tags: [], version: 1 } });
     if (p === '/customers/' + CID + '/contacts') return res(200, { data: { items: [{ id: 'k1', code: 'LH-1', fullName: 'Chị Bình', phone: '0900000001', email: null, isPrimary: true, version: 1 }] } });
@@ -68,7 +72,7 @@ describe('Báo giá — trang "Tạo báo giá"', () => {
   const flush = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); });
   const doAct = async (fn) => { await act(async () => { await fn(); }); await flush(); };
   const wait = async (ms) => { await act(async () => { await new Promise((r) => setTimeout(r, ms)); }); await flush(); };
-  const SALES = { 'customer.read': 'OWN', 'opportunity.read': 'OWN', 'opportunity.create': 'OWN', 'quote.read': 'OWN', 'quote.create': 'OWN' };
+  const SALES = { 'customer.read': 'OWN', 'customer.create': 'OWN', 'opportunity.read': 'OWN', 'opportunity.create': 'OWN', 'quote.read': 'OWN', 'quote.create': 'OWN' };
   async function mount(fetchImpl, perms = SALES, el = (ui) => React.createElement(QuotesPage, { ui })) {
     const ctl = createCustomerApiUi({ env: ON, fetchImpl }); const toasts = []; const nav = [];
     const ui = { customerApi: ctl, toast: (t) => toasts.push(t), navigate: (p) => nav.push(p), mobile: false, me: { employeeId: ME, permissions: perms }, can: (p) => p in perms };
@@ -172,6 +176,43 @@ describe('Báo giá — trang "Tạo báo giá"', () => {
       await chooseCustomer(n.container);
       await press(n.container, /^Đổi$/);
       assert.equal(inputByLabel(n.container, /Công ty \/ Company/).value, '', 'bỏ chọn khách => xoá phần đã tự điền');
+    } finally { await n.unmount(); }
+  });
+
+  it('khách hàng MỚI: gõ tên vào ô Khách hàng, chọn "Thêm khách hàng mới" => nhập tại chỗ; lưu báo giá thì khách được lưu vào Quản lý khách hàng (kèm người liên hệ), rồi cơ hội và báo giá', async () => {
+    const f = server(); const m = await openPage(f);
+    try {
+      await fill(m.container, /Khách hàng/, 'Công ty Mới'); await wait(300);
+      await press(m.container, /Thêm khách hàng mới/);
+      assert.equal(inputByLabel(m.container, /Tên công ty \/ khách hàng/).value, 'Công ty Mới', 'tên đã gõ được mang sang');
+      await fill(m.container, /Người liên hệ/, 'Anh Dũng'); await fill(m.container, /Điện thoại$/, '0911222333');
+      assert.match(text(m.container), /sẽ được lưu vào Quản lý khách hàng khi bạn lưu báo giá/);
+      const val = (re) => inputByLabel(m.container, re).value;
+      assert.deepEqual([val(/Khách hàng \/ Client/), val(/Công ty \/ Company/), val(/Điện thoại khách/)], ['Anh Dũng', 'Công ty Mới', '0911222333'], 'khối in trên báo giá tự điền theo khách mới');
+      await chooseType(m.container, /Cung cấp thiết bị/);
+      await fill(m.container, /Hạng mục/, 'Quạt hút mái');
+      assert.equal(f.writes().length, 0, 'chưa lưu thì chưa tạo khách');
+      await press(m.container, /^Lưu báo giá$/);
+      const w = f.writes();
+      assert.deepEqual(w.slice(0, 4).map((c) => [c.method, c.p]), [['POST', '/customers'], ['POST', '/customers/' + CNEW + '/contacts'], ['POST', '/opportunities'], ['POST', '/opportunities/' + ONEW + '/quotes']]);
+      assert.deepEqual(w[0].body, { name: 'Công ty Mới', phone: '0911222333' });
+      assert.equal(w[1].body.fullName, 'Anh Dũng');
+      assert.equal(w[2].body.customerId, CNEW);
+      assert.deepEqual(m.nav, ['/quotes/' + QID]);
+      assert.ok(m.toasts.some((t) => /KH-00099/.test(t.message || '')), 'báo mã khách vừa lưu');
+    } finally { await m.unmount(); }
+  });
+
+  it('khách hàng mới: không có quyền thêm khách => không có lựa chọn "Thêm khách hàng mới"; quay lại chọn khách có sẵn được', async () => {
+    const f = server(); const m = await openPage(f, { 'customer.read': 'OWN', 'opportunity.read': 'OWN', 'opportunity.create': 'OWN', 'quote.read': 'OWN', 'quote.create': 'OWN' });
+    try { await fill(m.container, /Khách hàng/, 'Công ty Mới'); await wait(300); assert.equal(buttonByText(m.container, /Thêm khách hàng mới/), undefined); } finally { await m.unmount(); }
+    const g = server(); const n = await openPage(g);
+    try {
+      await fill(n.container, /Khách hàng/, 'Công ty Mới'); await wait(300);
+      await press(n.container, /Thêm khách hàng mới/);
+      await press(n.container, /Chọn khách có sẵn/);
+      assert.ok(inputByLabel(n.container, /^Khách hàng/), 'ô tìm khách trở lại');
+      assert.equal(inputByLabel(n.container, /Công ty \/ Company/).value, '', 'phần tự điền theo khách mới được xoá');
     } finally { await n.unmount(); }
   });
 

@@ -188,3 +188,49 @@ describe('Trang Tạo báo giá — chọn khách là tự điền khối khách
     assert.deepEqual(clientPrefill(null, null), { clientName: '', clientCompany: '', clientPhone: '', clientEmail: '', clientAddress: '' });
   });
 });
+
+describe('Trang Tạo báo giá — khách hàng mới (chưa có trong CRM)', () => {
+  const NC = { name: '  Công ty TNHH Mới ', contactName: 'Anh Dũng', phone: '0911 222 333' };
+  const quickNew = (over = {}) => ({ ...EMPTY_QUICK, newCustomer: NC, templateId: 'tpl1', itemName: 'Quạt hút', target: NEW_OPPORTUNITY, typeId: 't-supply', ...over });
+  const createdQ = () => ({ id: 'q1', code: 'BG-0007', version: 1, opportunity: { id: 'o-new' }, versions: [] });
+  const fakes3 = ({ customer = { ok: true, customer: { id: 'c-new', code: 'KH-00099', name: 'Công ty TNHH Mới' } } } = {}) => {
+    const f = fakes({ quote: { ok: true, data: createdQ() } });
+    f.customers = { create: async (nc) => { f.calls.push(['customer', nc]); return customer; } };
+    return f;
+  };
+  const blank = () => fromVersion(draftFromTemplate(TPLX));
+
+  it('kiểm biểu mẫu: khách mới phải có tên công ty (tối đa 200 ký tự); không đòi chọn khách có sẵn', () => {
+    assert.deepEqual(validateQuick(quickNew(), META), {});
+    assert.deepEqual(validateQuick(quickNew({ newCustomer: { name: ' ', contactName: '', phone: '' } }), META), { newCustomerName: 'Nhập tên công ty / khách hàng.' });
+    assert.equal(validateQuick(quickNew({ newCustomer: { name: 'x'.repeat(201) } }), META).newCustomerName, 'Tối đa 200 ký tự.');
+  });
+  it('lưu: tạo khách hàng TRƯỚC, rồi cơ hội mới cho khách đó, rồi báo giá', async () => {
+    const f = fakes3();
+    const r = await runQuickSave(f, quickNew(), blank(), {});
+    assert.deepEqual(f.calls.map((c) => c[0]), ['customer', 'opp', 'quote']);
+    assert.deepEqual(f.calls[0][1], { name: 'Công ty TNHH Mới', contactName: 'Anh Dũng', phone: '0911 222 333' });
+    assert.equal(f.calls[1][1].customerId, 'c-new');
+    assert.equal(r.ok, true); assert.equal(r.progress.createdCustomer.code, 'KH-00099');
+  });
+  it('biểu mẫu còn lỗi (thiếu hạng mục) => KHÔNG tạo khách hàng', async () => {
+    const f = fakes3();
+    const r = await runQuickSave(f, quickNew({ itemName: '' }), blank(), {});
+    assert.equal(r.invalid, true); assert.deepEqual(f.calls, []);
+  });
+  it('tạo khách hàng lỗi (ví dụ trùng) => dừng, không tạo cơ hội / báo giá; lỗi tên hiện ở ô tên khách mới', async () => {
+    const f = fakes3({ customer: { ok: false, error: { title: 'Trùng khách hàng', message: 'x' }, fieldErrors: { name: 'Tên đã có' } } });
+    const r = await runQuickSave(f, quickNew(), blank(), {});
+    assert.deepEqual(f.calls.map((c) => c[0]), ['customer']);
+    assert.equal(r.stage, 'customer'); assert.equal(r.error.title, 'Trùng khách hàng'); assert.equal(r.fieldErrors.newCustomerName, 'Tên đã có');
+  });
+  it('khách đã tạo nhưng bước sau lỗi => lần bấm lại KHÔNG tạo khách thứ hai', async () => {
+    const f = fakes3(); f.opps.create = async (x) => { f.calls.push(['opp', x]); return { ok: false, error: { title: 'Lỗi máy chủ', message: 'x' }, fieldErrors: {} }; };
+    const r = await runQuickSave(f, quickNew(), blank(), {});
+    assert.equal(r.stage, 'opportunity'); assert.equal(r.progress.createdCustomer.id, 'c-new');
+    const g = fakes3();
+    const r2 = await runQuickSave(g, quickNew(), blank(), r.progress);
+    assert.deepEqual(g.calls.map((c) => c[0]), ['opp', 'quote']);
+    assert.equal(g.calls[0][1].customerId, 'c-new'); assert.equal(r2.ok, true);
+  });
+});

@@ -139,19 +139,19 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
         <h3 style={{ margin: 0, font: 'var(--type-h4, var(--type-body))', fontWeight: 600 }}>Khách hàng</h3>
         {autoFillNote ? <div role="note" style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{autoFillNote}</div> : null}
         <div style={grid}>
-          <Input label="Khách hàng / Client" maxLength={200} value={f.clientName} onChange={setHead('clientName')} disabled={busy} />
-          <Input label="Công ty / Company" maxLength={200} value={f.clientCompany} onChange={setHead('clientCompany')} disabled={busy} />
-          <Input label="Dự án / Project" maxLength={200} value={f.projectName} onChange={setHead('projectName')} disabled={busy} />
-          <Input label="Điện thoại khách" maxLength={30} value={f.clientPhone} onChange={setHead('clientPhone')} disabled={busy} />
-          <Input label="Email khách" maxLength={254} value={f.clientEmail} onChange={setHead('clientEmail')} disabled={busy} />
-          <Input label="Địa chỉ / Address" maxLength={500} value={f.clientAddress} onChange={setHead('clientAddress')} disabled={busy} />
+          <Input label="Khách hàng / Client" autoComplete="off" maxLength={200} value={f.clientName} onChange={setHead('clientName')} disabled={busy} />
+          <Input label="Công ty / Company" autoComplete="off" maxLength={200} value={f.clientCompany} onChange={setHead('clientCompany')} disabled={busy} />
+          <Input label="Dự án / Project" autoComplete="off" maxLength={200} value={f.projectName} onChange={setHead('projectName')} disabled={busy} />
+          <Input label="Điện thoại khách" autoComplete="off" maxLength={30} value={f.clientPhone} onChange={setHead('clientPhone')} disabled={busy} />
+          <Input label="Email khách" autoComplete="off" maxLength={254} value={f.clientEmail} onChange={setHead('clientEmail')} disabled={busy} />
+          <Input label="Địa chỉ / Address" autoComplete="off" maxLength={500} value={f.clientAddress} onChange={setHead('clientAddress')} disabled={busy} />
         </div>
         <h3 style={{ margin: '4px 0 0', font: 'var(--type-h4, var(--type-body))', fontWeight: 600 }}>Người báo giá</h3>
         <div style={grid}>
-          <Input label="Báo giá bởi" required={!submit} maxLength={200} value={f.quoterName} onChange={setHead('quoterName')} error={errs.quoterName} disabled={busy} />
-          <Input label="Chức vụ" maxLength={120} value={f.quoterTitle} onChange={setHead('quoterTitle')} disabled={busy} />
-          <Input label="Điện thoại người báo giá" maxLength={30} value={f.quoterPhone} onChange={setHead('quoterPhone')} disabled={busy} />
-          <Input label="Email người báo giá" maxLength={254} value={f.quoterEmail} onChange={setHead('quoterEmail')} disabled={busy} />
+          <Input label="Báo giá bởi" autoComplete="off" required={!submit} maxLength={200} value={f.quoterName} onChange={setHead('quoterName')} error={errs.quoterName} disabled={busy} />
+          <Input label="Chức vụ" autoComplete="off" maxLength={120} value={f.quoterTitle} onChange={setHead('quoterTitle')} disabled={busy} />
+          <Input label="Điện thoại người báo giá" autoComplete="off" maxLength={30} value={f.quoterPhone} onChange={setHead('quoterPhone')} disabled={busy} />
+          <Input label="Email người báo giá" autoComplete="off" maxLength={254} value={f.quoterEmail} onChange={setHead('quoterEmail')} disabled={busy} />
           <Input label="Ngày báo giá" type="date" value={f.quoteDate} onChange={setHead('quoteDate')} error={errs.quoteDate} disabled={busy} />
           <Input label="Hiệu lực đến" type="date" value={f.validUntil} onChange={setHead('validUntil')} error={errs.validUntil} disabled={busy} />
         </div>
