@@ -4,7 +4,8 @@ import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { STATUS_META, statusLabel, moneyVN, dateVN, isCloseOverdue, canCreate, customerLacksOwner, CUSTOMER_NO_OWNER_MESSAGE } from './opportunitiesModel.js';
 import { scopeOfUi } from './OpportunityActions.jsx';
 import { CreateDialog } from './OpportunitiesPage.jsx';
-import { QuickCreateDialog, mayQuickCreate } from '../quotes/QuickCreateDialog.jsx';
+import { mayQuickCreate } from '../quotes/QuoteNewPage.jsx';
+import { setCustomerPreset } from '../quotes/quoteQuickCreate.js';
 
 // Sales S11: tab "Cơ hội" trong chi tiết khách hàng (§8.4) — GET /customers/:id/opportunities. Máy chủ lọc theo phạm vi của người xem
 // (chỉ cơ hội người đó thấy được; không phải mọi cơ hội của khách). Giá trị trống hiển thị "Chưa rõ". Tạo cơ hội mở biểu mẫu với khách chọn sẵn.
@@ -12,7 +13,8 @@ export function CustomerOpportunitiesPanel({ ui, customer }) {
   const opps = ui.customerApi.opportunities;
   const [l, setL] = React.useState({ status: 'loading', items: [], page: 0, total: 0, totalPages: 0, error: null, more: 'idle', moreError: null });
   const [creating, setCreating] = React.useState(false);
-  const [quoting, setQuoting] = React.useState(false);   // "Tạo báo giá" một bước với khách này chọn sẵn (QUOTES_DESIGN mục 27)
+  // "Tạo báo giá": mở trang lập báo giá với khách này chọn sẵn (QUOTES_DESIGN mục 27).
+  const quoteNow = () => { setCustomerPreset({ id: customer.id, code: customer.code, name: customer.short || customer.name }); ui.navigate('/quotes/new'); };
   const seq = React.useRef(0);
   const load = React.useCallback(() => {
     const my = ++seq.current;
@@ -39,7 +41,7 @@ export function CustomerOpportunitiesPanel({ ui, customer }) {
     <section className="sg-card sg-solid" style={{ padding: ui.mobile ? '12px 14px' : '16px 20px', display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <span style={{ flex: 1, minWidth: 0, font: 'var(--type-sm)', color: 'var(--text-3)' }}>{l.status === 'ready' && l.items.length ? l.items.length + ' / ' + l.total + ' cơ hội trong phạm vi của bạn' : 'Cơ hội kinh doanh của khách hàng này'}</span>
-        {mayQuickCreate(ui) ? <Button size="sm" variant="secondary" icon="file-plus" onClick={() => setQuoting(true)}>Tạo báo giá</Button> : null}
+        {mayQuickCreate(ui) ? <Button size="sm" variant="secondary" icon="file-plus" onClick={quoteNow}>Tạo báo giá</Button> : null}
         {createBtn}
       </div>
       {noOwner ? <p role="note" style={{ margin: 0, font: 'var(--type-sm)', color: 'var(--warning-text)' }}>{CUSTOMER_NO_OWNER_MESSAGE}</p> : null}
@@ -70,7 +72,6 @@ export function CustomerOpportunitiesPanel({ ui, customer }) {
       {l.more === 'error' && l.moreError ? <ApiErrorBox error={l.moreError} /> : null}
       {l.status === 'ready' && l.page < l.totalPages ? <div style={{ display: 'flex', justifyContent: 'center' }}><Button variant="secondary" size="sm" loading={l.more === 'loading'} onClick={loadMore}>Tải thêm</Button></div> : null}
       {creating ? <CreateDialog ui={ui} customer={customer} onClose={() => setCreating(false)} /> : null}
-      {quoting ? <QuickCreateDialog ui={ui} customer={{ id: customer.id, code: customer.code, name: customer.short || customer.name }} onClose={() => setQuoting(false)} /> : null}
     </section>
   );
 }

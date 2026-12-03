@@ -87,3 +87,89 @@ describe('Tạo báo giá một bước — điều phối', () => {
     assert.deepEqual(await runQuickCreate(f, form()), { ok: false, duplicate: true });
   });
 });
+
+// ───── Trang "Tạo báo giá" (#/quotes/new): soạn ngay trên một trang, lưu một lần ─────
+import { draftFromTemplate, mergeDraft, runQuickSave } from '../src/features/quotes/quoteQuickCreate.js';
+import { fromVersion, emptyLine } from '../src/features/quotes/quotesModel.js';
+
+const TPLX = { id: 'tpl1', name: 'Ống gió vải', title: 'BẢNG BÁO GIÁ', intro: 'Kính gửi Quý khách', defaultTerms: 'Giá chưa gồm vận chuyển', defaultValidDays: 15, defaultVat: 8, vatMode: 'QUOTE', columns: [{ key: 'dk', label: 'Đường kính', unit: 'mm' }] };
+// Bản nháp v1 máy chủ trả về sau khi tạo báo giá: đã điền sẵn khách, người báo giá, ngày, điều khoản.
+const serverVersion = () => ({ versionNo: 1, status: 'DRAFT', vatMode: 'QUOTE', costVisible: true, columns: TPLX.columns, quoteDate: '2026-12-03', validUntil: '2026-12-18', projectName: null,
+  client: { name: 'Chị Bình', contact: null, company: 'Công ty A', phone: '0900000001', email: null, address: 'Số 1 Đường X' }, quoter: { name: 'Nguyễn Văn Soạn', title: 'Kỹ sư bán hàng', phone: '0900000002', email: 'soan@example.test' },
+  intro: 'Kính gửi Quý khách', terms: 'Giá chưa gồm vận chuyển', paymentInfo: 'STK 000111', note: null, lines: [] });
+const itemLine = (over = {}) => ({ ...emptyLine('ITEM'), description: 'Ống gió D400', unit: 'm', quantity: '10', unitPriceVnd: '450000', ...over });
+
+describe('Trang Tạo báo giá — bản nháp tại chỗ', () => {
+  it('bản nháp dựng từ loại báo giá: đúng cột riêng và cách tính VAT; câu chào, điều khoản của loại hiện sẵn; người lập thấy ô giá vốn; chưa có dòng', () => {
+    const v = draftFromTemplate(TPLX);
+    assert.deepEqual([v.status, v.vatMode, v.costVisible, v.columns, v.intro, v.terms, v.lines], ['DRAFT', 'QUOTE', true, TPLX.columns, 'Kính gửi Quý khách', 'Giá chưa gồm vận chuyển', []]);
+    const f = fromVersion(v);
+    assert.deepEqual([f.clientName, f.quoterName, f.quoteDate, f.validUntil, f.vatPercent], ['', '', '', '', null]);
+  });
+  it('gộp: ô người dùng để trống lấy giá trị máy chủ điền sẵn; ô đã gõ, dòng hàng và VAT giữ của người dùng', () => {
+    const user = { ...fromVersion(draftFromTemplate(TPLX)), clientName: 'Anh Cường', terms: 'Thanh toán 50 %', vatPercent: 8, lines: [itemLine()] };
+    const m = mergeDraft(fromVersion(serverVersion()), user);
+    assert.deepEqual([m.clientName, m.clientCompany, m.clientPhone, m.quoterName, m.quoteDate, m.validUntil, m.terms, m.intro, m.paymentInfo, m.vatPercent, m.lines.length, m.costVisible],
+      ['Anh Cường', 'Công ty A', '0900000001', 'Nguyễn Văn Soạn', '2026-12-03', '2026-12-18', 'Thanh toán 50 %', 'Kính gửi Quý khách', 'STK 000111', 8, 1, true]);
+  });
+});
+
+describe('Trang Tạo báo giá — lưu một lần', () => {
+  const QUICK = () => form();
+  const created = () => ({ id: 'q1', code: 'BG-0007', version: 1, opportunity: { id: 'o-new' }, versions: [serverVersion()] });
+  const fakes2 = ({ quote = { ok: true, data: created() }, save = { ok: true, data: { ...created(), version: 2 } } } = {}) => {
+    const f = fakes({ quote });
+    f.quotes.save = async (q, no, body) => { f.calls.push(['save', q.id, no, body]); return save; };
+    return f;
+  };
+  const draft = (over = {}) => ({ ...fromVersion(draftFromTemplate(TPLX)), vatPercent: 8, lines: [itemLine()], ...over });
+
+  it('dòng hàng còn lỗi => báo lỗi tại ô, KHÔNG tạo cơ hội hay báo giá', async () => {
+    const f = fakes2();
+    const r = await runQuickSave(f, QUICK(), draft({ lines: [itemLine({ quantity: '' })] }), {});
+    assert.equal(r.ok, false); assert.equal(r.invalid, true); assert.ok(r.fieldErrors['lines[0].quantity']);
+    assert.deepEqual(f.calls, []);
+  });
+  it('lưu thành công: tạo cơ hội, tạo báo giá, rồi lưu nội dung đã gộp vào bản nháp v1', async () => {
+    const f = fakes2();
+    const r = await runQuickSave(f, QUICK(), draft({ clientName: 'Anh Cường' }), {});
+    assert.deepEqual(f.calls.map((c) => c[0]), ['opp', 'quote', 'save']);
+    const [, qid, no, body] = f.calls[2];
+    assert.deepEqual([qid, no, body.clientName, body.clientCompany, body.quoterName, body.vatPercent, body.lines.length], ['q1', 1, 'Anh Cường', 'Công ty A', 'Nguyễn Văn Soạn', 8, 1]);
+    assert.equal(r.ok, true); assert.equal(r.data.id, 'q1');
+  });
+  it('không gõ gì thêm (không dòng hàng, không sửa ô nào) => chỉ tạo, không gọi lưu', async () => {
+    const f = fakes2();
+    const r = await runQuickSave(f, QUICK(), fromVersion(draftFromTemplate(TPLX)), {});
+    assert.deepEqual(f.calls.map((c) => c[0]), ['opp', 'quote']);
+    assert.equal(r.ok, true);
+  });
+  it('đã tạo báo giá nhưng lưu nội dung lỗi => trả tiến độ; lần bấm sau CHỈ lưu, không tạo lại cơ hội / báo giá', async () => {
+    const f = fakes2({ save: { ok: false, error: { title: 'Lỗi máy chủ', message: 'x' }, fieldErrors: {} } });
+    const r = await runQuickSave(f, QUICK(), draft(), {});
+    assert.equal(r.ok, false); assert.equal(r.stage, 'save'); assert.equal(r.progress.quote.id, 'q1'); assert.equal(r.progress.createdOpportunity.id, 'o-new');
+    const g = fakes2();
+    const r2 = await runQuickSave(g, QUICK(), draft(), r.progress);
+    assert.deepEqual(g.calls.map((c) => c[0]), ['save']);
+    assert.equal(r2.ok, true);
+  });
+  it('tạo cơ hội xong nhưng tạo báo giá lỗi => tiến độ giữ cơ hội; lần sau không tạo cơ hội thứ hai', async () => {
+    const f = fakes2({ quote: { ok: false, error: { title: 'Không có quyền', message: 'x' }, fieldErrors: {} } });
+    const r = await runQuickSave(f, QUICK(), draft(), {});
+    assert.equal(r.stage, 'quote'); assert.equal(r.progress.createdOpportunity.id, 'o-new'); assert.equal(r.progress.quote, undefined);
+    const g = fakes2();
+    await runQuickSave(g, QUICK(), draft(), r.progress);
+    assert.deepEqual(g.calls.map((c) => c[0]), ['quote', 'save']);
+    assert.equal(g.calls[0][1], 'o-new');
+  });
+});
+
+import { parseQuotesRoute } from '../src/features/quotes/quotesModel.js';
+describe('Trang Tạo báo giá — địa chỉ', () => {
+  it('#/quotes/new là trang tạo; các địa chỉ báo giá khác không đổi', () => {
+    assert.deepEqual(parseQuotesRoute(['quotes', 'new']), { page: 'quotes', create: true });
+    assert.deepEqual(parseQuotesRoute(['quotes']), { page: 'quotes' });
+    assert.deepEqual(parseQuotesRoute(['quotes', 'abc']), { page: 'quotes', id: 'abc' });
+    assert.deepEqual(parseQuotesRoute(['quotes', 'abc', 'print', '2']), { page: 'quotes', id: 'abc', print: '2' });
+  });
+});

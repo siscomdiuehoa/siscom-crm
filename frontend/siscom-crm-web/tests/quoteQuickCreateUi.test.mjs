@@ -1,5 +1,5 @@
 // Run: node --test tests/quoteQuickCreateUi.test.mjs   (cũng chạy trong CI qua import ở tests/quoteQuickCreate.test.mjs — không đổi danh sách tệp của CI)
-// Báo giá — nút "Tạo báo giá" một bước (docs/QUOTES_DESIGN.md mục 27) trên trang Báo giá: hộp thoại chọn khách + loại + hạng mục; máy chủ giả
+// Báo giá — trang "Tạo báo giá" (#/quotes/new; docs/QUOTES_DESIGN.md mục 27): MỘT trang chọn khách + loại + hạng mục và nhập dòng hàng, lưu một lần; máy chủ giả
 // trả đúng hình dạng của backend (khách hàng, cơ hội của khách, danh mục cơ hội, loại báo giá).
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,18 +14,27 @@ const ME = 'e-me'; const CID = '0b9f1c52-3a0e-4c3e-9d6f-0a1b2c3d4e5f';
 const OID = (n) => '00000000-0000-4000-8000-00000000000' + n; const ONEW = '00000000-0000-4000-8000-0000000000ff';
 const META = { stages: [{ id: 's1', code: 'PROSPECTING', label: 'Tiếp cận', defaultProbability: 10 }], lostReasons: [],
   types: [{ id: 't-supply', code: 'SUPPLY', label: 'Cung cấp thiết bị, vật tư', requiresProject: false }, { id: 't-install', code: 'INSTALLATION', label: 'Thi công', requiresProject: true }] };
-const TPL = [{ id: 't-gio', code: 'ong-gio', name: 'Ống gió vải', isActive: true }, { id: 't-gas', code: 'gas', name: 'Gas lạnh', isActive: true }];
+const tplOf = (id, code, name, over = {}) => ({ id, code, name, title: 'BẢNG BÁO GIÁ', intro: 'Kính gửi Quý khách', defaultTerms: 'Giá chưa gồm vận chuyển', defaultValidDays: 15, defaultVat: 8, vatMode: 'QUOTE', columns: [], isActive: true, sortOrder: 1, version: 1, ...over });
+const TPL = [tplOf('t-gio', 'ong-gio', 'Ống gió vải', { columns: [{ key: 'dk', label: 'Đường kính', unit: 'mm' }] }), tplOf('t-gas', 'gas', 'Gas lạnh')];
+const QID = '11111111-0000-4000-8000-000000000001';
+// Báo giá máy chủ trả về sau khi tạo: bản nháp v1 đã điền sẵn khách, người báo giá, ngày, điều khoản.
+const created = (oppId, over = {}) => ({ id: QID, code: 'BG-0009', itemName: 'x', version: 1, isPrimary: false, opportunity: { id: oppId, code: 'CH-0077', title: 'x', status: 'OPEN', ownerId: ME }, customer: { id: CID, code: 'KH-1', name: 'Công ty A' },
+  can: { update: true, send: true, decide: true, delete: true, export: true },
+  versions: [{ versionNo: 1, status: 'DRAFT', state: 'DRAFT', vatMode: 'QUOTE', costVisible: true, columns: [{ key: 'dk', label: 'Đường kính', unit: 'mm' }], quoteDate: '2026-12-03', validUntil: '2026-12-18', projectName: null,
+    client: { name: 'Chị Bình', contact: null, company: 'Công ty A', phone: '0900000001', email: null, address: null }, quoter: { name: 'Nguyễn Văn Soạn', title: null, phone: null, email: 'soan@example.test' },
+    intro: 'Kính gửi Quý khách', terms: 'Giá chưa gồm vận chuyển', paymentInfo: 'STK 000111', note: null, lines: [] }], ...over });
 const opp = (n, over = {}) => ({ id: OID(n), code: 'CH-000' + n, title: 'Cơ hội số ' + n, status: 'OPEN', access: 'FULL', owner: { id: ME, code: 'NV-1', fullName: 'Tôi' }, customer: { id: CID, code: 'KH-1', name: 'Công ty A' },
   type: { id: 't-supply', code: 'SUPPLY', label: 'Cung cấp thiết bị, vật tư' }, stage: { id: 's1', code: 'PROSPECTING', label: 'Tiếp cận' }, expectedAmountVnd: null, probability: 10, expectedCloseDate: null, version: 1, ...over });
 const page = (items) => res(200, { data: { items, page: 1, pageSize: 20, total: items.length, totalPages: items.length ? 1 : 0 } });
 
-const server = ({ opps = [], quoteWrite = () => res(201, { data: { id: 'q1', code: 'BG-0009' } }) } = {}) => {
+const server = ({ opps = [], quoteWrite = (n, oppId) => res(201, { data: created(oppId) }), saveWrite = () => res(200, { data: created(ONEW, { version: 2 }) }) } = {}) => {
   const calls = [];
   const f = async (url, init = {}) => {
     const method = init.method || 'GET'; const u = new URL(url); const p = u.pathname.replace('/api/v1', ''); const body = init.body ? JSON.parse(init.body) : null;
     calls.push({ p, method, body });
     if (method === 'POST' && p === '/opportunities') return res(201, { data: opp(7, { id: ONEW, code: 'CH-0077', title: body.title }) });
-    if (method === 'POST' && /^\/opportunities\/[^/]+\/quotes$/.test(p)) return quoteWrite(calls.filter((c) => c.method === 'POST' && c.p === p).length);
+    if (method === 'POST' && /^\/opportunities\/[^/]+\/quotes$/.test(p)) return quoteWrite(calls.filter((c) => c.method === 'POST' && c.p === p).length, p.split('/')[2]);
+    if (method === 'PUT' && /^\/quotes\/[^/]+\/versions\/1$/.test(p)) return saveWrite(calls.filter((c) => c.method === 'PUT').length);
     if (p === '/opportunities/meta') return res(200, { data: META });
     if (p === '/customers') return res(200, { data: { items: [{ id: CID, code: 'KH-1', name: 'Công ty A', shortName: 'Cty A', version: 1 }], page: 1, pageSize: 8, total: 1, totalPages: 1 } });
     if (p === '/customers/' + CID + '/opportunities') return page(opps);
@@ -37,9 +46,9 @@ const server = ({ opps = [], quoteWrite = () => res(201, { data: { id: 'q1', cod
   return f;
 };
 
-let vite; let dom; let ownDom = false; let createCustomerApiUi; let QuotesPage; let CustomerOpportunitiesPanel; let createRoot; let act;
+let vite; let dom; let ownDom = false; let createCustomerApiUi; let QuotesPage; let QuoteNewPage; let QuoteNewRoute; let CustomerOpportunitiesPanel; let createRoot; let act;
 const doc = () => globalThis.document;
-describe('Báo giá — nút "Tạo báo giá" một bước', () => {
+describe('Báo giá — trang "Tạo báo giá"', () => {
   before(async () => {
     if (!globalThis.document) { dom = installDom(); ownDom = true; }
     if (typeof doc().querySelectorAll !== 'function') doc().querySelectorAll = () => []; // React tìm các radio cùng `name` qua gốc tài liệu; miniDom không có
@@ -48,6 +57,7 @@ describe('Báo giá — nút "Tạo báo giá" một bước', () => {
     ({ createCustomerApiUi } = await vite.ssrLoadModule('/src/features/customers/customerApiUi.js'));
     ({ QuotesPage } = await vite.ssrLoadModule('/src/features/quotes/QuotesPage.jsx'));
     ({ CustomerOpportunitiesPanel } = await vite.ssrLoadModule('/src/features/opportunities/CustomerOpportunities.jsx'));
+    ({ QuoteNewPage, QuoteNewRoute } = await vite.ssrLoadModule('/src/features/quotes/QuoteNewPage.jsx'));
     ({ createRoot } = await import('react-dom/client'));
     ({ act } = await import('react'));
   });
@@ -74,107 +84,158 @@ describe('Báo giá — nút "Tạo báo giá" một bước', () => {
     await doAct(() => click(o));
   }
   const chooseType = async (d, re) => { const lab = byTag(d, 'label').find((l) => re.test(text(l)) && byTag(l, 'input').some((i) => i.attributes.type === 'radio')); assert.ok(lab, 'có loại cơ hội ' + re); const input = byTag(lab, 'input')[0]; input.checked = true; await doAct(() => click(input)); };
-  async function openDialog(f, perms) {
-    const m = await mount(f, perms);
-    await press(m.container, /^Tạo báo giá$/);
-    const d = modal(m.container); assert.ok(d, 'hộp thoại mở');
-    return { m, d };
-  }
+  const newPage = (ui) => React.createElement(QuoteNewPage, { ui });
+  const openPage = (f, perms) => mount(f, perms, newPage);
   async function chooseCustomer(d) {
     await fill(d, /Khách hàng/, 'Cô'); await wait(300);
-    const o = findAll(d, (e) => e.attributes.role === 'option')[0]; assert.ok(o, 'có khách tìm thấy');
+    const o = findAll(d, (e) => e.attributes.role === 'option' && /KH-1/.test(text(e)))[0]; assert.ok(o, 'có khách tìm thấy');
     await doAct(() => click(o)); await flush();
   }
 
-  it('trang Báo giá: có nút "Tạo báo giá" khi có quyền quote.create; không có quyền => không có nút', async () => {
+  const lineInput = (root, re) => findAll(root, (e) => (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA') && re.test(e.attributes['aria-label'] || ''))[0];
+  const typeLine = async (root, re, value) => { const el = lineInput(root, re); assert.ok(el, 'có ô ' + re); await doAct(() => type(el, value)); };
+  const addItem = async (root) => {
+    await press(root, /^Thêm dòng hàng$/);
+    await typeLine(root, /^Dòng 1: Nội dung$/, 'Ống gió D400'); await typeLine(root, /^Dòng 1: ĐVT$/, 'm');
+    await typeLine(root, /^Dòng 1: Số lượng$/, '10'); await typeLine(root, /^Dòng 1: Đơn giá$/, '450000');
+    await pickField(root, /VAT cho cả báo giá/, /VAT 8/);
+  };
+
+  it('trang Báo giá: nút "Tạo báo giá" mở TRANG #/quotes/new (không mở hộp thoại); không có quyền quote.create => không có nút', async () => {
     const a = await mount(server());
-    try { assert.ok(buttonByText(a.container, /^Tạo báo giá$/)); } finally { await a.unmount(); }
+    try { await press(a.container, /^Tạo báo giá$/); assert.deepEqual(a.nav, ['/quotes/new']); assert.equal(modal(a.container), undefined, 'không có hộp thoại'); } finally { await a.unmount(); }
     const b = await mount(server(), { 'quote.read': 'ALL' });
     try { assert.equal(buttonByText(b.container, /^Tạo báo giá$/), undefined); } finally { await b.unmount(); }
   });
 
-  it('khách chưa có cơ hội đang mở: tạo cơ hội ngầm (tiêu đề = hạng mục, không gửi giá trị) rồi lập báo giá và mở màn hình soạn', async () => {
-    const f = server(); const { m, d } = await openDialog(f);
+  it('mở trang là thấy ngay đủ biểu mẫu với loại báo giá đầu tiên chọn sẵn: khối khách hàng, dòng hàng (cột riêng của loại), điều khoản của loại; đổi loại => cột riêng đổi theo', async () => {
+    const f = server(); const m = await openPage(f);
     try {
-      await chooseCustomer(d);
-      assert.match(text(d), /Cơ hội mới sẽ được tạo/);
-      await chooseType(d, /Cung cấp thiết bị/);
-      await pickField(d, /Loại báo giá/, /Ống gió vải/);
-      await fill(d, /Hạng mục/, 'Ống gió vải xưởng A');
-      await press(d, /^Tạo báo giá$/);
-      assert.deepEqual(f.writes().map((c) => [c.method, c.p, c.body]), [
-        ['POST', '/opportunities', { customerId: CID, title: 'Ống gió vải xưởng A', typeId: 't-supply', isProjectLinked: false }],
-        ['POST', '/opportunities/' + ONEW + '/quotes', { templateId: 't-gio', itemName: 'Ống gió vải xưởng A' }],
-      ]);
-      assert.deepEqual(m.nav, ['/quotes/q1']);
+      assert.doesNotMatch(text(m.container), /Chọn loại báo giá để bắt đầu nhập/);
+      await press(m.container, /^Thêm dòng hàng$/);
+      const t = text(m.container);
+      for (const s of ['Khách hàng / Client', 'Người báo giá', 'Dòng hàng (1 / 300)', 'Đường kính (mm)', 'Câu chào', 'Thông tin tài khoản']) assert.ok(t.includes(s), 'có ' + s);
+      assert.equal(inputByLabel(m.container, /Điều khoản/).value, 'Giá chưa gồm vận chuyển');
+      assert.ok(buttonByText(m.container, /^Lưu báo giá$/));
+      await pickField(m.container, /Loại báo giá/, /Gas lạnh/);
+      await press(m.container, /^Thêm dòng hàng$/);
+      assert.doesNotMatch(text(m.container), /Đường kính/, 'loại khác => không còn cột riêng của loại cũ');
+      assert.ok(text(m.container).includes('Dòng hàng (1 / 300)'), 'đổi loại dựng lại bảng dòng hàng');
+      assert.equal(f.writes().length, 0, 'chưa lưu thì chưa ghi gì lên máy chủ');
+    } finally { await m.unmount(); }
+  });
+
+  it('khách chưa có cơ hội mở: lưu một lần => tạo cơ hội (tiêu đề = hạng mục), tạo báo giá, lưu dòng hàng đã nhập, mở báo giá vừa tạo', async () => {
+    const f = server(); const m = await openPage(f);
+    try {
+      await chooseCustomer(m.container);
+      assert.match(text(m.container), /Cơ hội mới sẽ được tạo/);
+      await chooseType(m.container, /Cung cấp thiết bị/);
+      await pickField(m.container, /Loại báo giá/, /Ống gió vải/);
+      await fill(m.container, /Hạng mục/, 'Ống gió vải xưởng A');
+      await fill(m.container, /Khách hàng \/ Client/, 'Anh Cường');
+      await addItem(m.container);
+      assert.match(text(m.container), /4\.500\.000/, 'tạm tính ngay trên trang');
+      await press(m.container, /^Lưu báo giá$/);
+      const w = f.writes();
+      assert.deepEqual(w.map((c) => [c.method, c.p]), [['POST', '/opportunities'], ['POST', '/opportunities/' + ONEW + '/quotes'], ['PUT', '/quotes/' + QID + '/versions/1']]);
+      assert.deepEqual(w[0].body, { customerId: CID, title: 'Ống gió vải xưởng A', typeId: 't-supply', isProjectLinked: false });
+      assert.deepEqual(w[1].body, { templateId: 't-gio', itemName: 'Ống gió vải xưởng A' });
+      const b = w[2].body;
+      assert.deepEqual([b.version, b.vatPercent, b.clientName, b.clientCompany, b.quoterName, b.quoteDate, b.terms], [1, 8, 'Anh Cường', 'Công ty A', 'Nguyễn Văn Soạn', '2026-12-03', 'Giá chưa gồm vận chuyển']);
+      assert.deepEqual(b.lines, [{ kind: 'ITEM', description: 'Ống gió D400', unit: 'm', quantity: '10', unitPriceVnd: '450000', costPriceVnd: null }]);
+      assert.deepEqual(m.nav, ['/quotes/' + QID]);
       assert.ok(m.toasts.some((t) => /BG-0009/.test(t.message || '')));
-      assert.equal(modal(m.container), undefined, 'hộp thoại đóng');
     } finally { await m.unmount(); }
   });
 
-  it('thiếu ô bắt buộc => báo lỗi tại ô, KHÔNG gọi máy chủ', async () => {
-    const f = server(); const { m, d } = await openDialog(f);
+  it('thiếu khách / hạng mục hoặc dòng hàng còn lỗi => báo lỗi tại ô, KHÔNG ghi gì lên máy chủ', async () => {
+    const f = server(); const m = await openPage(f);
     try {
-      await press(d, /^Tạo báo giá$/);
+      await pickField(m.container, /Loại báo giá/, /Gas lạnh/);
+      await press(m.container, /^Thêm dòng hàng$/);
+      await press(m.container, /^Lưu báo giá$/);
       assert.equal(f.writes().length, 0);
-      const t = text(d);
-      for (const s of ['Chọn khách hàng.', 'Chọn loại báo giá.', 'Nhập hạng mục.']) assert.ok(t.includes(s), 'có ' + s);
+      const t = text(m.container);
+      for (const s of ['Chọn khách hàng.', 'Nhập hạng mục.', 'Nhập nội dung dòng.']) assert.ok(t.includes(s), 'có ' + s);
     } finally { await m.unmount(); }
   });
 
-  it('khách đang có cơ hội mở của mình: mặc định gắn vào cơ hội đó — chỉ gọi lập báo giá, không tạo cơ hội mới', async () => {
+  it('khách đang có cơ hội mở của mình: mặc định gắn vào cơ hội đó — không tạo cơ hội mới; không nhập gì thêm => không gọi lưu', async () => {
     const f = server({ opps: [opp(1), opp(2, { status: 'WON' }), opp(3, { owner: { id: 'e-other', code: 'NV-9', fullName: 'Người khác' } })] });
-    const { m, d } = await openDialog(f);
+    const m = await openPage(f);
     try {
-      await chooseCustomer(d);
-      assert.match(text(d), /CH-0001/);
-      assert.doesNotMatch(text(d), /CH-0002|CH-0003/, 'cơ hội đã đóng / không phụ trách không được liệt kê');
-      await pickField(d, /Loại báo giá/, /Gas lạnh/);
-      await fill(d, /Hạng mục/, 'Nạp gas R410A');
-      await press(d, /^Tạo báo giá$/);
+      await chooseCustomer(m.container);
+      assert.match(text(m.container), /CH-0001/);
+      assert.doesNotMatch(text(m.container), /CH-0002|CH-0003/, 'cơ hội đã đóng / không phụ trách không được liệt kê');
+      await pickField(m.container, /Loại báo giá/, /Gas lạnh/);
+      await fill(m.container, /Hạng mục/, 'Nạp gas R410A');
+      await press(m.container, /^Lưu báo giá$/);
       assert.deepEqual(f.writes().map((c) => [c.p, c.body]), [['/opportunities/' + OID(1) + '/quotes', { templateId: 't-gas', itemName: 'Nạp gas R410A' }]]);
-      assert.deepEqual(m.nav, ['/quotes/q1']);
+      assert.deepEqual(m.nav, ['/quotes/' + QID]);
     } finally { await m.unmount(); }
   });
 
-  it('cơ hội đã tạo nhưng lập báo giá lỗi: nói rõ cơ hội nào đã tạo; bấm lại KHÔNG tạo cơ hội thứ hai', async () => {
-    const f = server({ quoteWrite: (n) => (n === 1 ? res(500, { error: { code: 'INTERNAL', message: 'lỗi' } }) : res(201, { data: { id: 'q2', code: 'BG-0010' } })) });
-    const { m, d } = await openDialog(f);
+  it('báo giá đã tạo nhưng lưu dòng hàng lỗi: nói rõ mã báo giá, giữ nguyên dòng đã nhập; bấm lại CHỈ lưu, không tạo thêm cơ hội / báo giá', async () => {
+    const f = server({ saveWrite: (n) => (n === 1 ? res(500, { error: { code: 'INTERNAL', message: 'lỗi' } }) : res(200, { data: created(ONEW, { version: 2 }) })) });
+    const m = await openPage(f);
     try {
-      await chooseCustomer(d);
-      await chooseType(d, /Cung cấp thiết bị/);
-      await pickField(d, /Loại báo giá/, /Ống gió vải/);
-      await fill(d, /Hạng mục/, 'Ống gió vải xưởng A');
-      await press(d, /^Tạo báo giá$/);
-      assert.match(text(modal(m.container)), /Đã tạo cơ hội CH-0077/);
+      await chooseCustomer(m.container);
+      await chooseType(m.container, /Cung cấp thiết bị/);
+      await pickField(m.container, /Loại báo giá/, /Ống gió vải/);
+      await fill(m.container, /Hạng mục/, 'Ống gió vải xưởng A');
+      await addItem(m.container);
+      await press(m.container, /^Lưu báo giá$/);
+      assert.match(text(m.container), /Đã tạo báo giá BG-0009 nhưng chưa lưu được nội dung/);
+      assert.equal(lineInput(m.container, /^Dòng 1: Nội dung$/).value, 'Ống gió D400', 'dòng đã nhập còn nguyên');
       assert.deepEqual(m.nav, []);
-      await press(modal(m.container), /^Tạo báo giá$/);
-      assert.deepEqual(f.writes().map((c) => c.p), ['/opportunities', '/opportunities/' + ONEW + '/quotes', '/opportunities/' + ONEW + '/quotes']);
-      assert.deepEqual(m.nav, ['/quotes/q2']);
+      await press(m.container, /^Lưu báo giá$/);
+      assert.deepEqual(f.writes().map((c) => c.method + ' ' + c.p), ['POST /opportunities', 'POST /opportunities/' + ONEW + '/quotes', 'PUT /quotes/' + QID + '/versions/1', 'PUT /quotes/' + QID + '/versions/1']);
+      assert.deepEqual(m.nav, ['/quotes/' + QID]);
     } finally { await m.unmount(); }
   });
 
-  it('chi tiết khách hàng (tab Cơ hội): nút "Tạo báo giá" mở hộp thoại với khách chọn sẵn và khoá; không quyền quote.create => không có nút', async () => {
+  it('cơ hội đã tạo nhưng tạo báo giá lỗi: nói rõ mã cơ hội; bấm lại KHÔNG tạo cơ hội thứ hai', async () => {
+    const f = server({ quoteWrite: (n, oppId) => (n === 1 ? res(500, { error: { code: 'INTERNAL', message: 'lỗi' } }) : res(201, { data: created(oppId) })) });
+    const m = await openPage(f);
+    try {
+      await chooseCustomer(m.container);
+      await chooseType(m.container, /Cung cấp thiết bị/);
+      await pickField(m.container, /Loại báo giá/, /Gas lạnh/);
+      await fill(m.container, /Hạng mục/, 'Nạp gas');
+      await press(m.container, /^Lưu báo giá$/);
+      assert.match(text(m.container), /Đã tạo cơ hội CH-0077/);
+      await press(m.container, /^Lưu báo giá$/);
+      assert.deepEqual(f.writes().map((c) => c.p), ['/opportunities', '/opportunities/' + ONEW + '/quotes', '/opportunities/' + ONEW + '/quotes']);
+      assert.deepEqual(m.nav, ['/quotes/' + QID]);
+    } finally { await m.unmount(); }
+  });
+
+  it('chi tiết khách hàng (tab Cơ hội): nút "Tạo báo giá" mở trang với khách chọn sẵn; không quyền quote.create => không có nút', async () => {
     const panel = (ui) => React.createElement(CustomerOpportunitiesPanel, { ui, customer: { id: CID, code: 'KH-1', name: 'Công ty A', owner: { id: ME, fullName: 'Tôi' }, ownerId: ME } });
     const f = server({ opps: [opp(1)] }); const m = await mount(f, SALES, panel);
+    try { await press(m.container, /^Tạo báo giá$/); assert.deepEqual(m.nav, ['/quotes/new']); } finally { await m.unmount(); }
+    const p = await openPage(f);   // trang mới nhận khách chọn sẵn (một lần)
     try {
-      await press(m.container, /^Tạo báo giá$/);
-      const d = modal(m.container); assert.ok(d, 'hộp thoại mở');
-      assert.match(text(d), /KH-1 · Công ty A/); assert.match(text(d), /CH-0001/);
-      assert.equal(buttonByText(d, /^Đổi$/).disabled, true, 'khách đã khoá');
-      assert.equal(f.calls.filter((c) => c.p === '/customers').length, 0, 'không tìm khách');
-    } finally { await m.unmount(); }
+      assert.match(text(p.container), /KH-1 · Công ty A/); assert.match(text(p.container), /CH-0001/);
+      assert.equal(f.calls.filter((c) => c.p === '/customers').length, 0, 'không phải tìm khách');
+    } finally { await p.unmount(); }
+    const again = await openPage(server());
+    try { assert.doesNotMatch(text(again.container), /KH-1 · Công ty A/, 'khách chọn sẵn chỉ dùng một lần'); } finally { await again.unmount(); }
     const n = await mount(server(), { 'customer.read': 'OWN', 'opportunity.read': 'OWN', 'opportunity.create': 'OWN' }, panel);
     try { assert.equal(buttonByText(n.container, /^Tạo báo giá$/), undefined); } finally { await n.unmount(); }
   });
 
-  it('không có quyền tạo cơ hội và khách không có cơ hội mở của mình => nói rõ, nút tạo bị khoá, không gọi ghi', async () => {
-    const f = server(); const { m, d } = await openDialog(f, { 'customer.read': 'OWN', 'opportunity.read': 'OWN', 'quote.read': 'OWN', 'quote.create': 'OWN' });
+  it('không có quyền tạo cơ hội và khách không có cơ hội mở của mình => nói rõ, nút lưu bị khoá; gõ thẳng địa chỉ khi không có quote.create => trang "không có quyền", không gọi máy chủ', async () => {
+    const f = server(); const m = await openPage(f, { 'customer.read': 'OWN', 'opportunity.read': 'OWN', 'quote.read': 'OWN', 'quote.create': 'OWN' });
     try {
-      await chooseCustomer(d);
-      assert.match(text(d), /không có quyền tạo cơ hội/);
-      assert.equal(buttonByText(d, /^Tạo báo giá$/).disabled, true);
+      await chooseCustomer(m.container);
+      await pickField(m.container, /Loại báo giá/, /Gas lạnh/);
+      assert.match(text(m.container), /không có quyền tạo cơ hội/);
+      assert.equal(buttonByText(m.container, /^Lưu báo giá$/).disabled, true);
       assert.equal(f.writes().length, 0);
     } finally { await m.unmount(); }
+    const g = server(); const r = await mount(g, { 'quote.read': 'ALL' }, (ui) => React.createElement(QuoteNewRoute, { ui, allowed: true }));
+    try { assert.match(text(r.container), /Không có quyền lập báo giá/); assert.equal(g.calls.length, 0); } finally { await r.unmount(); }
   });
 });

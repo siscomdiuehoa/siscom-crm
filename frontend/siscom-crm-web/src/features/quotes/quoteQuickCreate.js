@@ -2,6 +2,7 @@
 // Báo giá vẫn LUÔN thuộc một cơ hội (mục 7.1): nút một bước chỉ gộp hai lệnh gọi đã có — POST /opportunities (khi chưa có cơ hội phù hợp)
 // rồi POST /opportunities/:id/quotes. Không có API mới, không đổi quyền: máy chủ kiểm từng lệnh như khi người dùng làm hai bước.
 import { EMPTY_CREATE, validateCreate } from '../opportunities/opportunitiesModel.js';
+import { fromVersion, validateDraft } from './quotesModel.js';
 
 // Giá trị của ô "Gắn vào cơ hội" khi người dùng chọn tạo cơ hội mới.
 export const NEW_OPPORTUNITY = '__new__';
@@ -55,3 +56,61 @@ export async function runQuickCreate(ctl, form) {
   if (!q.ok) return { ok: false, stage: 'quote', error: q.invalid ? null : q.error || null, fieldErrors: q.fieldErrors || {}, createdOpportunity: created };
   return { ok: true, data: q.data, createdOpportunity: created };
 }
+
+// ───── Trang "Tạo báo giá" (#/quotes/new): soạn ngay trên một trang, lưu một lần (mục 27) ─────
+// Bản nháp TẠI CHỖ dựng từ loại báo giá, cùng hình dạng một phiên bản của API để dùng lại màn hình soạn. Khách, người báo giá, ngày để trống:
+// máy chủ điền khi tạo báo giá (mục 8 điểm 1); câu chào và điều khoản của loại hiện sẵn để người dùng sửa. Người lập là người tạo phiên bản
+// nên thấy ô giá vốn (mục 7.3).
+export function draftFromTemplate(tpl) {
+  const x = tpl || {};
+  return { versionNo: 1, status: 'DRAFT', vatMode: x.vatMode === 'LINE' ? 'LINE' : 'QUOTE', costVisible: true, columns: Array.isArray(x.columns) ? x.columns : [],
+    quoteDate: null, validUntil: null, projectName: null, client: {}, quoter: {}, intro: x.intro || '', terms: x.defaultTerms || '', paymentInfo: '', note: '', lines: [] };
+}
+
+// Các ô chữ của biểu mẫu soạn mà máy chủ có thể đã điền sẵn.
+const TEXT_KEYS = ['quoteDate', 'validUntil', 'clientName', 'clientContact', 'clientCompany', 'clientPhone', 'clientEmail', 'clientAddress', 'projectName',
+  'quoterName', 'quoterTitle', 'quoterPhone', 'quoterEmail', 'intro', 'terms', 'paymentInfo', 'note'];
+// Gộp biểu mẫu người dùng soạn tại chỗ vào bản nháp máy chủ vừa tạo: ô người dùng để trống => giữ giá trị máy chủ điền sẵn;
+// ô đã gõ, mức VAT và mọi dòng hàng => của người dùng. Quyền xem giá vốn theo máy chủ.
+export function mergeDraft(server, user) {
+  const out = { ...server, vatPercent: user.vatPercent, lines: user.lines || [] };
+  for (const k of TEXT_KEYS) if (t(user[k]) !== '') out[k] = user[k];
+  return out;
+}
+const sameForm = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Lưu một lần từ trang "Tạo báo giá". quick: phần chọn khách / cơ hội / loại / hạng mục; draft: biểu mẫu soạn; progress: việc ĐÃ xong ở lần bấm trước
+// ({ createdOpportunity?, quote? }) để lần bấm lại không tạo trùng. Thứ tự: kiểm tại chỗ (cả hai biểu mẫu) => tạo cơ hội (nếu cần) => tạo báo giá
+// => lưu nội dung vào bản nháp v1. Kết quả lỗi luôn kèm progress mới nhất.
+export async function runQuickSave(ctl, quick, draft, progress = {}) {
+  const meta = ctl.opps.getState().meta.data;
+  let prog = { ...progress };
+  if (!prog.quote) {
+    const target = prog.createdOpportunity ? prog.createdOpportunity.id : quick.target;
+    const fieldErrors = { ...validateQuick({ ...quick, target }, meta), ...validateDraft(draft) };
+    if (Object.keys(fieldErrors).length) return { ok: false, invalid: true, fieldErrors, progress: prog };
+    const r = await runQuickCreate(ctl, { ...quick, target });
+    if (r.duplicate) return { ok: false, duplicate: true, progress: prog };
+    if (r.createdOpportunity) prog = { ...prog, createdOpportunity: r.createdOpportunity };
+    if (!r.ok) return { ok: false, stage: r.stage, error: r.error, fieldErrors: r.fieldErrors || {}, progress: prog };
+    prog = { ...prog, quote: r.data };
+  } else {
+    const fieldErrors = validateDraft(draft);
+    if (Object.keys(fieldErrors).length) return { ok: false, invalid: true, fieldErrors, progress: prog };
+  }
+  const q = prog.quote;
+  const v1 = (q.versions || [])[0];
+  if (!v1) return { ok: true, data: q, progress: prog };
+  const server = fromVersion(v1);
+  const merged = mergeDraft(server, draft);
+  if (sameForm(merged, server)) return { ok: true, data: q, progress: prog };   // người dùng chưa gõ gì thêm: bản nháp máy chủ tạo đã đủ
+  const s = await ctl.quotes.save(q, v1.versionNo, merged);
+  if (s.duplicate) return { ok: false, duplicate: true, progress: prog };
+  if (!s.ok) return { ok: false, stage: 'save', invalid: !!s.invalid, error: s.invalid ? null : s.error || null, fieldErrors: s.fieldErrors || {}, progress: prog };
+  return { ok: true, data: s.data, progress: prog };
+}
+
+// Khách chọn sẵn khi mở trang "Tạo báo giá" từ chi tiết khách hàng: giữ TRONG BỘ NHỚ, đọc một lần rồi xoá (tải lại trang => chọn lại khách).
+let customerPreset = null;
+export const setCustomerPreset = (c) => { customerPreset = c && c.id ? { id: c.id, code: c.code || '', name: c.name || '' } : null; };
+export const takeCustomerPreset = () => { const c = customerPreset; customerPreset = null; return c; };

@@ -180,6 +180,7 @@ export function quotesNav(nav, apiOn, allowed) {
 // p = các phần của địa chỉ sau '#/'. Số phiên bản không hợp lệ => 'latest' (không báo lỗi; trang in tự lấy bản mới nhất).
 export function parseQuotesRoute(p) {
   if (!p[1]) return { page: 'quotes' };
+  if (p[1] === 'new' && !p[2]) return { page: 'quotes', create: true };   // trang "Tạo báo giá" (mục 27)
   let id = p[1]; try { id = decodeURIComponent(id); } catch (e) { /* giữ nguyên; máy chủ trả 404 */ }
   if (p[2] !== 'print') return { page: 'quotes', id };
   return { page: 'quotes', id, print: /^[1-9][0-9]{0,5}$/.test(p[3] || '') ? p[3] : 'latest' };

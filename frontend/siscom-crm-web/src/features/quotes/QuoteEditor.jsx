@@ -13,10 +13,11 @@ const cellStyle = { padding: '4px', verticalAlign: 'top' };
 const thStyle = { padding: '6px 4px', textAlign: 'left', font: 'var(--type-caption)', color: 'var(--text-3)', fontWeight: 600, whiteSpace: 'nowrap' };
 const errText = (e) => (e ? <div role="alert" style={{ font: 'var(--type-caption)', color: 'var(--error-text)', marginTop: 2 }}>{e}</div> : null);
 
-export function QuoteEditor({ ui, q, v, onSaved }) {
+// submit (tuỳ chọn): trang "Tạo báo giá" (mục 27) tự lo việc lưu — biểu mẫu chưa gắn với báo giá nào trên máy chủ (q = null).
+export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = false, saveDisabled = false, saveLabel = 'Lưu nháp', autoFillNote = null }) {
   const ctl = ui.customerApi.quotes;
   const s = useCustomerApiState(ctl);
-  const busy = !!s.busy;
+  const busy = !!s.busy || extBusy;
   const [f, setF] = React.useState(() => fromVersion(v));
   const [errs, setErrs] = React.useState({});
   const [error, setError] = React.useState(null);
@@ -38,8 +39,9 @@ export function QuoteEditor({ ui, q, v, onSaved }) {
   const t = previewTotals(f.lines, f.vatMode, f.vatPercent);
   const mg = f.costVisible ? previewMargin(f.lines, t.amounts) : null;
   const save = async () => {
-    const r = await ctl.save(q, v.versionNo, f);
+    const r = submit ? await submit(f) : await ctl.save(q, v.versionNo, f);
     if (r.duplicate) return;
+    if (r.ok && submit) return;   // trang "Tạo báo giá" tự báo và chuyển sang báo giá vừa tạo
     if (r.ok) { setErrs({}); setError(null); setSavedAt(new Date()); ui.toast({ tone: 'success', title: 'Đã lưu nháp', message: q.code + ' v' + v.versionNo }); onSaved(r.data); return; }
     setErrs(r.fieldErrors || {});
     setError(r.invalid ? (Object.keys(r.fieldErrors || {}).some((k) => k.startsWith('lines')) ? { title: 'Còn dòng chưa hợp lệ', message: 'Sửa các ô được đánh dấu rồi lưu lại.' } : null) : r.error);
@@ -127,6 +129,7 @@ export function QuoteEditor({ ui, q, v, onSaved }) {
       {error ? <ApiErrorBox error={error} /> : null}
       <section className="sg-card sg-solid" style={{ padding: ui.mobile ? 14 : 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
         <h3 style={{ margin: 0, font: 'var(--type-h4, var(--type-body))', fontWeight: 600 }}>Khách hàng</h3>
+        {autoFillNote ? <div role="note" style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{autoFillNote}</div> : null}
         <div style={grid}>
           <Input label="Khách hàng / Client" maxLength={200} value={f.clientName} onChange={setHead('clientName')} disabled={busy} />
           <Input label="Công ty / Company" maxLength={200} value={f.clientCompany} onChange={setHead('clientCompany')} disabled={busy} />
@@ -137,7 +140,7 @@ export function QuoteEditor({ ui, q, v, onSaved }) {
         </div>
         <h3 style={{ margin: '4px 0 0', font: 'var(--type-h4, var(--type-body))', fontWeight: 600 }}>Người báo giá</h3>
         <div style={grid}>
-          <Input label="Báo giá bởi" required maxLength={200} value={f.quoterName} onChange={setHead('quoterName')} error={errs.quoterName} disabled={busy} />
+          <Input label="Báo giá bởi" required={!submit} maxLength={200} value={f.quoterName} onChange={setHead('quoterName')} error={errs.quoterName} disabled={busy} />
           <Input label="Chức vụ" maxLength={120} value={f.quoterTitle} onChange={setHead('quoterTitle')} disabled={busy} />
           <Input label="Điện thoại người báo giá" maxLength={30} value={f.quoterPhone} onChange={setHead('quoterPhone')} disabled={busy} />
           <Input label="Email người báo giá" maxLength={254} value={f.quoterEmail} onChange={setHead('quoterEmail')} disabled={busy} />
@@ -180,7 +183,7 @@ export function QuoteEditor({ ui, q, v, onSaved }) {
 
       {/* Thanh lưu dính đáy: nền ĐẶC + viền trên để không đè lên nội dung bên dưới khi cuộn. Lỗi gần nút bấm (hộp lỗi đầy đủ ở đầu trang). */}
       <div className="sg-card sg-solid" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', position: 'sticky', bottom: 8, padding: '10px 14px', boxShadow: 'var(--shadow-md, 0 4px 16px rgba(0,0,0,.18))', zIndex: 2 }}>
-        <Button icon="save" loading={busy} onClick={save}>Lưu nháp</Button>
+        <Button icon="save" loading={busy} disabled={saveDisabled} onClick={save}>{saveLabel}</Button>
         {error ? <span role="alert" style={{ font: 'var(--type-sm)', color: 'var(--error-text)' }}>{error.title + (error.message ? ' — ' + error.message : '')}</span>
           : savedAt ? <span role="status" style={{ font: 'var(--type-sm)', color: 'var(--success-text, var(--text-2))' }}>{'Đã lưu lúc ' + savedAt.toTimeString().slice(0, 5)}</span>
           : <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Chưa lưu thay đổi.</span>}
