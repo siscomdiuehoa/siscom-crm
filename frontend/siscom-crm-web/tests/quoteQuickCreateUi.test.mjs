@@ -21,7 +21,7 @@ const QID = '11111111-0000-4000-8000-000000000001';
 const created = (oppId, over = {}) => ({ id: QID, code: 'BG-0009', itemName: 'x', version: 1, isPrimary: false, opportunity: { id: oppId, code: 'CH-0077', title: 'x', status: 'OPEN', ownerId: ME }, customer: { id: CID, code: 'KH-1', name: 'Công ty A' },
   can: { update: true, send: true, decide: true, delete: true, export: true },
   versions: [{ versionNo: 1, status: 'DRAFT', state: 'DRAFT', vatMode: 'QUOTE', costVisible: true, columns: [{ key: 'dk', label: 'Đường kính', unit: 'mm' }], quoteDate: '2026-12-03', validUntil: '2026-12-18', projectName: null,
-    client: { name: 'Chị Bình', contact: null, company: 'Công ty A', phone: '0900000001', email: null, address: null }, quoter: { name: 'Nguyễn Văn Soạn', title: null, phone: null, email: 'soan@example.test' },
+    client: { name: 'Chị Bình', contact: null, company: 'Công ty A', phone: '0900000001', email: 'cty@example.test', address: 'Số 1 Đường X' }, quoter: { name: 'Nguyễn Văn Soạn', title: null, phone: null, email: 'soan@example.test' },
     intro: 'Kính gửi Quý khách', terms: 'Giá chưa gồm vận chuyển', paymentInfo: 'STK 000111', note: null, lines: [] }], ...over });
 const opp = (n, over = {}) => ({ id: OID(n), code: 'CH-000' + n, title: 'Cơ hội số ' + n, status: 'OPEN', access: 'FULL', owner: { id: ME, code: 'NV-1', fullName: 'Tôi' }, customer: { id: CID, code: 'KH-1', name: 'Công ty A' },
   type: { id: 't-supply', code: 'SUPPLY', label: 'Cung cấp thiết bị, vật tư' }, stage: { id: 's1', code: 'PROSPECTING', label: 'Tiếp cận' }, expectedAmountVnd: null, probability: 10, expectedCloseDate: null, version: 1, ...over });
@@ -38,6 +38,8 @@ const server = ({ opps = [], quoteWrite = (n, oppId) => res(201, { data: created
     if (p === '/opportunities/meta') return res(200, { data: META });
     if (p === '/customers') return res(200, { data: { items: [{ id: CID, code: 'KH-1', name: 'Công ty A', shortName: 'Cty A', version: 1 }], page: 1, pageSize: 8, total: 1, totalPages: 1 } });
     if (p === '/customers/' + CID + '/opportunities') return page(opps);
+    if (p === '/customers/' + CID) return res(200, { data: { id: CID, code: 'KH-1', name: 'Công ty A', shortName: 'Cty A', phone: '028 1111', email: 'cty@example.test', address: 'Số 1 Đường X', owner: { id: ME, fullName: 'Tôi' }, tags: [], version: 1 } });
+    if (p === '/customers/' + CID + '/contacts') return res(200, { data: { items: [{ id: 'k1', code: 'LH-1', fullName: 'Chị Bình', phone: '0900000001', email: null, isPrimary: true, version: 1 }] } });
     if (p === '/quotes/templates') return res(200, { data: { items: TPL, canManage: false } });
     if (p === '/quotes') return page([]);
     return res(404, { error: { code: 'NOT_FOUND', message: 'x' } });
@@ -147,6 +149,30 @@ describe('Báo giá — trang "Tạo báo giá"', () => {
       assert.deepEqual(m.nav, ['/quotes/' + QID]);
       assert.ok(m.toasts.some((t) => /BG-0009/.test(t.message || '')));
     } finally { await m.unmount(); }
+  });
+
+  it('chọn khách ở đầu trang => khối "Khách hàng" in trên báo giá TỰ ĐIỀN ngay (không gõ hai nơi); ô đã sửa tay được giữ; lưu gửi đúng giá trị đang hiện', async () => {
+    const f = server(); const m = await openPage(f);
+    try {
+      const val = (re) => inputByLabel(m.container, re).value;
+      assert.equal(val(/Công ty \/ Company/), '');
+      await fill(m.container, /Địa chỉ \/ Address/, 'Kho số 2 (giao hàng)');   // người dùng gõ trước khi chọn khách
+      await chooseCustomer(m.container);
+      assert.deepEqual([val(/Khách hàng \/ Client/), val(/Công ty \/ Company/), val(/Điện thoại khách/), val(/Email khách/), val(/Địa chỉ \/ Address/)], ['Chị Bình', 'Công ty A', '0900000001', 'cty@example.test', 'Kho số 2 (giao hàng)']);
+      await chooseType(m.container, /Cung cấp thiết bị/);
+      await fill(m.container, /Hạng mục/, 'Ống gió vải xưởng A');
+      await addItem(m.container);
+      await press(m.container, /^Lưu báo giá$/);
+      const b = f.writes().at(-1).body;
+      assert.deepEqual([b.clientName, b.clientCompany, b.clientPhone, b.clientEmail, b.clientAddress], ['Chị Bình', 'Công ty A', '0900000001', 'cty@example.test', 'Kho số 2 (giao hàng)']);
+      // Bỏ chọn khách => phần tự điền bị xoá, phần gõ tay còn (thử trên trang mới)
+    } finally { await m.unmount(); }
+    const g = server(); const n = await openPage(g);
+    try {
+      await chooseCustomer(n.container);
+      await press(n.container, /^Đổi$/);
+      assert.equal(inputByLabel(n.container, /Công ty \/ Company/).value, '', 'bỏ chọn khách => xoá phần đã tự điền');
+    } finally { await n.unmount(); }
   });
 
   it('thiếu khách / hạng mục hoặc dòng hàng còn lỗi => báo lỗi tại ô, KHÔNG ghi gì lên máy chủ', async () => {

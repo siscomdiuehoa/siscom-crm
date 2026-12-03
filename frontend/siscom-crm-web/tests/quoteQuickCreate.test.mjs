@@ -173,3 +173,18 @@ describe('Trang Tạo báo giá — địa chỉ', () => {
     assert.deepEqual(parseQuotesRoute(['quotes', 'abc', 'print', '2']), { page: 'quotes', id: 'abc', print: '2' });
   });
 });
+
+import { clientPrefill } from '../src/features/quotes/quoteQuickCreate.js';
+describe('Trang Tạo báo giá — chọn khách là tự điền khối khách hàng in trên báo giá', () => {
+  const C = { id: 'c1', name: 'Công ty TNHH A', short: 'Cty A', phone: '028 1111', email: 'cty@example.test', address: 'Số 1 Đường X' };
+  it('có người liên hệ chính: tên / điện thoại / email lấy của người liên hệ; công ty và địa chỉ lấy của khách (đúng quy tắc máy chủ, mục 4.3)', () => {
+    assert.deepEqual(clientPrefill(C, { fullName: 'Chị Bình', phone: '0900000001', email: null }),
+      { clientName: 'Chị Bình', clientCompany: 'Công ty TNHH A', clientPhone: '0900000001', clientEmail: 'cty@example.test', clientAddress: 'Số 1 Đường X' });
+  });
+  it('không có người liên hệ: tên để trống, điện thoại / email của khách', () => {
+    assert.deepEqual(clientPrefill(C, null), { clientName: '', clientCompany: 'Công ty TNHH A', clientPhone: '028 1111', clientEmail: 'cty@example.test', clientAddress: 'Số 1 Đường X' });
+  });
+  it('chưa chọn khách => mọi ô trống (bỏ chọn khách thì xoá phần đã tự điền)', () => {
+    assert.deepEqual(clientPrefill(null, null), { clientName: '', clientCompany: '', clientPhone: '', clientEmail: '', clientAddress: '' });
+  });
+});

@@ -7,7 +7,7 @@ import { canCreate, typeRequiresProject } from '../opportunities/opportunitiesMo
 import { scopeOfUi } from '../opportunities/OpportunityActions.jsx';
 import { QuoteEditor } from './QuoteEditor.jsx';
 import { quoteCan } from './QuotesTab.jsx';
-import { EMPTY_QUICK, NEW_OPPORTUNITY, draftFromTemplate, eligibleOpportunities, runQuickSave, takeCustomerPreset } from './quoteQuickCreate.js';
+import { EMPTY_QUICK, NEW_OPPORTUNITY, clientPrefill, draftFromTemplate, eligibleOpportunities, runQuickSave, takeCustomerPreset } from './quoteQuickCreate.js';
 
 // Báo giá — trang "Tạo báo giá" (#/quotes/new; docs/QUOTES_DESIGN.md mục 27): MỘT trang để lập báo giá từ đầu — chọn khách, loại báo giá, hạng mục,
 // rồi nhập ngay thông tin khách, dòng hàng, điều khoản và lưu một lần. Không có hộp thoại. Báo giá vẫn luôn thuộc một cơ hội: khách đang có cơ hội mở
@@ -52,6 +52,21 @@ export function QuoteNewPage({ ui }) {
     });
     return () => { live = false; };
   }, [opps, custId, mayNewOpp, ui]);
+
+  // Chọn khách => đọc hồ sơ khách + người liên hệ chính để điền ngay khối "Khách hàng" in trên báo giá (không bắt gõ hai nơi). Đọc lỗi => để trống,
+  // máy chủ vẫn tự điền khi lưu. Bỏ chọn khách => xoá phần đã tự điền.
+  const [prefill, setPrefill] = React.useState(null);
+  React.useEffect(() => {
+    if (!custId) { setPrefill((p) => (p ? clientPrefill(null, null) : p)); return undefined; }
+    let live = true; const api = ui.customerApi;
+    Promise.all([api.loadDetail(custId), api.loadContact(custId)]).then(() => {
+      if (!live) return;
+      const st = api.getState(); const d = st.detail || {}; const ct = st.contact || {};
+      if (d.status !== 'ready' || d.id !== custId) return;
+      setPrefill(clientPrefill(d.customer, ct.status === 'ready' && ct.id === custId ? ct.item : null));
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [ui.customerApi, custId]);
 
   const clear = (k) => setErrs((x) => { if (!x[k]) return x; const n = { ...x }; delete n[k]; return n; });
   const set = (k) => (v) => { setF((x) => ({ ...x, [k]: v && v.target ? v.target.value : v })); clear(k); };
@@ -139,8 +154,8 @@ export function QuoteNewPage({ ui }) {
         ) : null}
       </section>
       {draft ? (
-        <QuoteEditor key={template.id} ui={ui} q={null} v={draft} submit={submit} busy={running} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá"
-          autoFillNote="Ô để trống ở hai khối dưới đây (khách hàng, người báo giá, ngày) sẽ được tự điền từ hồ sơ khách hàng và hồ sơ của bạn khi lưu; bạn sửa lại được sau." />
+        <QuoteEditor key={template.id} ui={ui} q={null} v={draft} submit={submit} busy={running} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={prefill}
+          autoFillNote="Đây là thông tin IN TRÊN tờ báo giá. Chọn khách ở trên là các ô khách hàng tự điền — chỉ sửa khi tờ báo giá cần ghi khác hồ sơ. Ô người báo giá và ngày để trống sẽ được điền từ hồ sơ của bạn khi lưu." />
       ) : (
         <section className="sg-card sg-solid"><EmptyState compact icon="file-text" title="Chọn loại báo giá để bắt đầu nhập" description="Bảng dòng hàng, thông tin khách và điều khoản hiện ra ngay sau khi chọn loại báo giá ở trên." /></section>
       )}

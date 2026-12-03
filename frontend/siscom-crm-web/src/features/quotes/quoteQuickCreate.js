@@ -114,3 +114,11 @@ export async function runQuickSave(ctl, quick, draft, progress = {}) {
 let customerPreset = null;
 export const setCustomerPreset = (c) => { customerPreset = c && c.id ? { id: c.id, code: c.code || '', name: c.name || '' } : null; };
 export const takeCustomerPreset = () => { const c = customerPreset; customerPreset = null; return c; };
+
+// Khối "Khách hàng" IN TRÊN báo giá, điền ngay khi chọn khách ở đầu trang (người dùng không phải gõ hai nơi). Cùng quy tắc với máy chủ (mục 4.3):
+// tên / điện thoại / email của người liên hệ chính, thiếu thì điện thoại / email của khách; "Công ty" = tên khách; địa chỉ của khách.
+// customer: bản ghi khách đã đổi sang dạng giao diện (name, phone, email, address); contact: người liên hệ chính hoặc null.
+export function clientPrefill(customer, contact) {
+  const c = customer || {}; const p = contact || {};
+  return { clientName: t(p.fullName), clientCompany: t(c.name), clientPhone: t(p.phone) || t(c.phone), clientEmail: t(p.email) || t(c.email), clientAddress: t(c.address) };
+}

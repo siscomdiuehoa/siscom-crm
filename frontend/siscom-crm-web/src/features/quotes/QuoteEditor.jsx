@@ -14,7 +14,7 @@ const thStyle = { padding: '6px 4px', textAlign: 'left', font: 'var(--type-capti
 const errText = (e) => (e ? <div role="alert" style={{ font: 'var(--type-caption)', color: 'var(--error-text)', marginTop: 2 }}>{e}</div> : null);
 
 // submit (tuỳ chọn): trang "Tạo báo giá" (mục 27) tự lo việc lưu — biểu mẫu chưa gắn với báo giá nào trên máy chủ (q = null).
-export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = false, saveDisabled = false, saveLabel = 'Lưu nháp', autoFillNote = null }) {
+export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = false, saveDisabled = false, saveLabel = 'Lưu nháp', autoFillNote = null, prefill = null }) {
   const ctl = ui.customerApi.quotes;
   const s = useCustomerApiState(ctl);
   const busy = !!s.busy || extBusy;
@@ -25,6 +25,14 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   // Sau khi lưu, trang đưa vào phiên bản máy chủ vừa trả về => biểu mẫu lấy đúng số / dòng của máy chủ (lần đầu đã dựng ở useState).
   const first = React.useRef(true);
   React.useEffect(() => { if (first.current) { first.current = false; return; } setF(fromVersion(v)); setErrs({}); }, [v]);
+  // prefill (tuỳ chọn, trang "Tạo báo giá"): giá trị tự điền cho các ô đầu trang khi chọn khách. Chỉ ghi vào ô đang trống hoặc còn nguyên giá trị
+  // tự điền lần trước — ô người dùng đã sửa tay thì giữ.
+  const applied = React.useRef({});
+  React.useEffect(() => {
+    if (!prefill) return;
+    const prev = applied.current; applied.current = prefill;
+    setF((x) => { const n = { ...x }; for (const [k, val] of Object.entries(prefill)) { const cur = x[k] || ''; if (cur === '' || cur === (prev[k] || '')) n[k] = val || ''; } return n; });
+  }, [prefill]);
   const cols =Array.isArray(v.columns) ? v.columns : [];
   const lineMode = f.vatMode === 'LINE';
   const setHead = (k) => (e) => { const val = e && e.target ? e.target.value : e; setF((x) => ({ ...x, [k]: val })); setErrs((x) => ({ ...x, [k]: undefined })); setSavedAt(null); };
