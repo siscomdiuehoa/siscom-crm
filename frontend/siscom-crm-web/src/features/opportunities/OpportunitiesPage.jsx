@@ -38,7 +38,7 @@ const Amount = ({ o }) => (isFull(o) ? <span style={{ whiteSpace: 'nowrap', colo
 const Owner = ({ o }) => (o.owner ? <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}><Avatar name={o.owner.fullName} size={20} />{o.owner.fullName}</span> : dash);
 
 // ───── Biểu mẫu Tạo cơ hội ─────
-function CustomerPicker({ ui, value, onPick, error, disabled }) {
+export function CustomerPicker({ ui, value, onPick, error, disabled }) {
   const [q, setQ] = React.useState('');
   const [found, setFound] = React.useState({ status: 'idle', items: [] });
   React.useEffect(() => {
