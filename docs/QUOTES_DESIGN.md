@@ -858,3 +858,70 @@ Báo giá **chưa phát hành** nên bố cục `siscom-v1` được sửa tại
 
 - Trên máy tính có nút chuyển **Danh sách / Kanban**. Kanban chia các báo giá của trang hiện tại thành năm cột theo trạng thái của phiên bản mới nhất; thẻ chỉ để xem (mã, phiên bản, hạng mục, khách hàng, giá trị trước VAT, hiệu lực, nhãn "đang theo đuổi", nút in). Không kéo thả, không đổi trạng thái từ thẻ.
 - Dùng đúng dữ liệu và bộ lọc của `GET /quotes`; không gọi thêm máy chủ. Thứ tự mặc định vẫn là mới cập nhật trước.
+
+## 32. Hàng mặc định theo loại báo giá — phần máy chủ
+
+**Vì sao:** với một số loại báo giá, bảng dòng hàng của trang "Tạo báo giá" nên mở sẵn một số hàng nhất định và luôn có vài hàng quen thuộc (ví dụ phụ kiện, vận chuyển) được **điền sẵn và ghim ở cuối bảng**. Mỗi loại báo giá có thêm một cấu hình tuỳ chọn `starter` ("hàng mặc định") để giao diện dựng bảng lúc mở trang.
+
+**Ranh giới:** máy chủ **chỉ lưu và trả lại** cấu hình này trên loại báo giá. Máy chủ **không dùng** nó khi lập báo giá (`POST /opportunities/:id/quotes` không tự thêm dòng nào), **không chép** nó vào phiên bản (`quote_version` không đổi, R-Q2a không đổi) và **không tính** gì từ nó: các hàng điền sẵn chỉ thành dòng hàng thật khi giao diện gửi chúng trong `lines` của `PUT /quotes/:id/versions/:no` như mọi dòng khác, và lúc đó chịu mọi phép kiểm của mục 6. **Giá trị thật do Quản trị nạp trên máy chủ, không viết trong mã nguồn:** migration không nạp giá trị nào; nội dung, đơn giá và hệ số thật không nằm trong tệp nào của kho mã và không ghi vào nhật ký. Mọi nội dung trong mã kiểm thử là chữ và số bịa.
+
+### 32.1 Hình dạng dữ liệu
+
+`starter` là `null` (loại không có hàng mặc định) hoặc một đối tượng JSON có **đúng 2 khoá**:
+
+| Khoá | Ý nghĩa | Điều kiện |
+|---|---|---|
+| `rows` | Số hàng mở sẵn của bảng, **kể cả** các hàng điền sẵn | số nguyên JSON, 1–50, **không nhỏ hơn** số phần tử của `lines` |
+| `lines` | Các hàng điền sẵn, ghim ở **cuối** bảng theo đúng thứ tự này | mảng 1–10 phần tử; mỗi phần tử là đối tượng có **đúng 5 khoá** dưới đây |
+
+Mỗi hàng điền sẵn:
+
+| Khoá | Ý nghĩa | Điều kiện |
+|---|---|---|
+| `description` | Nội dung dòng | chuỗi, bỏ khoảng trắng hai đầu, 1–500 ký tự |
+| `unit` | Đơn vị tính | chuỗi, bỏ khoảng trắng hai đầu, 0–20 ký tự (`""` = để trống) |
+| `unitPriceVnd` | Đơn giá điền sẵn | `null` hoặc chuỗi chữ số `^\d{1,12}$` — cùng mẫu với đơn giá của dòng hàng (mục 6); số JSON ⇒ từ chối |
+| `vatPercent` | Mức VAT điền sẵn | `null` hoặc số `8` / `10` — như VAT của dòng hàng |
+| `quantityFactor` | Hệ số để giao diện tự tính số lượng của hàng này | `null` hoặc chuỗi thập phân `^\d{1,9}(\.\d{1,4})?$` và **> 0** — cùng mẫu với `factor` của cấu hình tính giá (mục 28.1); số JSON ⇒ từ chối |
+
+`quantityFactor` chỉ có nghĩa ở giao diện, máy chủ chỉ lưu: số lượng của hàng này tự tính = **làm tròn LÊN số nguyên** của `quantityFactor` × tổng (chiều dài × số lượng) của các dòng tự tính giá. `null` = không tự tính.
+
+Cả năm khoá của một hàng đều **bắt buộc có mặt** trong thân yêu cầu (giá trị "để trống" là `""` cho `unit` và `null` cho ba khoá còn lại); khoá lạ ở bất kỳ tầng nào ⇒ từ chối. Phản hồi luôn liệt kê đúng các khoá trên theo thứ tự cố định.
+
+### 32.2 Cơ sở dữ liệu (migration `20261204020000_quote_template_starter` — chỉ cộng thêm)
+
+| # | Nội dung | Ca kiểm |
+|---|---|---|
+| 1 | `quote_template.starter jsonb NULL`. Dòng đang có nhận `NULL`; không `UPDATE` bảng nào, không nạp giá trị nào. `quote_version` **không** có cột này | `QUOTES_Q2_STRUCTURE_TESTS` Q210 |
+| 2 | **C-10:** hàm `fn_quote_starter_ok(p jsonb)` (IMMUTABLE, `search_path` cố định, cùng cách `fn_quote_pricing_ok`): đúng khi `p` là `NULL` hoặc đúng hình dạng 32.1. CHECK `ck_qt_starter`. Bỏ khoảng trắng hai đầu là việc của tầng API; DB kiểm độ dài và "không chỉ gồm khoảng trắng" | Q211–Q218; `quotes.templates.int-spec` |
+| 3 | Quyền: **không** `GRANT` / `REVOKE`, không sửa tệp `B1.3_S1_*`. Quyền của `siscom_app` trên `quote_template` là quyền mức bảng (`APP_GRANTS_V5` mục 2e) nên phủ sẵn cột mới; hàm mới chỉ là hàm kiểm thuần, không `SECURITY DEFINER` | Q210 |
+| 4 | Đường lùi: ưu tiên lùi mã (bản cũ không đọc / ghi cột `starter`; cột `NULL` thừa không ảnh hưởng). `backend/docs/QUOTES_STARTER_ROLLBACK.sql.txt` (viết sẵn, không tự chạy) gỡ riêng phần này và **từ chối khi còn dòng có `starter`**. `QUOTES_Q2_ROLLBACK` (gỡ cả năm bảng) gỡ luôn hàm `fn_quote_starter_ok` và dòng `_prisma_migrations` của migration này | thử trên PostgreSQL tạm |
+
+### 32.3 API (không thêm đường dẫn, không đổi quyền)
+
+| # | Nội dung | Ca kiểm |
+|---|---|---|
+| 1 | **Đọc:** đối tượng loại báo giá (`GET /quotes/templates`, phản hồi thêm / sửa loại, khối `template` của `GET …/quotes/defaults`) có thêm `starter` (đối tượng 32.1 hoặc `null`). Ai đang đọc được loại báo giá thì thấy `starter`; **không có mã quyền mới**. Phản hồi báo giá / phiên bản **không** có `starter` | `quotes.read.spec`, `quotes.read.int-spec`, `quotes.templates.int-spec` |
+| 2 | **Thêm / sửa loại** (`POST /quotes/templates`, `PATCH /quotes/templates/:templateId`, vẫn chỉ người có `quote.template`): nhận `starter` tuỳ chọn. Thêm: không gửi / `null` ⇒ không có. Sửa: **không gửi = giữ nguyên, `null` = bỏ**. Gửi lại đúng giá trị cũ ⇒ không tăng `version` (so sánh không phụ thuộc thứ tự khoá; thứ tự hàng thì có nghĩa) | `quotes.templates.int-spec` |
+| 3 | Sai hình dạng ⇒ 400 `VALIDATION_FAILED`, `details: [{ field, code, message }]` với `field` dạng `starter`, `starter.rows`, `starter.lines`, `starter.lines[i]`, `starter.lines[i].<tên trường>` (**không lặp lại** tên khoá lạ hay giá trị). Mã: `INVALID_STARTER`, `STARTER_UNKNOWN_FIELD`, `STARTER_FIELD_REQUIRED`, `INVALID_STARTER_ROWS`, `STARTER_ROWS_TOO_FEW`, `INVALID_STARTER_LINES`, `INVALID_STARTER_LINE`, `INVALID_STARTER_DESCRIPTION`, `INVALID_STARTER_UNIT`, `INVALID_UNIT_PRICE`, `INVALID_VAT_PERCENT`, `INVALID_DECIMAL`, `DECIMAL_NOT_POSITIVE` | `quotes.starter.spec`, `quotes.templates.int-spec` |
+| 4 | `starter` **không phụ thuộc** `columns` hay `pricing`: đổi cột riêng, đặt / bỏ cấu hình tính giá không làm đổi và không kiểm lại `starter` | `quotes.templates.int-spec` |
+| 5 | **Nhật ký:** thêm loại ghi `hasStarter` (có / không); sửa loại chỉ ghi `starter: "(đã thay đổi)"` — **không bao giờ ghi nội dung, đơn giá hay hệ số** | `quotes.templates.int-spec` |
+
+### 32.4 Điều cần biết
+
+- Máy chủ không kiểm `vatPercent` của hàng điền sẵn có hợp với cách tính VAT của loại (`vatMode`) hay không, cũng không kiểm `quantityFactor` có đi kèm cấu hình tính giá hay không: đó là dữ liệu gợi ý cho giao diện; dòng hàng thật vẫn được kiểm đầy đủ lúc lưu nháp.
+- Đơn vị của hàng điền sẵn tối đa 20 ký tự (như đơn vị của cột riêng), hẹp hơn giới hạn 30 ký tự của đơn vị dòng hàng.
+- Sửa `starter` của loại không làm đổi báo giá nào đã lập, vì không phiên bản nào giữ bản chép của nó.
+
+### 32.5 Giao diện (Owner yêu cầu 04/12/2026)
+
+- Trang "Tạo báo giá": loại báo giá có `starter` thì bảng mở đúng `rows` hàng (thay cho 15), các hàng `lines` điền sẵn nằm ở **cuối** bảng. Hàng trống đệm và hàng thêm bằng "Thêm dòng hàng / dòng nhóm" được chèn **lên trên** khối hàng điền sẵn. Loại không có `starter` giữ nguyên 15 hàng.
+- Hàng điền sẵn **chưa có số lượng** được coi như hàng trống: không tính vào tổng, không gửi lên máy chủ. Dấu "hàng điền sẵn" chỉ tồn tại ở giao diện.
+- Hàng điền sẵn có `quantityFactor` (và loại có cấu hình tính giá): số lượng = `quantityFactor` × tổng (chiều dài × số lượng) của các dòng tự tính giá, **làm tròn lên số nguyên**; ô số lượng không gõ tay được; chưa có dòng ống nào thì để trống. Chiều dài lấy đúng giá trị nhập, không cộng phần chiều dài thêm của mục 28.
+- Thành tiền của hàng điền sẵn tính như mọi dòng nhập tay: số lượng × đơn giá.
+
+## 33. Ô nhập số tiền: dấu chấm hàng nghìn ngay khi gõ (Owner yêu cầu 04/12/2026 — quy tắc cho mọi ô tiền về sau)
+
+- Ô đơn giá và giá vốn của dòng hàng: gõ chữ số nào giao diện nhóm lại theo nghìn ngay (`15000` hiện `15.000`). Có ký tự không phải chữ số thì giữ nguyên để bước kiểm dữ liệu báo lỗi. Mở lại bản nháp cũng hiện có dấu chấm. Gửi máy chủ vẫn là chuỗi chữ số.
+- Ô tỷ giá của dải tham số tính giá là số tiền nên theo cùng quy tắc: dấu chấm là hàng nghìn, dấu phẩy là thập phân (`25000` hiện `25.000`). Hệ số và giá tính USD / m² không phải tiền đồng: vẫn nhận cả chấm lẫn phẩy làm dấu thập phân.
+- Hàm dùng chung: `liveVnd` (quotesModel.js), `liveRate` (quotePricing.js). Ô tiền ở các mô-đun khác chưa đổi trong đợt này.

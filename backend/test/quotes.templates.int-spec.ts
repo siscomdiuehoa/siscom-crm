@@ -205,6 +205,98 @@ describe('Cấu hình tính giá của loại báo giá (mục 28) — máy ch�
   });
 });
 
+describe('Hàng mặc định của loại báo giá (mục 32) — máy chủ chỉ lưu và trả lại, không dùng khi lập báo giá', () => {
+  const fieldsOf = (r: { body: { error?: { details?: Array<{ field: string }> } } }) => (r.body.error?.details ?? []).map((d) => d.field).sort();
+  // Chữ và số BỊA để kiểm — không phải hàng hoá hay giá thật.
+  const LINE = { description: 'Phụ kiện mẫu', unit: 'bộ', unitPriceVnd: '12345', vatPercent: 8, quantityFactor: '3.5' };
+  const BLANK = { description: 'Vận chuyển mẫu', unit: '', unitPriceVnd: null, vatPercent: null, quantityFactor: null };
+  const STARTER = { rows: 15, lines: [LINE, BLANK] };
+  it('thêm kèm starter: 201, trả đúng { rows, lines } và 5 trường mỗi hàng (đã bỏ khoảng trắng); không gửi / null => starter null; ai đọc được loại cũng thấy; nhật ký không ghi nội dung', async () => {
+    t.audit.entries.length = 0;
+    const b = body({ starter: { lines: [{ ...LINE, description: '  Phụ kiện mẫu ', unit: ' bộ ' }, BLANK], rows: 15 } });
+    const r = await a('crmAdmin').post(T, b);
+    expect(r.status).toBe(201);
+    expect(r.body.data.starter).toEqual(STARTER);
+    expect(Object.keys(r.body.data.starter)).toEqual(['rows', 'lines']);
+    expect(Object.keys(r.body.data.starter.lines[0])).toEqual(['description', 'unit', 'unitPriceVnd', 'vatPercent', 'quantityFactor']);
+    const listed = ((await a('salesA').get(T)).body.data.items as Array<{ code: string; starter: unknown }>).find((x) => x.code === b.code)!;
+    expect(listed.starter).toEqual(STARTER);
+    expect(t.audit.entries.map((e) => [e.action, e.changes])).toEqual([['quote.template.create', { vatMode: 'QUOTE', columnCount: 2, isActive: true, hasPricing: false, hasStarter: true }]]);
+    expect(JSON.stringify(t.audit.entries)).not.toMatch(/12345|Phụ kiện mẫu|3\.5/);
+    const none = await a('crmAdmin').post(T, body());
+    expect(none.body.data.starter).toBeNull();
+    expect(((await a('salesA').get(T)).body.data.items as Array<{ id: string; starter: unknown }>).find((x) => x.id === none.body.data.id)!.starter).toBeNull();
+    expect((await a('crmAdmin').post(T, body({ starter: null }))).body.data.starter).toBeNull();
+  });
+  it('hình dạng sai => 400 VALIDATION_FAILED, lỗi theo trường starter.*, không lặp lại giá trị', async () => {
+    const { unit: _u, ...noUnit } = LINE;
+    const bad: Array<[string, unknown, string[]]> = [
+      ['khoá lạ', { ...STARTER, formula: '=1+1' }, ['starter']],
+      ['thiếu lines', { rows: 15 }, ['starter.lines']],
+      ['rows 0', { ...STARTER, rows: 0 }, ['starter.rows']],
+      ['rows 51', { ...STARTER, rows: 51 }, ['starter.rows']],
+      ['rows chuỗi', { ...STARTER, rows: '15' }, ['starter.rows']],
+      ['rows nhỏ hơn số hàng điền sẵn', { ...STARTER, rows: 1 }, ['starter.rows']],
+      ['lines rỗng', { rows: 15, lines: [] }, ['starter.lines']],
+      ['11 hàng điền sẵn', { rows: 50, lines: Array.from({ length: 11 }, () => LINE) }, ['starter.lines']],
+      ['hàng có khoá lạ', { rows: 15, lines: [{ ...LINE, formula: '=1+1' }] }, ['starter.lines[0]']],
+      ['hàng thiếu trường', { rows: 15, lines: [LINE, noUnit] }, ['starter.lines[1].unit']],
+      ['nội dung rỗng', { rows: 15, lines: [{ ...LINE, description: '   ' }] }, ['starter.lines[0].description']],
+      ['nội dung 501 ký tự', { rows: 15, lines: [{ ...LINE, description: 'x'.repeat(501) }] }, ['starter.lines[0].description']],
+      ['đơn vị 21 ký tự', { rows: 15, lines: [{ ...LINE, unit: 'y'.repeat(21) }] }, ['starter.lines[0].unit']],
+      ['đơn giá là số JSON', { rows: 15, lines: [{ ...LINE, unitPriceVnd: 12345 }] }, ['starter.lines[0].unitPriceVnd']],
+      ['đơn giá có dấu chấm', { rows: 15, lines: [{ ...LINE, unitPriceVnd: '77777.5' }] }, ['starter.lines[0].unitPriceVnd']],
+      ['VAT 5', { rows: 15, lines: [{ ...LINE, vatPercent: 5 }] }, ['starter.lines[0].vatPercent']],
+      ['hệ số số lượng là số JSON', { rows: 15, lines: [{ ...LINE, quantityFactor: 3.5 }] }, ['starter.lines[0].quantityFactor']],
+      ['hệ số số lượng 5 chữ số thập phân', { rows: 15, lines: [{ ...LINE, quantityFactor: '7.77777' }] }, ['starter.lines[0].quantityFactor']],
+      ['hệ số số lượng bằng 0', { rows: 15, lines: [{ ...LINE, quantityFactor: '0' }] }, ['starter.lines[0].quantityFactor']],
+    ];
+    for (const [why, starter, fields] of bad) {
+      const r = await a('crmAdmin').post(T, body({ starter }));
+      expect({ why, ...err(r), fields: fieldsOf(r) }).toEqual({ why, s: 400, code: 'VALIDATION_FAILED', fields });
+      expect(JSON.stringify(r.body)).not.toMatch(/formula|77777/);
+    }
+    for (const starter of [[], 'x', 5]) expect(err(await a('crmAdmin').post(T, body({ starter })))).toEqual({ s: 400, code: 'VALIDATION_FAILED' });
+  });
+  it('sửa: đặt starter, gửi lại y hệt (không tăng version), không gửi => giữ, đổi, null => bỏ; nhật ký chỉ ghi "(đã thay đổi)"; không phải Quản trị => 403', async () => {
+    const c = (await a('crmAdmin').post(T, body())).body.data;
+    t.audit.entries.length = 0;
+    const set = await a('crmAdmin').patch(T + '/' + c.id, { version: 1, starter: STARTER });
+    expect(set.status).toBe(200);
+    expect(set.body.data).toMatchObject({ version: 2, starter: STARTER });
+    expect(t.audit.entries.map((e) => [e.action, e.changes])).toEqual([['quote.template.update', { starter: '(đã thay đổi)' }]]);
+    const again = await a('crmAdmin').patch(T + '/' + c.id, { version: 2, starter: { lines: STARTER.lines.map((l) => Object.fromEntries(Object.entries(l).reverse())), rows: 15 } });
+    expect(again.body.data).toMatchObject({ version: 2, starter: STARTER });
+    const keep = await a('crmAdmin').patch(T + '/' + c.id, { version: 2, name: 'Tên mới ' + uniq() });
+    expect(keep.body.data).toMatchObject({ version: 3, starter: STARTER });
+    const next = { rows: 20, lines: [BLANK, { ...LINE, quantityFactor: '1.25' }] };
+    const upd = await a('crmAdmin').patch(T + '/' + c.id, { version: 3, starter: next });
+    expect(upd.body.data).toMatchObject({ version: 4, starter: next });
+    for (const who of ['salesA', 'acctA', 'techB', 'none']) expect({ who, ...err(await a(who).patch(T + '/' + c.id, { version: 4, starter: null })) }).toEqual({ who, s: 403, code: 'FORBIDDEN' });
+    expect(err(await a('salesA').post(T, body({ starter: STARTER })))).toEqual({ s: 403, code: 'FORBIDDEN' });
+    expect(err(await a('crmAdmin').patch(T + '/' + c.id, { version: 4, starter: { ...next, rows: 1 } }))).toEqual({ s: 400, code: 'VALIDATION_FAILED' });
+    expect((await a('crmAdmin').get(T + '?all=1')).body.data.items.find((x: { id: string }) => x.id === c.id)).toMatchObject({ version: 4, starter: next });
+    const cleared = await a('crmAdmin').patch(T + '/' + c.id, { version: 4, starter: null });
+    expect(cleared.body.data).toMatchObject({ version: 5, starter: null });
+    expect((await prisma.quoteTemplate.findUniqueOrThrow({ where: { id: c.id }, select: { starter: true } })).starter).toBeNull();
+    expect((await a('crmAdmin').patch(T + '/' + c.id, { version: 5, starter: null })).body.data).toMatchObject({ version: 5, starter: null });
+  });
+  it('starter không phụ thuộc cột riêng và pricing: đổi cột / bỏ pricing vẫn giữ nguyên starter', async () => {
+    const c = (await a('crmAdmin').post(T, body({ pricing: PRICING, starter: STARTER }))).body.data;
+    expect(c).toMatchObject({ pricing: PRICING, starter: STARTER });
+    const r = await a('crmAdmin').patch(T + '/' + c.id, { version: 1, columns: [], pricing: null });
+    expect(r.body.data).toMatchObject({ version: 2, columns: [], pricing: null, starter: STARTER });
+  });
+  it('DB (CHECK ck_qt_starter) chặn cấu hình sai ghi thẳng bằng SQL', async () => {
+    const c = (await a('crmAdmin').post(T, body({ starter: STARTER }))).body.data;
+    for (const bad of [{ ...STARTER, extra: 1 }, { ...STARTER, rows: 1 }, { rows: 15, lines: [] }, { rows: 15, lines: [{ ...LINE, unitPriceVnd: 12345 }] }, { rows: 15, lines: [{ ...LINE, quantityFactor: '0' }] }, ['x']]) {
+      const e = await caught(prisma.$executeRaw`UPDATE quote_template SET starter = ${JSON.stringify(bad)}::jsonb WHERE id = ${c.id}::uuid`);
+      expect(String((e as { message?: string }).message)).toMatch(/ck_qt_starter|23514/);
+    }
+    expect((await a('crmAdmin').get(T + '?all=1')).body.data.items.find((x: { id: string }) => x.id === c.id).starter).toEqual(STARTER);
+  });
+});
+
 describe('PUT /quotes/my-defaults — mặc định cá nhân [QB15] (C12)', () => {
   it('lưu của CHÍNH MÌNH (không có tham số nhân viên); đọc lại đúng; người khác không thấy; lưu lại thay toàn bộ', async () => {
     const r = await a('salesA').put(MY, { quoterTitle: 'Trưởng nhóm', quoterPhone: '0903000111', quoterEmail: 'a@vidu.vn', paymentInfo: 'TK 0001 - Ngân hàng thử' });

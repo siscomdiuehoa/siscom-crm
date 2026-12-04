@@ -664,6 +664,7 @@ model QuoteTemplate {
   vatMode          QuoteVatMode @default(QUOTE) @map("vat_mode")
   columns          Json         @default("[]")
   pricing          Json?
+  starter          Json?
   isActive         Boolean      @default(true) @map("is_active")
   sortOrder        Int          @default(0) @map("sort_order") @db.SmallInt
   version          Int          @default(1)

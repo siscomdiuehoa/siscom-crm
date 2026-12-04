@@ -20,6 +20,7 @@ const TPL = [tplOf('t-gio', 'ong-gio', 'Ống gió vải', { columns: [{ key: 'd
 // Loại có cấu hình tự tính giá (mục 28) — số GIẢ, chỉ để kiểm phép tính.
 const PCOLS = [{ key: 'dk', label: 'Đường kính', unit: 'mm' }, { key: 'dai', label: 'Chiều dài', unit: 'm' }];
 const PCFG = { kind: 'DUCT_AREA', diameterKey: 'dk', lengthKey: 'dai', pi: '3.14', extraLengthM: '0.5', calcUsdPerM2: '4', exchangeRate: '20000', factor: '2', costUsdPerM2: '3', bulkCostUsdPerM2: '2.5', bulkThresholdUsd: '1000' };
+TPL.push(tplOf('t-san', 'co-hang-san', 'Có hàng sẵn', { starter: { rows: 6, lines: [{ description: 'Phụ kiện mẫu', unit: 'm', unitPriceVnd: '12345', vatPercent: null }] } }));
 TPL.push(tplOf('t-tinh', 'ong-tinh-gia', 'Ống tự tính giá', { columns: PCOLS, pricing: PCFG }));
 const QID = '11111111-0000-4000-8000-000000000001';
 // Ngày theo giờ Việt Nam, cùng cách tính với trang (todayVN) — máy chủ thật cũng điền hôm nay và hôm nay + số ngày hiệu lực của loại.
@@ -222,6 +223,27 @@ describe('Báo giá — trang "Tạo báo giá"', () => {
       await press(m.container, /^Lưu báo giá$/);
       const sv = f.writes().find((c) => /\/versions\/1$/.test(c.p)); assert.ok(sv, 'có lưu nội dung');
       assert.deepEqual(sv.body.lines.map((l) => [l.description, l.unit, l.quantity, l.unitPriceVnd]), [['Ống D300', 'm', '2', '100000'], ['Co 90', 'cái', '1', '50000']]);
+    } finally { await m.unmount(); }
+  });
+
+  it('loại báo giá có hàng mặc định (mục 32): bảng mở đúng số hàng của loại, hàng điền sẵn ở cuối; "Thêm dòng hàng" chèn lên trên nó; lưu gửi hàng điền sẵn khi đã nhập số lượng', async () => {
+    const f = server({ opps: [opp(1)] }); const m = await openPage(f);
+    try {
+      const rowInputs = () => findAll(m.container, (e) => e.tagName === 'INPUT' && /^Dòng \d+: Nội dung$/.test(e.attributes['aria-label'] || ''));
+      const cell = (label) => findAll(m.container, (e) => e.tagName === 'INPUT' && e.attributes['aria-label'] === label)[0];
+      const put = async (label, v) => { const el = cell(label); assert.ok(el, 'có ô ' + label); await doAct(() => type(el, v)); };
+      await pickField(m.container, /Loại báo giá/, /Có hàng sẵn/);
+      assert.equal(rowInputs().length, 6);
+      assert.match(text(m.container), /Dòng hàng \(0 \/ 300\)/, 'hàng điền sẵn chưa có số lượng => chưa tính là dòng đã nhập');
+      await press(m.container, /^Thêm dòng hàng$/);
+      assert.equal(rowInputs().length, 7);
+      await chooseCustomer(m.container); await fill(m.container, /Hạng mục/, 'Ống gió');
+      await put('Dòng 6: Nội dung', 'Ống D300'); await put('Dòng 6: ĐVT', 'm'); await put('Dòng 6: Số lượng', '2'); await put('Dòng 6: Đơn giá', '100000');
+      await put('Dòng 7: Số lượng', '3');
+      await pickField(m.container, /VAT cho cả báo giá/, /8/);
+      await press(m.container, /^Lưu báo giá$/);
+      const sv = f.writes().find((c) => /\/versions\/1$/.test(c.p)); assert.ok(sv, 'có lưu nội dung');
+      assert.deepEqual(sv.body.lines.map((l) => [l.description, l.unit, l.quantity, l.unitPriceVnd]), [['Ống D300', 'm', '2', '100000'], ['Phụ kiện mẫu', 'm', '3', '12345']]);
     } finally { await m.unmount(); }
   });
 
@@ -509,7 +531,7 @@ describe('Tạo báo giá — tự tính giá theo đường kính + chiều dà
       await pickField(d, /Loại báo giá/, /Gas lạnh/);
       assert.equal(inputByLabel(d, /^Hệ số/), null, 'loại không có cấu hình: không có dải tham số');
       await pickField(d, /Loại báo giá/, /Ống tự tính giá/);
-      assert.deepEqual([inputByLabel(d, /^Hệ số/).value, inputByLabel(d, /^Tỷ giá/).value, inputByLabel(d, /^Giá tính/).value], ['2', '20000', '4']);
+      assert.deepEqual([inputByLabel(d, /^Hệ số/).value, inputByLabel(d, /^Tỷ giá/).value, inputByLabel(d, /^Giá tính/).value], ['2', '20.000', '4']);
       assert.match(text(d), /Giá mua vào: 3 USD \/ m²/);
       await fill(d, /Hạng mục/, 'Ống gió vải xưởng B');
       await typeLine(d, /^Dòng 1: Nội dung$/, 'Ống D470'); await typeLine(d, /^Dòng 1: Đường kính$/, '470'); await typeLine(d, /^Dòng 1: Chiều dài$/, '5,4');
@@ -522,7 +544,7 @@ describe('Tạo báo giá — tự tính giá theo đường kính + chiều dà
       assert.equal(val(/^Dòng 1: Đơn giá$/), '1.394.000', 'đơn giá dòng ống không sửa tay — đổi bằng hệ số');
       await typeLine(d, /^Dòng 2: Nội dung$/, 'Vận chuyển'); await typeLine(d, /^Dòng 2: ĐVT$/, 'chuyến'); await typeLine(d, /^Dòng 2: Số lượng$/, '1'); await typeLine(d, /^Dòng 2: Đơn giá$/, '500000');
       await fill(d, /^Hệ số/, '1,5');
-      assert.deepEqual([val(/^Dòng 1: Đơn giá$/), val(/^Dòng 2: Đơn giá$/)], ['1.045.000', '500000']);
+      assert.deepEqual([val(/^Dòng 1: Đơn giá$/), val(/^Dòng 2: Đơn giá$/)], ['1.045.000', '500.000']);
       await fill(d, /^Hệ số/, '');
       await press(d, /^Lưu báo giá$/);
       assert.equal(f.writes().length, 0, 'tham số sai => không gửi gì');

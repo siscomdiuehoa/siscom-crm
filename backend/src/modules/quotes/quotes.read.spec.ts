@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Actor, Permission, Scope } from '../../common/auth/actor';
 import type { OppRef } from '../opportunities/opportunities.access';
 import { allowsQuoteWrite, mayHaveDefaults, mayManageTemplates, mayUseTemplates, quoteReadWhere, readsQuotesOf, seesCost } from './quotes.access';
-import { LineRow, toLine, toLineWithCost, toQuoteListItem, toTemplateDefault, toVersionDetail, VersionDetailRow, versionState } from './quotes.mapper';
+import { LineRow, toLine, toLineWithCost, toQuoteListItem, toTemplate, toTemplateDefault, toVersionDetail, VersionDetailRow, versionState } from './quotes.mapper';
 
 const A: Actor = { employeeId: 'emp-a', departmentId: 'd1' };
 const scopes = (m: Partial<Record<Permission, Scope>>) => (p: Permission): Scope | null => m[p] ?? null;
@@ -142,6 +142,22 @@ describe('Báo giá — mặc định theo loại báo giá của từng ngườ
     const o = toTemplateDefault('tpl-1', { intro: 'Kính gửi', terms: '', paymentInfo: 'TK thử', note: 'nội bộ', updatedAt: new Date('2026-12-04T03:00:00.000Z') });
     expect(Object.keys(o).sort()).toEqual(KEYS);
     expect(o).toEqual({ saved: true, templateId: 'tpl-1', intro: 'Kính gửi', terms: '', paymentInfo: 'TK thử', note: 'nội bộ', updatedAt: '2026-12-04T03:00:00.000Z' });
+  });
+});
+
+describe('Báo giá — loại báo giá: hàng mặc định (mục 32)', () => {
+  const row = { id: 't', code: 'mau', name: 'Loại mẫu', title: 'BẢNG BÁO GIÁ', intro: '', defaultTerms: '', defaultValidDays: 15, defaultVat: 10, vatMode: 'QUOTE', columns: [], pricing: null, starter: null, isActive: true, sortOrder: 0, version: 1 };
+  const KEYS = ['code', 'columns', 'defaultTerms', 'defaultValidDays', 'defaultVat', 'id', 'intro', 'isActive', 'name', 'pricing', 'sortOrder', 'starter', 'title', 'vatMode', 'version'];
+  it('không có => starter null; danh sách khoá của loại báo giá cố định', () => {
+    const o = toTemplate(row);
+    expect(Object.keys(o).sort()).toEqual(KEYS);
+    expect(o.starter).toBeNull();
+  });
+  it('có => đúng { rows, lines } và mỗi hàng đúng 5 trường (bỏ mọi khoá khác của JSONB); cùng danh sách khoá', () => {
+    const line = { description: 'Phụ kiện mẫu', unit: 'bộ', unitPriceVnd: '12345', vatPercent: 8, quantityFactor: '3.5' };
+    const o = toTemplate({ ...row, starter: { rows: 15, lines: [{ ...line, la: 'x' }], la: 1 } });
+    expect(Object.keys(o).sort()).toEqual(KEYS);
+    expect(o.starter).toEqual({ rows: 15, lines: [line] });
   });
 });
 

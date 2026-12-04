@@ -81,21 +81,40 @@ export function reprice(cfg, lines, withCost = true) {
     changed = true;
     return { ...l, unitPriceVnd: unit, costPriceVnd: cost };
   });
-  return changed ? out : lines;
+  // Hàng điền sẵn có hệ số khối lượng (mục 32): số lượng = hệ số × tổng (chiều dài × số lượng) các dòng ống, làm tròn LÊN số nguyên; chưa có dòng ống => để trống.
+  let len = { n: 0n, d: ONE };
+  for (const l of out) { if (areaOf(cfg, l) === null) continue; const Ln = dec(l.extra[cfg.lengthKey]); const q = dec(l.quantity); if (Ln && q) len = add(len, mul(Ln, q)); }
+  const out2 = out.map((l) => {
+    const f = l.pinned && l.quantityFactor ? dec(l.quantityFactor) : null;
+    if (!f) return l;
+    const q = len.n === 0n ? '' : ceilInt(mul(f, len)).toString();
+    if (l.quantity === q) return l;
+    changed = true;
+    return { ...l, quantity: q };
+  });
+  return changed ? out2 : lines;
 }
 
 // Ba tham số sửa được, lấy từ cấu hình đi kèm phiên bản / bản nháp; không có cấu hình => null.
 export function pricingOf(v) {
   const c = v && v.pricing;
   if (!usable(c)) return null;
-  const o = {}; for (const k of SALE_KEYS) o[k] = c[k] == null ? '' : String(c[k]);
+  const o = {}; for (const k of SALE_KEYS) o[k] = c[k] == null ? '' : k === 'exchangeRate' ? liveRate(String(c[k]).replace('.', ',')) : String(c[k]);
   return o;
 }
-// Chuẩn hoá để gửi máy chủ: dấu phẩy => dấu chấm, bỏ khoảng trắng.
-export const normParam = (s) => String(s == null ? '' : s).trim().replace(',', '.');
+// Tỷ giá là SỐ TIỀN nên theo quy tắc ô tiền (Owner 04/12/2026): hiện dấu chấm hàng nghìn ngay khi gõ, phẩy là thập phân ('25000' => '25.000').
+export function liveRate(s) {
+  const raw = String(s == null ? '' : s); const m = /^([\d.]*)(,\d*)?$/.exec(raw.replace(/\s+/g, ''));
+  if (!m || !/\d/.test(m[1])) return raw;
+  return group(m[1].replace(/\./g, '').replace(/^0+(?=\d)/, '')) + (m[2] || '');
+}
+// Chuẩn hoá để gửi máy chủ / để tính: tỷ giá => bỏ dấu chấm hàng nghìn, phẩy thành chấm; tham số khác => phẩy thành chấm.
+export const normParam = (s, k) => { const t = String(s == null ? '' : s).trim(); return k === 'exchangeRate' ? t.replace(/\./g, '').replace(',', '.') : t.replace(',', '.'); };
+// Ba tham số đang gõ trên màn hình => dạng dùng để tính.
+export const calcParams = (p) => { const o = {}; for (const k of SALE_KEYS) o[k] = normParam((p || {})[k], k); return o; };
 export function validatePricing(p) {
   const e = {};
   if (!p) return e;
-  for (const k of SALE_KEYS) if (!/^\d{1,9}(\.\d{1,4})?$/.test(normParam(p[k])) || /^0+(\.0+)?$/.test(normParam(p[k]))) e['pricing.' + k] = 'Nhập số dương, tối đa 4 chữ số thập phân.';
+  for (const k of SALE_KEYS) if (!/^\d{1,9}(\.\d{1,4})?$/.test(normParam(p[k], k)) || /^0+(\.0+)?$/.test(normParam(p[k], k))) e['pricing.' + k] = 'Nhập số dương, tối đa 4 chữ số thập phân.';
   return e;
 }

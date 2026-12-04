@@ -222,6 +222,11 @@ class TemplateFieldsDto {
   @SkipIfNil() @IsObject({ message: 'pricing phải là đối tượng cấu hình tính giá hoặc null' })
   pricing?: Record<string, unknown> | null;
 
+  // Hàng mặc định (mục 32): đối tượng { rows, lines } hoặc null. Thêm: không gửi / null = không có. Sửa: không gửi = giữ nguyên, null = bỏ.
+  // Hình dạng, giới hạn và từng hàng điền sẵn kiểm ở service (quotes.starter.ts) để báo lỗi theo trường `starter.<tên>` / `starter.lines[i].<tên>`.
+  @SkipIfNil() @IsObject({ message: 'starter phải là đối tượng { rows, lines } hoặc null' })
+  starter?: Record<string, unknown> | null;
+
   @SkipIfUndefined() @IsBoolean({ message: 'isActive phải là true hoặc false' })
   isActive?: boolean;
 

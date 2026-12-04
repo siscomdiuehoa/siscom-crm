@@ -26,6 +26,12 @@ export function normVnd(s) {
 
 // Nhóm nghìn trên CHUỖI chữ số (không qua Number).
 const group = (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+// Ô tiền KHI ĐANG GÕ (Owner 04/12/2026 — quy tắc cho mọi ô tiền): toàn chữ số (kể cả đang có dấu chấm cũ) => nhóm lại theo nghìn, '15000' => '15.000'.
+// Có ký tự khác => giữ nguyên để bước kiểm dữ liệu báo lỗi, không âm thầm sửa.
+export function liveVnd(s) {
+  const raw = String(s == null ? '' : s); const d = raw.replace(/[.\s]/g, '');
+  return /^\d+$/.test(d) ? group(d.replace(/^0+(?=\d)/, '')) : raw;
+}
 export function fmtVnd(v) {
   if (v === null || v === undefined || v === '') return '—';
   const s = String(v); const neg = s.startsWith('-');
@@ -113,7 +119,7 @@ export function toSaveBody(f, version) {
     return o;
   });
   // Tham số tính giá người lập đã sửa (mục 28): chỉ gửi ba ô sửa được; máy chủ gộp vào bản chép cấu hình của phiên bản.
-  if (f.pricing) { b.pricing = {}; for (const k of SALE_KEYS) b.pricing[k] = normParam(f.pricing[k]); }
+  if (f.pricing) { b.pricing = {}; for (const k of SALE_KEYS) b.pricing[k] = normParam(f.pricing[k], k); }
   return b;
 }
 
@@ -134,8 +140,8 @@ export function fromVersion(v) {
     pricing: pricingOf(v),
     lines: (v.lines || []).map((l) => ({
       kind: l.kind, description: l.description || '', unit: l.unit || '', note: l.note || '', extra: { ...(l.extra || {}) },
-      quantity: l.quantity == null ? '' : fmtQty(l.quantity).replace(/\./g, ''), unitPriceVnd: l.unitPriceVnd == null ? '' : String(l.unitPriceVnd),
-      vatPercent: l.vatPercent == null ? null : l.vatPercent, costPriceVnd: l.costPriceVnd == null ? '' : String(l.costPriceVnd),
+      quantity: l.quantity == null ? '' : fmtQty(l.quantity).replace(/\./g, ''), unitPriceVnd: l.unitPriceVnd == null ? '' : liveVnd(l.unitPriceVnd),
+      vatPercent: l.vatPercent == null ? null : l.vatPercent, costPriceVnd: l.costPriceVnd == null ? '' : liveVnd(l.costPriceVnd),
     })),
   };
 }

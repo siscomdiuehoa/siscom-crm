@@ -9,6 +9,7 @@ import { mayHaveDefaults, mayManageTemplates } from './quotes.access';
 import { quoteDbError, quoteErrors } from './quotes.errors';
 import { TEMPLATE_SELECT, TemplateRow, toTemplate } from './quotes.mapper';
 import { parsePricing, PricingConfig, pricingKey, pricingOf } from './quotes.pricing';
+import { parseStarter, StarterConfig, starterKey, starterOf } from './quotes.starter';
 import { QuotesService } from './quotes.service';
 import type { CreateTemplateDto, MyDefaultsDto, MyTemplateDefaultsDto, TemplateColumnDto, UpdateTemplateDto } from './dto/write-quotes.dto';
 
@@ -34,6 +35,7 @@ const text = (v: string | null | undefined): string | null => (v === undefined |
 const keysOf = (columns: unknown): Set<string> => new Set(Array.isArray(columns) ? columns.map((c: { key?: unknown }) => String(c?.key ?? '')) : []);
 // Cột JSONB cho phép NULL: Prisma cần Prisma.DbNull thay cho null.
 const pricingJson = (p: PricingConfig | null): Prisma.InputJsonValue | typeof Prisma.DbNull => (p === null ? Prisma.DbNull : ({ ...p } as Prisma.InputJsonValue));
+const starterJson = (s: StarterConfig | null): Prisma.InputJsonValue | typeof Prisma.DbNull => (s === null ? Prisma.DbNull : ({ rows: s.rows, lines: s.lines.map((l) => ({ ...l })) } as Prisma.InputJsonValue));
 
 // Báo giá Q6 (docs/QUOTES_DESIGN.md mục 4.1, 7.1, 8 điểm 10–12) — GHI loại báo giá (chỉ người có quote.template = Quản trị CRM [QB19]) và
 // mặc định cá nhân của CHÍNH người gọi [QB15]. Loại báo giá không chứa giá của báo giá nào; sửa loại KHÔNG đổi báo giá đã lập (phiên bản giữ
@@ -41,6 +43,8 @@ const pricingJson = (p: PricingConfig | null): Prisma.InputJsonValue | typeof Pr
 // Khoá lạc quan: loại báo giá có version riêng (mục 8.1). Nhật ký: chỉ mã loại và tên trường đã đổi.
 // Cấu hình tính giá (mục 28): máy chủ chỉ lưu và kiểm (đúng 11 khoá, số là chuỗi thập phân, hai khoá cột thuộc danh sách cột của loại);
 // đổi cột làm mất cột mà cấu hình đang dùng => 400. Nhật ký chỉ ghi "có đổi", không ghi giá trị.
+// Hàng mặc định (mục 32): máy chủ chỉ lưu và kiểm { rows, lines } trên loại báo giá (quotes.starter.ts); KHÔNG dùng khi lập báo giá, KHÔNG chép
+// vào phiên bản. Không phụ thuộc danh sách cột. Nhật ký chỉ ghi "có đổi", không ghi nội dung hay đơn giá của hàng điền sẵn.
 @Injectable()
 export class QuotesSetupService {
   constructor(
@@ -76,8 +80,11 @@ export class QuotesSetupService {
     const { columns, errs } = normColumns(dto.columns ?? []);
     const priced = dto.pricing === undefined || dto.pricing === null ? null : parsePricing(dto.pricing, keysOf(columns));
     if (priced) errs.push(...priced.errs);
+    const started = dto.starter === undefined || dto.starter === null ? null : parseStarter(dto.starter);
+    if (started) errs.push(...started.errs);
     if (errs.length) throw quoteErrors.validation(errs);
     const pricing = priced ? priced.pricing : null;
+    const starter = started ? started.starter : null;
     return this.inTx(async (tx) => {
       await this.lockTemplates(tx);
       if ((await tx.quoteTemplate.count()) >= MAX_TEMPLATES) throw quoteErrors.templateLimit();
@@ -85,14 +92,14 @@ export class QuotesSetupService {
       const row = (await tx.quoteTemplate.create({
         data: {
           code: dto.code, name: dto.name, title: dto.title, intro: dto.intro ?? '', defaultTerms: dto.defaultTerms ?? '', defaultValidDays: dto.defaultValidDays ?? 15,
-          defaultVat: dto.defaultVat ?? 10, vatMode: dto.vatMode ?? 'QUOTE', columns, pricing: pricingJson(pricing), isActive: dto.isActive ?? true, sortOrder: dto.sortOrder ?? 0,
+          defaultVat: dto.defaultVat ?? 10, vatMode: dto.vatMode ?? 'QUOTE', columns, pricing: pricingJson(pricing), starter: starterJson(starter), isActive: dto.isActive ?? true, sortOrder: dto.sortOrder ?? 0,
           createdById: ctx.actor.employeeId, updatedById: ctx.actor.employeeId,
         },
         select: TEMPLATE_SELECT,
       })) as TemplateRow;
       await this.audit.record(tx, {
         action: 'quote.template.create', entityType: 'quote_template', entityId: row.id, entityCode: row.code, summary: 'Thêm loại báo giá ' + row.code,
-        changes: { vatMode: row.vatMode, columnCount: columns.length, isActive: row.isActive, hasPricing: pricing !== null }, actorEmployeeId: ctx.actor.employeeId, requestId: ctx.requestId,
+        changes: { vatMode: row.vatMode, columnCount: columns.length, isActive: row.isActive, hasPricing: pricing !== null, hasStarter: starter !== null }, actorEmployeeId: ctx.actor.employeeId, requestId: ctx.requestId,
       });
       return toTemplate(row);
     });
@@ -119,16 +126,21 @@ export class QuotesSetupService {
       // Cấu hình tính giá: không gửi = giữ bản đang lưu, null = bỏ. Bản GIỮ LẠI cũng được kiểm lại với danh sách cột MỚI (bỏ cột đang dùng => 400).
       const wanted = dto.pricing === undefined ? pricingOf(row.pricing) : dto.pricing;
       const priced = wanted === null ? null : parsePricing(wanted, keysOf(next.columns));
-      if (priced?.errs.length) throw quoteErrors.validation(priced.errs);
+      // Hàng mặc định: không gửi = giữ bản đang lưu (không kiểm lại — không phụ thuộc cột), null = bỏ.
+      const started = dto.starter === undefined || dto.starter === null ? null : parseStarter(dto.starter);
+      const errs = [...(priced?.errs ?? []), ...(started?.errs ?? [])];
+      if (errs.length) throw quoteErrors.validation(errs);
       const pricing = priced ? priced.pricing : null;
+      const starter = dto.starter === undefined ? starterOf(row.starter) : started ? started.starter : null;
       const changed: string[] = (Object.keys(next) as Array<keyof typeof next>).filter((k) => (k === 'columns' ? colsKey(next[k]) !== colsKey(row[k]) : next[k] !== row[k]));
       if (pricingKey(pricing) !== pricingKey(row.pricing)) changed.push('pricing');
+      if (starterKey(starter) !== starterKey(row.starter)) changed.push('starter');
       if (changed.length === 0) return toTemplate(row);
       if (row.isActive && !next.isActive && (await tx.quoteTemplate.count({ where: { isActive: true, id: { not: id } } })) === 0) throw quoteErrors.templateLastActive();
 
       const upd = await tx.quoteTemplate.updateMany({
         where: { id, version: row.version },
-        data: { ...next, vatMode: next.vatMode as 'QUOTE' | 'LINE', columns: next.columns as Prisma.InputJsonValue, pricing: pricingJson(pricing), version: { increment: 1 }, updatedById: ctx.actor.employeeId },
+        data: { ...next, vatMode: next.vatMode as 'QUOTE' | 'LINE', columns: next.columns as Prisma.InputJsonValue, pricing: pricingJson(pricing), starter: starterJson(starter), version: { increment: 1 }, updatedById: ctx.actor.employeeId },
       });
       if (upd.count !== 1) throw quoteErrors.versionConflict(row.version);
       await this.audit.record(tx, {

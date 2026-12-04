@@ -7,6 +7,7 @@
 -- Tu 20261204000000_quote_pricing (docs/QUOTES_DESIGN.md muc 28): file nay kiem CA cot pricing + CHECK C-9 + R-Q2a co pricing (muc 2b, Q111, Q180-Q196)
 --   nen can DA AP ca hai migration.
 -- Tu 20261204010000_quote_user_template_default (muc 29): file nay kiem CA bang mac dinh theo loai bao gia (muc 8c, Q200-Q205) nen can DA AP ca ba migration.
+-- Tu 20261204020000_quote_template_starter (muc 32): file nay kiem CA cot starter + CHECK C-10 (muc 2c, Q210-Q218) nen can DA AP ca bon migration.
 -- In "PASS|n" va (neu co) "FAIL|n". Ky vong: khong co FAIL.
 \set ON_ERROR_STOP on
 \pset pager off
@@ -20,6 +21,7 @@ DO $$ BEGIN
   IF to_regclass('public.quote_version') IS NULL THEN RAISE EXCEPTION 'Chua ap migration 20261125000000_quotes.'; END IF;
   IF to_regprocedure('public.fn_quote_pricing_ok(jsonb, jsonb)') IS NULL THEN RAISE EXCEPTION 'Chua ap migration 20261204000000_quote_pricing.'; END IF;
   IF to_regclass('public.quote_user_template_default') IS NULL THEN RAISE EXCEPTION 'Chua ap migration 20261204010000_quote_user_template_default.'; END IF;
+  IF to_regprocedure('public.fn_quote_starter_ok(jsonb)') IS NULL THEN RAISE EXCEPTION 'Chua ap migration 20261204020000_quote_template_starter.'; END IF;
 END $$;
 BEGIN;
 CREATE TEMP TABLE res (ok boolean, label text) ON COMMIT DROP;
@@ -193,6 +195,35 @@ SELECT pg_temp.expect_run('Q190 phien ban NHAP nhan ban chep cau hinh; doi he so
 SELECT pg_temp.expect_err('Q191 ck_qv_pricing: phien ban nhap nhan cau hinh co so sai mau bi tu choi', $q$ UPDATE quote_version SET pricing = pg_temp.pr('{"exchangeRate":"1.00005"}') WHERE id = '6b000000-0000-4000-8000-000000000091' $q$, '23514', 'ck_qv_pricing');
 SELECT pg_temp.expect_err('Q192 ck_qv_pricing: phien ban nhap nhan cau hinh tro toi cot khong co trong phien ban bi tu choi', $q$ UPDATE quote_version SET pricing = pg_temp.pr('{"lengthKey":"khac"}') WHERE id = '6b000000-0000-4000-8000-000000000091' $q$, '23514', 'ck_qv_pricing');
 SELECT pg_temp.expect_run('Q193 dat pricing ve NULL (bo cau hinh) tren loai va tren nhap duoc; dat lai de cac ca sau kiem khoa sau khi gui', $q$ UPDATE quote_template SET pricing = NULL WHERE id = '6b000000-0000-4000-8000-000000000071'; UPDATE quote_version SET pricing = NULL WHERE id = '6b000000-0000-4000-8000-000000000091'; UPDATE quote_version SET pricing = pg_temp.pr() WHERE id = '6b000000-0000-4000-8000-000000000091' $q$, $q$ (SELECT pricing IS NULL FROM quote_template WHERE id = '6b000000-0000-4000-8000-000000000071') AND (SELECT pricing = pg_temp.pr() FROM quote_version WHERE id = '6b000000-0000-4000-8000-000000000091') $q$);
+
+-- 2c. Hang mac dinh theo loai bao gia (20261204020000_quote_template_starter; docs/QUOTES_DESIGN.md muc 32): cot starter, CHECK C-10 (fn_quote_starter_ok),
+--     CHI o quote_template. Noi dung va so trong cac ca duoi day la chu / so BIA de kiem.
+CREATE FUNCTION pg_temp.sl(p_patch jsonb DEFAULT '{}') RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$ SELECT '{"description":"Phu kien mau","unit":"bo","unitPriceVnd":"12345","vatPercent":8,"quantityFactor":"3.5"}'::jsonb || p_patch $$;
+CREATE FUNCTION pg_temp.st(p_lines jsonb DEFAULT NULL, p_rows jsonb DEFAULT '15') RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$ SELECT jsonb_build_object('rows', p_rows, 'lines', coalesce(p_lines, jsonb_build_array(pg_temp.sl()))) $$;
+SELECT pg_temp.expect_true('Q210 cot starter jsonb NULL CHI o quote_template (quote_version khong co); CHECK ck_qt_starter; ham IMMUTABLE, SECURITY INVOKER, search_path co dinh; dong cu = NULL', $q$ (SELECT count(*) = 1 AND bool_and(table_name = 'quote_template' AND udt_name = 'jsonb' AND is_nullable = 'YES' AND column_default IS NULL) FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'starter' AND table_name LIKE 'quote%')
+  AND (SELECT count(*) = 1 FROM pg_constraint WHERE contype = 'c' AND conname = 'ck_qt_starter' AND convalidated)
+  AND (SELECT p.provolatile = 'i' AND NOT p.prosecdef AND p.proconfig::text LIKE '%search_path=pg_catalog, public%' FROM pg_proc p WHERE p.oid = 'public.fn_quote_starter_ok(jsonb)'::regprocedure)
+  AND (SELECT starter IS NULL FROM quote_template WHERE code = 'chung') $q$);
+SELECT pg_temp.expect_true('Q211 C-10 ham kiem: NULL true; cau hinh hop le true; rows = so hang dien san true; don vi rong, don gia / VAT / he so so luong null true; don gia 0 va 12 chu so true; he so 9 chu so nguyen + 4 chu so thap phan true; 50 hang + 10 hang dien san true', $q$ fn_quote_starter_ok(NULL) AND fn_quote_starter_ok(pg_temp.st()) AND fn_quote_starter_ok(pg_temp.st(jsonb_build_array(pg_temp.sl(), pg_temp.sl()), '2'))
+  AND fn_quote_starter_ok(pg_temp.st(jsonb_build_array(pg_temp.sl('{"unit":"","unitPriceVnd":null,"vatPercent":null,"quantityFactor":null}')))) AND fn_quote_starter_ok(pg_temp.st(jsonb_build_array(pg_temp.sl('{"unitPriceVnd":"0","vatPercent":10}'), pg_temp.sl('{"unitPriceVnd":"999999999999","quantityFactor":"999999999.9999"}'))))
+  AND fn_quote_starter_ok(pg_temp.st((SELECT jsonb_agg(pg_temp.sl()) FROM generate_series(1, 10)), '50')) AND fn_quote_starter_ok(pg_temp.st(NULL, '1')) $q$);
+SELECT pg_temp.expect_true('Q212 C-10 ham kiem: khong phai doi tuong / thua khoa / thieu khoa / rows sai (chuoi, 0, 51, 2.5) / lines sai (khong phai mang, rong, 11 phan tu, dai hon rows) deu false', $q$ NOT fn_quote_starter_ok('[]') AND NOT fn_quote_starter_ok('"x"') AND NOT fn_quote_starter_ok('null')
+  AND NOT fn_quote_starter_ok(pg_temp.st() || '{"la":1}') AND NOT fn_quote_starter_ok(pg_temp.st() - 'rows') AND NOT fn_quote_starter_ok((pg_temp.st() - 'rows') || '{"la":1}')
+  AND (SELECT bool_and(NOT fn_quote_starter_ok(pg_temp.st(NULL, x))) FROM unnest(ARRAY['"15"', '0', '51', '2.5', '-1', 'null', '100']::jsonb[]) AS t(x))
+  AND NOT fn_quote_starter_ok(pg_temp.st('{}')) AND NOT fn_quote_starter_ok(pg_temp.st('[]')) AND NOT fn_quote_starter_ok(pg_temp.st((SELECT jsonb_agg(pg_temp.sl()) FROM generate_series(1, 11)), '50'))
+  AND NOT fn_quote_starter_ok(pg_temp.st(jsonb_build_array(pg_temp.sl(), pg_temp.sl()), '1')) $q$);
+SELECT pg_temp.expect_true('Q213 C-10 ham kiem: hang dien san sai (khong phai doi tuong, thua / thieu khoa, noi dung rong / chi khoang trang / 501 ky tu / so, don vi 21 ky tu / null, don gia so / thap phan / am / rong / 13 chu so, VAT 5 / chuoi / 8.5, he so so luong so / 5 chu so thap phan / am / rong / 1e3 / dau phay / 10 chu so nguyen / bang 0) deu false', $q$ NOT fn_quote_starter_ok(pg_temp.st('["x"]')) AND NOT fn_quote_starter_ok(pg_temp.st(jsonb_build_array(pg_temp.sl('{"la":1}'))))
+  AND NOT fn_quote_starter_ok(pg_temp.st(jsonb_build_array(pg_temp.sl() - 'unit'))) AND NOT fn_quote_starter_ok(pg_temp.st(jsonb_build_array((pg_temp.sl() - 'unit') || '{"la":"x"}')))
+  AND (SELECT bool_and(NOT fn_quote_starter_ok(pg_temp.st(jsonb_build_array(pg_temp.sl(x))))) FROM unnest(ARRAY['{"description":""}', '{"description":"   "}', '{"description":5}', '{"description":null}', '{"unit":null}', '{"unit":3}',
+    '{"unitPriceVnd":12345}', '{"unitPriceVnd":"1.5"}', '{"unitPriceVnd":"-1"}', '{"unitPriceVnd":""}', '{"unitPriceVnd":"1234567890123"}', '{"vatPercent":5}', '{"vatPercent":"8"}', '{"vatPercent":8.5}', '{"vatPercent":true}',
+    '{"quantityFactor":3.5}', '{"quantityFactor":"1.00005"}', '{"quantityFactor":"-1"}', '{"quantityFactor":""}', '{"quantityFactor":"1e3"}', '{"quantityFactor":"1,5"}', '{"quantityFactor":"1234567890"}', '{"quantityFactor":"0"}', '{"quantityFactor":"0.0000"}', '{"quantityFactor":true}']::jsonb[]) AS t(x))
+  AND NOT fn_quote_starter_ok(pg_temp.st(jsonb_build_array(pg_temp.sl(jsonb_build_object('description', repeat('x', 501)))))) AND NOT fn_quote_starter_ok(pg_temp.st(jsonb_build_array(pg_temp.sl(jsonb_build_object('unit', repeat('y', 21))))))
+  AND fn_quote_starter_ok(pg_temp.st(jsonb_build_array(pg_temp.sl(jsonb_build_object('description', repeat('x', 500), 'unit', repeat('y', 20)))))) $q$);
+SELECT pg_temp.expect_run('Q214 loai bao gia nhan hang mac dinh hop le (khong phu thuoc cot rieng, khong phu thuoc pricing)', $q$ UPDATE quote_template SET starter = pg_temp.st() WHERE code IN ('zz-q2-ong-gio', 'zz-q2-theo-dong') $q$, $q$ (SELECT count(*) = 2 AND bool_and(starter = pg_temp.st() AND (starter ->> 'rows')::int = 15 AND jsonb_array_length(starter -> 'lines') = 1) FROM quote_template WHERE code IN ('zz-q2-ong-gio', 'zz-q2-theo-dong')) $q$);
+SELECT pg_temp.expect_err('Q215 ck_qt_starter: hang mac dinh thua khoa bi tu choi', $q$ UPDATE quote_template SET starter = pg_temp.st() || '{"la":1}' WHERE code = 'zz-q2-theo-dong' $q$, '23514', 'ck_qt_starter');
+SELECT pg_temp.expect_err('Q216 ck_qt_starter: so hang dien san nhieu hon rows bi tu choi', $q$ UPDATE quote_template SET starter = pg_temp.st(jsonb_build_array(pg_temp.sl(), pg_temp.sl()), '1') WHERE code = 'zz-q2-theo-dong' $q$, '23514', 'ck_qt_starter');
+SELECT pg_temp.expect_err('Q217 ck_qt_starter: don gia cua hang dien san la so JSON (khong phai chuoi chu so) bi tu choi', $q$ UPDATE quote_template SET starter = pg_temp.st(jsonb_build_array(pg_temp.sl('{"unitPriceVnd":12345}'))) WHERE code = 'zz-q2-theo-dong' $q$, '23514', 'ck_qt_starter');
+SELECT pg_temp.expect_run('Q218 dat starter ve NULL (bo hang mac dinh) duoc; viec co / khong co starter khong dung toi phien ban bao gia nao', $q$ UPDATE quote_template SET starter = NULL WHERE code IN ('zz-q2-ong-gio', 'zz-q2-theo-dong') $q$, $q$ (SELECT bool_and(starter IS NULL) FROM quote_template) $q$);
 
 -- 3. Tong (C-2, C-3) - cac ca tinh tay A3, A4, A5 cua bang 6.1 o tang DB
 SELECT pg_temp.expect_err('Q050 C-2 subtotal khac base8 + base10 bi tu choi', $q$ UPDATE quote_version SET base10_vnd = 125, subtotal_vnd = 126, vat10_vnd = 13, total_vnd = 139 WHERE id = '6b000000-0000-4000-8000-000000000091' $q$, '23514', 'ck_qv_totals');

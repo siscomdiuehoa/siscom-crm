@@ -8,6 +8,8 @@
 --   Tu 20261204010000_quote_user_template_default (mac dinh theo loai bao gia cua tung nguoi, muc 29): bang quote_user_template_default co khoa ngoai toi
 --   quote_template nen file nay go LUON bang do (TRUOC quote_template) va dong _prisma_migrations cua migration do (neu co); TU CHOI khi bang con dong.
 --   Chi go rieng bang do: QUOTES_TEMPLATE_DEFAULT_ROLLBACK.sql.txt.
+--   Tu 20261204020000_quote_template_starter (hang mac dinh theo loai bao gia, muc 32): cot starter di theo bang quote_template bi go; file nay go LUON
+--   ham fn_quote_starter_ok va dong _prisma_migrations cua migration do (neu co). Chi go rieng phan starter: QUOTES_STARTER_ROLLBACK.sql.txt.
 -- THU TU (docs/QUOTES_DESIGN.md muc 12 "Duong lui": UU TIEN LUI MA, giu cau truc): (1) trien khai lai backend ban TRUOC Bao gia;
 --   (2) go ma quyen quote.* (script go quyen cua PR Q3); (3) file nay; roi moi toi rollback cua migration cu hon (P1_ACCOUNT_ADMIN_ROLLBACK ...).
 -- MOT transaction. KHONG BAO GIO tu xoa/sua du lieu. TU CHOI khi (F1, F7b):
@@ -82,6 +84,7 @@ DROP FUNCTION IF EXISTS public.fn_quote_template_no_delete();
 DROP FUNCTION IF EXISTS public.fn_quote_columns_ok(jsonb);
 DROP FUNCTION IF EXISTS public.fn_quote_extra_ok(jsonb);
 DROP FUNCTION IF EXISTS public.fn_quote_pricing_ok(jsonb, jsonb);
+DROP FUNCTION IF EXISTS public.fn_quote_starter_ok(jsonb);
 DROP FUNCTION IF EXISTS public.fn_next_quote_code();
 DROP SEQUENCE IF EXISTS public.quote_code_seq;
 DROP TYPE IF EXISTS public.quote_line_kind;
@@ -96,7 +99,7 @@ CREATE OR REPLACE FUNCTION public.fn_auth_perm_class(p_code text) RETURNS text L
     WHEN p_code ~ '^(customer|contact|activity|interaction|approval|opportunity)\.' THEN 'BIZ'
     ELSE 'OTHER' END $$;
 COMMENT ON FUNCTION public.fn_auth_perm_class(text) IS 'B1.3 + Sales S5: phan loai quyen APPROVE/REQUEST/BIZ/OTHER cho SoD (BIZ gom opportunity.*). Doi = migration moi.';
-DELETE FROM public._prisma_migrations WHERE migration_name IN ('20261125000000_quotes', '20261204000000_quote_pricing', '20261204010000_quote_user_template_default');
+DELETE FROM public._prisma_migrations WHERE migration_name IN ('20261125000000_quotes', '20261204000000_quote_pricing', '20261204010000_quote_user_template_default', '20261204020000_quote_template_starter');
 
 DO $$ BEGIN
   IF to_regclass('public.quote_line') IS NOT NULL OR to_regclass('public.quote_version') IS NOT NULL OR to_regclass('public.quote') IS NOT NULL
@@ -105,7 +108,7 @@ DO $$ BEGIN
      OR to_regclass('public.quote_code_seq') IS NOT NULL OR to_regclass('public.opportunity_id_customer_id_key') IS NOT NULL
      OR to_regtype('public.quote_line_kind') IS NOT NULL OR to_regtype('public.quote_version_status') IS NOT NULL OR to_regtype('public.quote_vat_mode') IS NOT NULL
      OR EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace ns ON ns.oid = p.pronamespace WHERE ns.nspname = 'public' AND (p.proname LIKE 'fn\_quote\_%' OR p.proname = 'fn_next_quote_code'))
-     OR EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name IN ('20261125000000_quotes', '20261204000000_quote_pricing', '20261204010000_quote_user_template_default'))
+     OR EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name IN ('20261125000000_quotes', '20261204000000_quote_pricing', '20261204010000_quote_user_template_default', '20261204020000_quote_template_starter'))
      OR public.fn_auth_perm_class('quote.read') <> 'OTHER'
      -- doi tuong cua cac migration truoc phai con nguyen
      OR public.fn_auth_perm_class('opportunity.read') <> 'BIZ' OR public.fn_auth_perm_class('customer.read') <> 'BIZ'

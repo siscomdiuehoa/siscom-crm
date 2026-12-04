@@ -238,7 +238,7 @@ describe('loại báo giá và mặc định cá nhân (C12)', () => {
     expect(items.some((x) => x.id === tplOff)).toBe(false);
     expect(items.every((x) => x.isActive)).toBe(true);
     expect(r.body.data.canManage).toBe(false);
-    expect(Object.keys(items.find((x) => x.id === tpl)!).sort()).toEqual(['code', 'columns', 'defaultTerms', 'defaultValidDays', 'defaultVat', 'id', 'intro', 'isActive', 'name', 'pricing', 'sortOrder', 'title', 'vatMode', 'version']);
+    expect(Object.keys(items.find((x) => x.id === tpl)!).sort()).toEqual(['code', 'columns', 'defaultTerms', 'defaultValidDays', 'defaultVat', 'id', 'intro', 'isActive', 'name', 'pricing', 'sortOrder', 'starter', 'title', 'vatMode', 'version']);
     expect(err(await a('salesA').get(Q + '/templates?all=1'))).toEqual({ s: 403, code: 'FORBIDDEN' });
     const all = await a('crmAdmin').get(Q + '/templates?all=1');
     expect((all.body.data.items as Array<{ id: string }>).some((x) => x.id === tplOff)).toBe(true);

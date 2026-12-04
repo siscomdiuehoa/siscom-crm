@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import './quoteQuickCreateUi.test.mjs'; // phần giao diện: chạy kèm trong CI
 import { NEW_OPPORTUNITY, EMPTY_QUICK, validateQuick, eligibleOpportunities, runQuickCreate } from '../src/features/quotes/quoteQuickCreate.js';
-import { SHEET_ROWS, isBlankLine, padLines, stripBlank, remapLineErrors, parseGrid, pasteGrid } from '../src/features/quotes/quoteSheet.js';
+import { SHEET_ROWS, isBlankLine, padLines, stripBlank, starterOf, starterLines, insertAbovePinned, remapLineErrors, parseGrid, pasteGrid } from '../src/features/quotes/quoteSheet.js';
 
 const META = { types: [{ id: 't-supply', label: 'Cung cấp thiết bị, vật tư', requiresProject: false }, { id: 't-build', label: 'Thi công', requiresProject: true }] };
 const form = (over = {}) => ({ ...EMPTY_QUICK, customerId: 'c1', templateId: 'tpl1', itemName: '  Ống gió vải xưởng A ', target: NEW_OPPORTUNITY, typeId: 't-supply', ...over });
@@ -91,7 +91,7 @@ describe('Tạo báo giá một bước — điều phối', () => {
 
 // ───── Trang "Tạo báo giá" (#/quotes/new): soạn ngay trên một trang, lưu một lần ─────
 import { draftFromTemplate, mergeDraft, runQuickSave } from '../src/features/quotes/quoteQuickCreate.js';
-import { fromVersion, emptyLine } from '../src/features/quotes/quotesModel.js';
+import { fromVersion, emptyLine, toSaveBody, liveVnd } from '../src/features/quotes/quotesModel.js';
 
 const TPLX = { id: 'tpl1', name: 'Ống gió vải', title: 'BẢNG BÁO GIÁ', intro: 'Kính gửi Quý khách', defaultTerms: 'Giá chưa gồm vận chuyển', defaultValidDays: 15, defaultVat: 8, vatMode: 'QUOTE', columns: [{ key: 'dk', label: 'Đường kính', unit: 'mm' }] };
 // Bản nháp v1 máy chủ trả về sau khi tạo báo giá: đã điền sẵn khách, người báo giá, ngày, điều khoản.
@@ -251,6 +251,24 @@ describe('Bảng dòng hàng kiểu bảng tính (trang Tạo báo giá)', () =>
     for (const o of [{ description: 'x' }, { quantity: '1' }, { unitPriceVnd: '5' }, { costPriceVnd: '1' }, { unit: 'm' }, { note: 'n' }, { vatPercent: 8 }, { extra: { dk: '300' } }]) assert.equal(isBlankLine(L(o)), false, JSON.stringify(o));
     assert.equal(isBlankLine(emptyLine('SECTION')), false);
   });
+  it('hàng mặc định của loại báo giá (mục 32): hàng điền sẵn ghim ở CUỐI bảng; hàng trống đệm và hàng thêm mới chèn LÊN TRÊN nó; chưa nhập số lượng thì coi như hàng trống', () => {
+    const ST = { rows: 6, lines: [{ description: 'Phụ kiện mẫu', unit: 'm', unitPriceVnd: '12345', vatPercent: null }] };
+    assert.equal(starterOf({ starter: ST }), ST);
+    for (const bad of [null, {}, { starter: null }, { starter: { rows: '6', lines: ST.lines } }, { starter: { rows: 6, lines: [] } }, { starter: { rows: 6 } }]) assert.equal(starterOf(bad), null, JSON.stringify(bad));
+    const pin = starterLines(ST);
+    assert.deepEqual(pin, [{ ...emptyLine(), description: 'Phụ kiện mẫu', unit: 'm', unitPriceVnd: '12.345', pinned: true }]);
+    assert.deepEqual(starterLines(null), []);
+    const p = padLines(pin, ST.rows);
+    assert.equal(p.length, 6); assert.equal(p[5].description, 'Phụ kiện mẫu'); assert.ok(p.slice(0, 5).every((l) => !l.pinned && isBlankLine(l)));
+    const more = insertAbovePinned(p, L({ description: 'Ống thêm' }));
+    assert.deepEqual(more.map((l) => l.description).slice(5), ['Ống thêm', 'Phụ kiện mẫu']);
+    assert.deepEqual(insertAbovePinned([L({ description: 'A' })], L({ description: 'B' })).map((l) => l.description), ['A', 'B'], 'không có hàng ghim => thêm ở cuối như cũ');
+    assert.equal(isBlankLine(pin[0]), true, 'chưa nhập số lượng => không lưu, không tính');
+    assert.equal(isBlankLine({ ...pin[0], quantity: '3' }), false);
+    assert.deepEqual(stripBlank(more).lines.map((l) => l.description), ['Ống thêm']);
+    assert.equal(draftFromTemplate({ starter: ST }).starter, ST); assert.equal(draftFromTemplate({}).starter, null);
+    assert.ok(!JSON.stringify(toSaveBody({ vatMode: 'QUOTE', vatPercent: 8, lines: [{ ...pin[0], quantity: '3' }] }, 1)).includes('pinned'), 'dấu ghim chỉ ở giao diện, không gửi máy chủ');
+  });
   it('khi lưu: bỏ hàng trống (cả hàng trống xen giữa), giữ thứ tự; lỗi của máy chủ / kiểm tại chỗ được trả về đúng hàng đang hiện', () => {
     const lines = [L(), L({ description: 'A' }), L(), L({ description: 'B' }), L()];
     const r = stripBlank(lines);
@@ -311,7 +329,7 @@ describe('Tự tính giá ống gió vải (phần thuần)', async () => {
     assert.deepEqual(reprice(CFG, big).map((l) => l.costPriceVnd), ['435.361', '435.361']);
   });
   it('tham số sale sửa được (hệ số, tỷ giá, giá tính): lấy từ cấu hình; kiểm số dương tối đa 4 chữ số thập phân', () => {
-    assert.deepEqual(pricingOf({ pricing: CFG }), { factor: '2', exchangeRate: '20000', calcUsdPerM2: '4' });
+    assert.deepEqual(pricingOf({ pricing: CFG }), { factor: '2', exchangeRate: '20.000', calcUsdPerM2: '4' });
     assert.equal(pricingOf({ pricing: null }), null);
     assert.deepEqual(validatePricing({ factor: '1,25', exchangeRate: '20000', calcUsdPerM2: '4' }), {});
     assert.deepEqual(Object.keys(validatePricing({ factor: '', exchangeRate: '0', calcUsdPerM2: '1.23456' })).sort(), ['pricing.calcUsdPerM2', 'pricing.exchangeRate', 'pricing.factor']);
@@ -325,7 +343,7 @@ describe('Tự tính giá ống gió vải (phần thuần)', async () => {
     const { toSaveBody, validateDraft } = await import('../src/features/quotes/quotesModel.js');
     const v = { vatMode: 'QUOTE', costVisible: true, lines: [], pricing: { ...CFG, factor: '1.6' } };
     const plain = { vatMode: 'QUOTE', costVisible: true, lines: [] };
-    assert.deepEqual(fromVersion(v).pricing, { factor: '1.6', exchangeRate: '20000', calcUsdPerM2: '4' });
+    assert.deepEqual(fromVersion(v).pricing, { factor: '1.6', exchangeRate: '20.000', calcUsdPerM2: '4' });
     assert.equal(fromVersion(plain).pricing, null);
     const f = { ...fromVersion(v), pricing: { factor: ' 1,5 ', exchangeRate: '20000', calcUsdPerM2: '4' } };
     assert.deepEqual(toSaveBody(f, 3).pricing, { factor: '1.5', exchangeRate: '20000', calcUsdPerM2: '4' });
@@ -339,5 +357,40 @@ describe('Tự tính giá ống gió vải (phần thuần)', async () => {
     const server = fromVersion({ vatMode: 'QUOTE', costVisible: true, lines: [], pricing: CFG });
     assert.equal(mergeDraft(server, { lines: [], pricing: { factor: '1.5', exchangeRate: '20000', calcUsdPerM2: '4' } }).pricing.factor, '1.5');
     assert.equal(mergeDraft(server, { lines: [] }).pricing.factor, '2');
+  });
+});
+
+// Owner 04/12/2026: số tiền hiện dấu chấm hàng nghìn NGAY KHI GÕ (15000 => 15.000; tỷ giá 25000 => 25.000) — quy tắc cho mọi ô tiền về sau.
+describe('Dấu chấm hàng nghìn khi gõ số tiền; khối lượng hàng điền sẵn tự tính', async () => {
+  const { liveRate, normParam, pricingOf, calcParams, reprice, validatePricing } = await import('../src/features/quotes/quotePricing.js');
+  const { starterLines: SL } = await import('../src/features/quotes/quoteSheet.js');
+  const CF = { kind: 'DUCT_AREA', diameterKey: 'dk', lengthKey: 'dai', pi: '3', extraLengthM: '0', calcUsdPerM2: '4', exchangeRate: '20000', factor: '2', costUsdPerM2: '3', bulkCostUsdPerM2: '2', bulkThresholdUsd: '999999' };
+  it('ô tiền: gõ chữ số nào cũng nhóm lại theo nghìn; chữ không phải số thì giữ nguyên để báo lỗi; mở bản nháp cũ cũng hiện có dấu chấm; gửi máy chủ thì bỏ dấu', () => {
+    assert.deepEqual(['15000', '15.0000', '999', '1000', '', '0012000'].map(liveVnd), ['15.000', '150.000', '999', '1.000', '', '12.000']);
+    assert.equal(liveVnd('12a'), '12a'); assert.equal(liveVnd('1,5'), '1,5');
+    const f = fromVersion({ vatMode: 'QUOTE', lines: [{ kind: 'ITEM', description: 'A', unit: 'm', quantity: '2', unitPriceVnd: '1636000', costPriceVnd: '900000', vatPercent: 8 }] });
+    assert.deepEqual([f.lines[0].unitPriceVnd, f.lines[0].costPriceVnd], ['1.636.000', '900.000']);
+    const b = toSaveBody({ ...f, costVisible: true }, 1);
+    assert.deepEqual([b.lines[0].unitPriceVnd, b.lines[0].costPriceVnd], ['1636000', '900000']);
+  });
+  it('tỷ giá: chấm là hàng nghìn, phẩy là thập phân; hệ số / giá tính vẫn nhận cả chấm lẫn phẩy làm thập phân', () => {
+    assert.deepEqual(['25000', '25.0005', '25000,5', '25.000,', '7'].map(liveRate), ['25.000', '250.005', '25.000,5', '25.000,', '7']);
+    assert.equal(liveRate('abc'), 'abc');
+    assert.deepEqual([normParam('25.000', 'exchangeRate'), normParam('25.000,5', 'exchangeRate'), normParam('1,5', 'factor'), normParam('1.5', 'factor')], ['25000', '25000.5', '1.5', '1.5']);
+    assert.equal(pricingOf({ pricing: { ...CF, exchangeRate: '20000.5' } }).exchangeRate, '20.000,5');
+    assert.deepEqual(calcParams({ factor: '1,5', exchangeRate: '20.000', calcUsdPerM2: '4' }), { factor: '1.5', exchangeRate: '20000', calcUsdPerM2: '4' });
+    assert.deepEqual(validatePricing({ factor: '1,5', exchangeRate: '20.000', calcUsdPerM2: '4' }), {});
+    assert.deepEqual(toSaveBody({ vatMode: 'QUOTE', vatPercent: 8, lines: [], pricing: { factor: '1,5', exchangeRate: '20.000', calcUsdPerM2: '4' } }, 1).pricing, { factor: '1.5', exchangeRate: '20000', calcUsdPerM2: '4' });
+  });
+  it('khối lượng hàng điền sẵn (mục 32): = hệ số × tổng (chiều dài × số lượng) các dòng ống, làm tròn LÊN số nguyên; chưa có dòng ống => để trống; không có hệ số => không đụng', () => {
+    const pin = SL({ rows: 6, lines: [{ description: 'Phụ kiện mẫu', unit: 'm', unitPriceVnd: '12345', vatPercent: null, quantityFactor: '3.5' }] })[0];
+    assert.equal(pin.quantityFactor, '3.5');
+    const duct = { ...emptyLine(), description: 'Ống', extra: { dk: '1000', dai: '2,5' }, quantity: '3' };
+    const out = reprice(CF, [duct, pin]);
+    assert.equal(out[1].quantity, '27', '3,5 × (2,5 × 3) = 26,25 => 27');
+    assert.equal(reprice(CF, out), out, 'không gì đổi => trả đúng mảng cũ');
+    assert.equal(reprice(CF, [{ ...pin, quantity: '9' }])[0].quantity, '', 'hết dòng ống => xoá khối lượng');
+    const manual = { ...pin, quantityFactor: undefined, quantity: '5' };
+    assert.equal(reprice(CF, [duct, manual])[1].quantity, '5');
   });
 });
