@@ -64,11 +64,15 @@ export async function runQuickCreate(ctl, form) {
 // ───── Trang "Tạo báo giá" (#/quotes/new): soạn ngay trên một trang, lưu một lần (mục 27) ─────
 // Bản nháp TẠI CHỖ dựng từ loại báo giá, cùng hình dạng một phiên bản của API để dùng lại màn hình soạn. Khách, người báo giá, ngày để trống:
 // máy chủ điền khi tạo báo giá (mục 8 điểm 1); câu chào và điều khoản của loại hiện sẵn để người dùng sửa. Người lập là người tạo phiên bản
-// nên thấy ô giá vốn (mục 7.3).
-export function draftFromTemplate(tpl) {
+// nên thấy ô giá vốn (mục 7.3). today (YYYY-MM-DD, trang truyền ngày hôm nay theo giờ Việt Nam): ngày báo giá = hôm nay, hiệu lực đến = hôm nay +
+// số ngày hiệu lực của loại (không ghi => 15) — đúng cách máy chủ điền, nhưng người dùng thấy và sửa được ngay trên trang.
+export const DEFAULT_VALID_DAYS = 15;
+export const addDays = (ymd, n) => { const ms = Date.parse(String(ymd || '') + 'T00:00:00Z'); return Number.isFinite(ms) ? new Date(ms + n * 864e5).toISOString().slice(0, 10) : ''; };
+export function draftFromTemplate(tpl, today = null) {
   const x = tpl || {};
+  const validDays = Number.isInteger(x.defaultValidDays) && x.defaultValidDays > 0 ? x.defaultValidDays : DEFAULT_VALID_DAYS;
   return { versionNo: 1, status: 'DRAFT', vatMode: x.vatMode === 'LINE' ? 'LINE' : 'QUOTE', costVisible: true, columns: Array.isArray(x.columns) ? x.columns : [],
-    quoteDate: null, validUntil: null, projectName: null, client: {}, quoter: {}, intro: x.intro || '', terms: x.defaultTerms || '', paymentInfo: '', note: '', lines: [] };
+    quoteDate: today || null, validUntil: today ? addDays(today, validDays) || null : null, validDays, projectName: null, client: {}, quoter: {}, intro: x.intro || '', terms: x.defaultTerms || '', paymentInfo: '', note: '', lines: [] };
 }
 
 // Các ô chữ của biểu mẫu soạn mà máy chủ có thể đã điền sẵn.
@@ -96,7 +100,7 @@ export async function runQuickSave(ctl, quick, draft, progress = {}) {
     // Khách mới: lưu vào Quản lý khách hàng TRƯỚC (cơ hội và báo giá cần khách đã có). Chỉ sau khi mọi ô đã hợp lệ; đã tạo rồi thì không tạo lại.
     if (quick.newCustomer && !prog.createdCustomer) {
       const nc = quick.newCustomer;
-      const c = await ctl.customers.create({ name: t(nc.name), contactName: t(nc.contactName), phone: t(nc.phone) });
+      const c = await ctl.customers.create({ name: t(nc.name), contactName: t(nc.contactName), phone: t(nc.phone), email: t(nc.email), address: t(nc.address) });
       if (c.duplicate) return { ok: false, duplicate: true, progress: prog };
       if (!c.ok) { const fe = {}; for (const [k, v] of Object.entries(c.fieldErrors || {})) fe[k === 'name' ? 'newCustomerName' : k === 'phone' ? 'newCustomerPhone' : k] = v; return { ok: false, stage: 'customer', error: c.error || null, fieldErrors: fe, progress: prog }; }
       prog = { ...prog, createdCustomer: c.customer };

@@ -3,7 +3,7 @@ import { Button, EmptyState, Icon, Input, Radio, Select } from '../../ds/index.j
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { CustomerPicker } from '../opportunities/OpportunitiesPage.jsx';
-import { canCreate, typeRequiresProject } from '../opportunities/opportunitiesModel.js';
+import { canCreate, todayVN, typeRequiresProject } from '../opportunities/opportunitiesModel.js';
 import { scopeOfUi } from '../opportunities/OpportunityActions.jsx';
 import { QuoteEditor } from './QuoteEditor.jsx';
 import { quoteCan } from './QuotesTab.jsx';
@@ -22,7 +22,7 @@ export function QuoteNewPage({ ui }) {
   const meta = os.meta.data;
   const mayNewOpp = canCreate(scopeOfUi(ui));
   const mayNewCust = typeof ui.can === 'function' && ui.can('customer.create') === true;
-  // Khách CHƯA có trong CRM: nhập tại chỗ { name, contactName, phone }; được lưu vào Quản lý khách hàng khi lưu báo giá (mục 27).
+  // Khách CHƯA có trong CRM: { name: tên vừa gõ ở ô tìm }; thông tin nhập ngay ở các ô của khối "Khách hàng" và được lưu vào Quản lý khách hàng khi lưu báo giá (mục 27).
   const [newCust, setNewCust] = React.useState(null);
   const [cust, setCust] = React.useState(() => takeCustomerPreset());   // khách chọn sẵn khi mở từ chi tiết khách hàng (đổi được)
   const [f, setF] = React.useState(EMPTY_QUICK);
@@ -58,9 +58,18 @@ export function QuoteNewPage({ ui }) {
 
   // Chọn khách => đọc hồ sơ khách + người liên hệ chính để điền ngay khối "Khách hàng" in trên báo giá (không bắt gõ hai nơi). Đọc lỗi => để trống,
   // máy chủ vẫn tự điền khi lưu. Bỏ chọn khách => xoá phần đã tự điền.
+  // Người báo giá: họ tên của tài khoản đang đăng nhập + mặc định cá nhân đã lưu (chức vụ, điện thoại, email). Không đọc được => để trống, máy chủ tự điền khi lưu.
+  const [mine0, setMine0] = React.useState(null);
+  React.useEffect(() => { let live = true; if (typeof quotes.myDefaults === 'function') quotes.myDefaults().then((r) => { if (live && r.ok && r.data) setMine0(r.data); }); return () => { live = false; }; }, [quotes]);
+  const quoterFill = React.useMemo(() => {
+    const o = {}; const name = ui.me && typeof ui.me.fullName === 'string' ? ui.me.fullName.trim() : '';
+    if (name) o.quoterName = name;
+    if (mine0) { o.quoterTitle = mine0.quoterTitle || ''; o.quoterPhone = mine0.quoterPhone || ''; o.quoterEmail = mine0.quoterEmail || ''; }
+    return Object.keys(o).length ? o : null;
+  }, [ui.me, mine0]);
   const [prefill, setPrefill] = React.useState(null);
   React.useEffect(() => {
-    if (newCust) { setPrefill(clientPrefill({ name: newCust.name, phone: newCust.phone }, { fullName: newCust.contactName })); return undefined; }   // khách mới: điền theo chính các ô đang gõ
+    if (newCust) { setPrefill(clientPrefill({ name: newCust.name }, null)); return undefined; }   // khách mới: tên vừa gõ ở ô tìm được mang sang ô Công ty
     if (!custId) { setPrefill((p) => (p ? clientPrefill(null, null) : p)); return undefined; }
     let live = true; const api = ui.customerApi;
     Promise.all([api.loadDetail(custId), api.loadContact(custId)]).then(() => {
@@ -80,41 +89,57 @@ export function QuoteNewPage({ ui }) {
   const targets = (made ? [made] : mine.items).map((o) => ({ value: o.id, label: o.code + ' · ' + o.title }));
   const targetOptions = made ? targets : targets.concat(mayNewOpp ? [{ value: NEW_OPPORTUNITY, label: 'Tạo cơ hội mới' }] : []);
   const blocked = (!!cust && mine.status === 'ready' && !mine.items.length && !mayNewOpp && !made) || (!!newCust && !mayNewOpp && !made);
-  const setNC = (k) => (e) => { const val = e && e.target ? e.target.value : e; setNewCust((x) => ({ ...x, [k]: val })); clear(k === 'name' ? 'newCustomerName' : 'newCustomerPhone'); };
   // Lưu khách mới bằng đúng đường của màn hình Quản lý khách hàng (POST /customers, rồi người liên hệ chính nếu có tên).
   const customers = { create: async (nc) => {
-    const r = await ui.customerApi.submit({ name: nc.name, phone: nc.phone }, nc.contactName);
+    const r = await ui.customerApi.submit({ name: nc.name, phone: nc.phone, email: nc.email, address: nc.address }, nc.contactName);
     if (r.duplicate) return r;
     if (!r.ok) return { ok: false, error: r.error, fieldErrors: r.error && r.error.field ? { [r.error.field]: r.error.message } : {} };
     return { ok: true, customer: { id: r.customer.id, code: r.customer.code, name: r.customer.name } };
   } };
   const template = tpl.items.find((x) => x.id === f.templateId) || null;
   // Bản nháp tại chỗ theo loại đang chọn (đổi loại => dựng lại vì cột riêng và cách tính VAT khác nhau).
-  const draft = React.useMemo(() => (template ? draftFromTemplate(template) : null), [template]);
+  // Ngày báo giá mặc định = hôm nay (giờ Việt Nam), hiệu lực đến = hôm nay + số ngày hiệu lực của loại; cả hai sửa được.
+  const today = React.useMemo(() => todayVN(), []);
+  const draft = React.useMemo(() => (template ? draftFromTemplate(template, today) : null), [template, today]);
 
   const submit = async (form) => {
     setRunning(true);
     let r;
-    try { r = await runQuickSave({ opps, quotes, customers }, { ...f, customerId: custId, newCustomer: newCust }, form, progress); } finally { setRunning(false); }
+    // Khách mới: thông tin lấy từ CHÍNH các ô của khối "Khách hàng" (Công ty = tên khách, Khách hàng / Client = người liên hệ chính).
+    const nc = newCust ? { name: form.clientCompany, contactName: form.clientName, phone: form.clientPhone, email: form.clientEmail, address: form.clientAddress } : null;
+    try { r = await runQuickSave({ opps, quotes, customers }, { ...f, customerId: custId, newCustomer: nc }, form, progress); } finally { setRunning(false); }
     if (r.duplicate) return r;
     setProgress(r.progress || {});
     if (r.ok) {
+      // Người dùng sửa chức vụ / điện thoại / email người báo giá => ghi lại làm mặc định cá nhân cho các báo giá sau (ô để trống = giữ mặc định cũ).
+      // Ghi không được thì báo giá vẫn đã lưu xong: chỉ nhắc, không chặn.
+      if (mine0 && typeof quotes.saveMyDefaults === 'function') {
+        const pick = (k) => { const x = String(form[k] == null ? '' : form[k]).trim(); return x || mine0[k] || null; };
+        const next = { quoterTitle: pick('quoterTitle'), quoterPhone: pick('quoterPhone'), quoterEmail: pick('quoterEmail'), paymentInfo: mine0.paymentInfo || '' };
+        if (['quoterTitle', 'quoterPhone', 'quoterEmail'].some((k) => next[k] !== (mine0[k] || null))) {
+          const d = await quotes.saveMyDefaults(next);
+          if (!d.ok) ui.toast({ tone: 'warning', title: 'Chưa ghi nhớ được thông tin người báo giá', message: 'Báo giá đã lưu. Lần sau các ô người báo giá vẫn hiện giá trị cũ.' });
+        }
+      }
       ui.toast({ tone: 'success', title: 'Đã tạo báo giá', message: r.data.code + (r.progress && r.progress.createdOpportunity ? ' · cơ hội ' + r.progress.createdOpportunity.code : '') + (r.progress && r.progress.createdCustomer ? ' · khách hàng mới ' + r.progress.createdCustomer.code : '') });
       ui.navigate('/quotes/' + r.data.id);
       return r;
     }
-    const fe = r.fieldErrors || {};
+    // Lỗi của khách mới hiện ngay tại ô tương ứng của khối "Khách hàng" (tên khách = ô Công ty).
+    const fe = { ...(r.fieldErrors || {}) };
+    if (fe.newCustomerName) fe.clientCompany = fe.newCustomerName;
+    if (fe.newCustomerPhone) fe.clientPhone = fe.newCustomerPhone;
     setErrs(fe);
-    if (r.invalid && Object.keys(fe).some((k) => !k.startsWith('lines') && k !== 'vatPercent')) return { ...r, error: { title: 'Còn ô chưa điền', message: 'Điền các ô được đánh dấu ở phần "Khách hàng và loại báo giá" rồi lưu lại.' }, invalid: false };
-    return r;
+    if (r.invalid && Object.keys(fe).some((k) => !k.startsWith('lines') && k !== 'vatPercent')) return { ...r, fieldErrors: fe, error: { title: 'Còn ô chưa điền', message: 'Điền các ô được đánh dấu rồi lưu lại.' }, invalid: false };
+    return { ...r, fieldErrors: fe };
   };
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+  const allFill = React.useMemo(() => (quoterFill || prefill ? { ...(quoterFill || {}), ...(prefill || {}) } : null), [quoterFill, prefill]);
+  const head = (
+    <>
       <div><Button variant="ghost" size="sm" icon="arrow-left" onClick={() => ui.navigate('/quotes')}>Danh sách báo giá</Button></div>
-      <section className="sg-card sg-glass" style={card(ui)} aria-label="Khách hàng và loại báo giá">
-        <h2 style={{ margin: 0, font: 'var(--type-h2)' }}>Tạo báo giá</h2>
-        <p style={{ margin: 0, font: 'var(--type-sm)', color: 'var(--text-2)' }}>Chọn khách và loại báo giá, nhập dòng hàng ngay bên dưới rồi bấm "Lưu báo giá". Chưa lưu thì chưa có gì được tạo.</p>
+      {progress.quote || made || progress.createdCustomer || tpl.status === 'error' ? (
+      <section className="sg-card sg-glass" style={card(ui)} aria-label="Tình trạng lưu">
         {progress.quote ? (
           <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--warning-text)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <span style={{ flex: 1, minWidth: 0 }}>{'Đã tạo báo giá ' + progress.quote.code + ' nhưng chưa lưu được nội dung. Sửa ô được đánh dấu rồi bấm "Lưu báo giá" lần nữa — hệ thống không tạo thêm báo giá.'}</span>
@@ -129,42 +154,12 @@ export function QuoteNewPage({ ui }) {
           <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--warning-text)' }}>{'Đã lưu khách hàng ' + progress.createdCustomer.code + ' vào Quản lý khách hàng nhưng chưa lập được báo giá. Bấm "Lưu báo giá" để thử lại — hệ thống không tạo thêm khách hàng.'}</div>
         ) : null}
         {tpl.status === 'error' ? <ApiErrorBox error={tpl.error} /> : null}
-        <div style={{ display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14, alignItems: 'start' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-            {newCust ? (
-              <div className="sg-field" style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 12, borderRadius: 10, border: '1px solid var(--border-subtle)', background: 'var(--surface-sunken)' }}>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                  <span style={{ flex: 1, minWidth: 0, fontWeight: 600 }}>Khách hàng mới</span>
-                  <Button size="sm" variant="ghost" disabled={running || started} onClick={() => { setNewCust(null); clear('newCustomerName'); }}>Chọn khách có sẵn</Button>
-                </div>
-                <Input label="Tên công ty / khách hàng" required maxLength={200} autoComplete="off" value={newCust.name} onChange={setNC('name')} error={errs.newCustomerName} disabled={running || started} />
-                <div style={{ display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : '1fr 1fr', gap: 10 }}>
-                  <Input label="Người liên hệ" maxLength={200} autoComplete="off" value={newCust.contactName} onChange={setNC('contactName')} disabled={running || started} />
-                  <Input label="Điện thoại" maxLength={30} autoComplete="off" value={newCust.phone} onChange={setNC('phone')} error={errs.newCustomerPhone} disabled={running || started} />
-                </div>
-                <div role="note" style={{ font: 'var(--type-caption)', color: 'var(--text-2)', display: 'flex', gap: 6, alignItems: 'flex-start' }}><Icon name="info" size={13} />Khách này sẽ được lưu vào Quản lý khách hàng khi bạn lưu báo giá, do bạn phụ trách. Mã số thuế, địa chỉ… bổ sung sau ở hồ sơ khách.</div>
-                {!mayNewOpp ? <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--error-text)' }}>Tài khoản của bạn không có quyền tạo cơ hội nên chưa lập được báo giá cho khách mới.</div> : null}
-              </div>
-            ) : (
-              <CustomerPicker ui={ui} value={cust} onPick={(c) => { setCust(c); clear('customerId'); }} error={errs.customerId} disabled={running || started}
-                onNew={mayNewCust ? (term) => { setCust(null); setNewCust({ name: term, contactName: '', phone: '' }); clear('customerId'); } : null} />
-            )}
-            {cust && mine.status === 'loading' ? <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-3)' }}>Đang xem cơ hội của khách…</div> : null}
-            {cust && mine.status === 'error' ? <ApiErrorBox error={mine.error} /> : null}
-            {blocked ? <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--error-text)' }}>Khách này chưa có cơ hội đang mở nào do bạn phụ trách, và tài khoản của bạn không có quyền tạo cơ hội. Hãy nhờ người phụ trách tạo cơ hội trước.</div> : null}
-            {cust && mine.status === 'ready' && targetOptions.length > 1 ? (
-              <Select label="Gắn vào cơ hội" required value={f.target} onChange={set('target')} error={errs.target} disabled={running || started} options={targetOptions}
-                hint="Khách đang có cơ hội mở. Báo giá cho cùng một việc nên gắn vào cơ hội đó; việc khác thì tạo cơ hội mới." />
-            ) : null}
-            {cust && mine.status === 'ready' && targetOptions.length === 1 && !isNew ? <div role="note" style={{ font: 'var(--type-sm)', color: 'var(--text-2)' }}>{'Báo giá sẽ gắn vào cơ hội ' + targetOptions[0].label + '.'}</div> : null}
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-            <Select label="Loại báo giá" required value={f.templateId} onChange={set('templateId')} error={errs.templateId} disabled={running || !!progress.quote || tpl.status !== 'ready'}
-              hint={tpl.status === 'loading' ? 'Đang tải…' : 'Quyết định các cột riêng của bảng dòng hàng. Đổi loại sẽ xoá các dòng đã nhập.'} options={[{ value: '', label: '— Chọn loại —' }].concat(tpl.items.map((x) => ({ value: x.id, label: x.name })))} />
-            <Input label="Hạng mục" required maxLength={120} placeholder="Ví dụ: Ống gió vải tầng 3" value={f.itemName} onChange={set('itemName')} error={errs.itemName} disabled={running || !!progress.quote} hint="Tên việc báo giá; dùng trong tên tệp và làm tiêu đề cơ hội mới." />
-          </div>
-        </div>
-        {isNew ? (
+      </section>
+      ) : null}
+    </>
+  );
+  // Khách chưa có cơ hội phù hợp => cơ hội mới được tạo khi lưu: chọn loại cơ hội (và dự án / phạm vi khi loại có thi công).
+  const oppBlock = isNew ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 4, borderTop: '1px solid var(--border-subtle)' }}>
             <div role="note" style={{ font: 'var(--type-sm)', color: 'var(--text-2)', display: 'flex', gap: 6, alignItems: 'flex-start' }}><Icon name="info" size={14} />Cơ hội mới sẽ được tạo cho khách này khi lưu, tiêu đề lấy theo hạng mục; giá trị cơ hội tự cập nhật khi báo giá được gửi.</div>
             <div className="sg-field" role="radiogroup" aria-label="Loại cơ hội">
@@ -182,13 +177,51 @@ export function QuoteNewPage({ ui }) {
               </div>
             ) : null}
           </div>
-        ) : null}
-      </section>
-      {draft ? (
-        <QuoteEditor key={template.id} ui={ui} q={null} v={draft} submit={submit} busy={running} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={prefill}
-          autoFillNote="Đây là thông tin IN TRÊN tờ báo giá. Chọn khách ở trên là các ô khách hàng tự điền — chỉ sửa khi tờ báo giá cần ghi khác hồ sơ. Ô người báo giá và ngày để trống sẽ được điền từ hồ sơ của bạn khi lưu." />
+  ) : null;
+  // Đầu khối "Khách hàng": tìm khách đã có HOẶC báo đang nhập khách mới (thông tin gõ ngay ở các ô của khối), rồi cơ hội để gắn báo giá.
+  const clientTop = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+      {newCust ? (
+        <>
+          <div role="note" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '8px 12px', borderRadius: 10, border: '1px solid var(--border-subtle)', background: 'var(--surface-sunken)', font: 'var(--type-sm)' }}>
+            <Icon name="info" size={14} color="var(--text-3)" />
+            <span style={{ flex: 1, minWidth: 0 }}><b>Khách hàng mới.</b> Nhập thông tin ở các ô bên dưới — ô "Công ty" là tên khách hàng (bắt buộc). Khách này sẽ được lưu vào Quản lý khách hàng khi bạn lưu báo giá, do bạn phụ trách.</span>
+            <Button size="sm" variant="ghost" disabled={running || started} onClick={() => setNewCust(null)}>Chọn khách có sẵn</Button>
+          </div>
+          {!mayNewOpp ? <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--error-text)' }}>Tài khoản của bạn không có quyền tạo cơ hội nên chưa lập được báo giá cho khách mới.</div> : null}
+        </>
       ) : (
-        <section className="sg-card sg-solid"><EmptyState compact icon="file-text" title="Chọn loại báo giá để bắt đầu nhập" description="Bảng dòng hàng, thông tin khách và điều khoản hiện ra ngay sau khi chọn loại báo giá ở trên." /></section>
+        <CustomerPicker ui={ui} value={cust} onPick={(c) => { setCust(c); clear('customerId'); }} error={errs.customerId} disabled={running || started}
+          onNew={mayNewCust ? (term) => { setCust(null); setNewCust({ name: term }); clear('customerId'); } : null} />
+      )}
+      {cust && mine.status === 'loading' ? <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-3)' }}>Đang xem cơ hội của khách…</div> : null}
+      {cust && mine.status === 'error' ? <ApiErrorBox error={mine.error} /> : null}
+      {blocked ? <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--error-text)' }}>Khách này chưa có cơ hội đang mở nào do bạn phụ trách, và tài khoản của bạn không có quyền tạo cơ hội. Hãy nhờ người phụ trách tạo cơ hội trước.</div> : null}
+      {cust && mine.status === 'ready' && targetOptions.length > 1 ? (
+        <Select label="Gắn vào cơ hội" required value={f.target} onChange={set('target')} error={errs.target} disabled={running || started} options={targetOptions}
+          hint="Khách đang có cơ hội mở. Báo giá cho cùng một việc nên gắn vào cơ hội đó; việc khác thì tạo cơ hội mới." />
+      ) : null}
+      {cust && mine.status === 'ready' && targetOptions.length === 1 && !isNew ? <div role="note" style={{ font: 'var(--type-sm)', color: 'var(--text-2)' }}>{'Báo giá sẽ gắn vào cơ hội ' + targetOptions[0].label + '.'}</div> : null}
+      {oppBlock}
+    </div>
+  );
+  // Đầu khối dòng hàng: loại báo giá (quyết định cột riêng của bảng) và hạng mục (tên việc báo giá) nằm ngay trên bảng nhập.
+  const linesTop = (
+    <div style={{ display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14, alignItems: 'start', paddingBottom: 12, borderBottom: '1px solid var(--border-subtle)' }}>
+      <Select label="Loại báo giá" required value={f.templateId} onChange={set('templateId')} error={errs.templateId} disabled={running || !!progress.quote || tpl.status !== 'ready'}
+        hint="Quyết định các cột riêng của bảng dòng hàng. Đổi loại sẽ xoá các dòng đã nhập." options={tpl.items.map((x) => ({ value: x.id, label: x.name }))} />
+      <Input label="Hạng mục" required maxLength={120} placeholder="Ví dụ: Ống gió vải tầng 3" value={f.itemName} onChange={set('itemName')} error={errs.itemName} disabled={running || !!progress.quote} hint="Tên việc báo giá; dùng trong tên tệp và làm tiêu đề cơ hội mới." />
+    </div>
+  );
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {head}
+      {draft ? (
+        <QuoteEditor ui={ui} q={null} v={draft} submit={submit} busy={running} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} linesTop={linesTop}
+          quoterNote="Tự điền theo tài khoản đang đăng nhập, sửa được. Chức vụ, điện thoại, email bạn sửa ở đây sẽ được ghi nhớ làm mặc định cho các báo giá sau."
+          autoFillNote="Các ô dưới đây IN TRÊN tờ báo giá. Chọn khách có sẵn thì các ô tự điền — sửa được khi tờ báo giá cần ghi khác hồ sơ. Ngày báo giá mặc định là hôm nay, hiệu lực tự cộng theo loại báo giá — đều sửa được. Ô để trống ở khối người báo giá (cuối trang) sẽ được điền từ hồ sơ của bạn khi lưu." />
+      ) : (
+        <section className="sg-card sg-solid"><EmptyState compact icon="file-text" title={tpl.status === 'loading' ? 'Đang tải loại báo giá…' : 'Chưa có loại báo giá nào đang dùng'} description="Biểu mẫu nhập báo giá hiện ra khi có ít nhất một loại báo giá đang dùng." /></section>
       )}
     </div>
   );

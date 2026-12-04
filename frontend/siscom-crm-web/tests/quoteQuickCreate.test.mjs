@@ -102,6 +102,10 @@ const itemLine = (over = {}) => ({ ...emptyLine('ITEM'), description: 'Ống gi�
 describe('Trang Tạo báo giá — bản nháp tại chỗ', () => {
   it('bản nháp dựng từ loại báo giá: đúng cột riêng và cách tính VAT; câu chào, điều khoản của loại hiện sẵn; người lập thấy ô giá vốn; chưa có dòng', () => {
     const v = draftFromTemplate(TPLX);
+    // Trang truyền ngày hôm nay => ngày báo giá = hôm nay, hiệu lực = hôm nay + số ngày của loại (mặc định 15); không truyền => để trống như cũ.
+    const d = draftFromTemplate({ ...TPLX, defaultValidDays: 15 }, '2026-12-20'); assert.deepEqual([d.quoteDate, d.validUntil, d.validDays], ['2026-12-20', '2027-01-04', 15]);
+    assert.equal(draftFromTemplate({ ...TPLX, defaultValidDays: null }, '2026-12-20').validUntil, '2027-01-04', 'loại không ghi số ngày => 15');
+    assert.equal(draftFromTemplate({ ...TPLX, defaultValidDays: 30 }, '2026-12-20').validUntil, '2027-01-19');
     assert.deepEqual([v.status, v.vatMode, v.costVisible, v.columns, v.intro, v.terms, v.lines], ['DRAFT', 'QUOTE', true, TPLX.columns, 'Kính gửi Quý khách', 'Giá chưa gồm vận chuyển', []]);
     const f = fromVersion(v);
     assert.deepEqual([f.clientName, f.quoterName, f.quoteDate, f.validUntil, f.vatPercent], ['', '', '', '', null]);
@@ -209,7 +213,7 @@ describe('Trang Tạo báo giá — khách hàng mới (chưa có trong CRM)', (
     const f = fakes3();
     const r = await runQuickSave(f, quickNew(), blank(), {});
     assert.deepEqual(f.calls.map((c) => c[0]), ['customer', 'opp', 'quote']);
-    assert.deepEqual(f.calls[0][1], { name: 'Công ty TNHH Mới', contactName: 'Anh Dũng', phone: '0911 222 333' });
+    assert.deepEqual(f.calls[0][1], { name: 'Công ty TNHH Mới', contactName: 'Anh Dũng', phone: '0911 222 333', email: '', address: '' });
     assert.equal(f.calls[1][1].customerId, 'c-new');
     assert.equal(r.ok, true); assert.equal(r.progress.createdCustomer.code, 'KH-00099');
   });
