@@ -274,3 +274,15 @@ textarea.sg-input{resize:vertical;min-height:72px}
 @media (max-width:480px){.sg-topbar__actions .sg-avatar{display:none}}
 @media (max-width:1024px){.sg-topbar .sg-btn--ai .sg-ai-label{display:none}}
 @media (max-width:768px){:root{--page-gutter:16px}.sg-topbar{gap:8px}.sg-topbar__actions{gap:4px;flex-shrink:0}.sg-topbar__actions .sg-tb-label{display:none}.sg-topbar__actions .sg-tb-btn{padding-left:9px;padding-right:9px}.sg-search{display:none}.sg-crumbs{display:none}.sg-topbar__title{min-width:0}.sg-modal__head,.sg-modal__body,.sg-modal__foot{padding-left:16px;padding-right:16px}}
+
+/* Bảng dòng hàng báo giá kiểu bảng tính: kẻ ô, ô nhập phẳng lấp đầy ô, viền nổi ở ô đang đứng. */
+.sg-sheet{border-collapse:collapse}.sg-sheet th,.sg-sheet td{border:1px solid var(--border-default)}
+.sg-sheet thead th{background:var(--surface-sunken);padding:6px 8px}
+.sg-sheet tbody td{vertical-align:middle}.sg-sheet tbody td:has(.sg-control){padding:0!important}
+.sg-sheet tbody td:first-child{text-align:center;background:var(--surface-sunken);min-width:34px}
+.sg-sheet tbody td .sg-control{border:0;border-radius:0;background:transparent;box-shadow:none;padding:0 8px;height:34px}
+.sg-sheet tbody td .sg-control:focus-within{box-shadow:inset 0 0 0 2px var(--primary)}
+.sg-sheet tbody td .sg-control--error{box-shadow:inset 0 0 0 2px var(--error)}
+.sg-sheet tbody td [role=alert]{padding:0 8px 4px}
+.sg-sheet tbody tr:hover td{background:var(--primary-soft)}.sg-sheet tbody tr:hover td:first-child{background:var(--surface-sunken)}
+.sg-sheet tbody td .sg-input{width:0}.sg-sheet thead th{min-width:64px}
