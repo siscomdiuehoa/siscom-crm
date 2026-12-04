@@ -64,7 +64,7 @@ export function CustomerPicker({ ui, value, onPick, error, disabled, onNew = nul
   );
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <Input label="Khách hàng" required icon="search" placeholder="Gõ tên, mã hoặc MST (ít nhất 2 ký tự)…" value={q} onChange={(e) => setQ(e.target.value)} error={error} disabled={disabled} />
+      <Input label="Khách hàng" required icon="search" type="search" autoComplete="off" placeholder="Gõ tên, mã hoặc MST (ít nhất 2 ký tự)…" value={q} onChange={(e) => setQ(e.target.value)} error={error} disabled={disabled} />
       {found.status === 'loading' ? <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-3)' }}>Đang tìm…</div> : null}
       {found.status === 'error' ? <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--error-text)' }}>Không tìm được khách hàng. Vui lòng thử lại.</div> : null}
       {found.status === 'ready' && !found.items.length ? <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-3)' }}>Không có khách hàng phù hợp trong phạm vi của bạn.</div> : null}

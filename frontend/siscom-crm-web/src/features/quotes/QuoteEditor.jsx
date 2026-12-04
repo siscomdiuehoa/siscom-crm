@@ -3,6 +3,7 @@ import { Button, IconButton, Input, Select } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { addDays } from './quoteQuickCreate.js';
+import { isBlankLine, padLines, rowIndex, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, moveLine, previewMargin, previewTotals, MAX_LINES } from './quotesModel.js';
 
 // Báo giá Q7: màn hình SOẠN bản nháp (docs/QUOTES_DESIGN.md mục 8 điểm 2, mục 10). Hai khối đầu trang; bảng dòng hàng nhập trực tiếp với các cột
@@ -19,11 +20,12 @@ const HEAD_KEYS = ['clientName', 'clientContact', 'clientCompany', 'clientPhone'
 
 // clientTop / linesTop (tuỳ chọn): nội dung trang "Tạo báo giá" chèn vào đầu khối "Khách hàng" (ô tìm khách) và đầu khối dòng hàng (loại báo giá, hạng mục).
 // submit (tuỳ chọn): trang "Tạo báo giá" (mục 27) tự lo việc lưu — biểu mẫu chưa gắn với báo giá nào trên máy chủ (q = null).
-export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = false, saveDisabled = false, saveLabel = 'Lưu nháp', autoFillNote = null, prefill = null, clientTop = null, linesTop = null, quoterNote = null }) {
+export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = false, saveDisabled = false, saveLabel = 'Lưu nháp', autoFillNote = null, prefill = null, clientTop = null, linesTop = null, quoterNote = null, minRows = 0, onHead = null }) {
   const ctl = ui.customerApi.quotes;
   const s = useCustomerApiState(ctl);
   const busy = !!s.busy || extBusy;
-  const [f, setF] = React.useState(() => fromVersion(v));
+  // minRows (tuỳ chọn, trang "Tạo báo giá"): bảng mở sẵn chừng ấy hàng trống để gõ như bảng tính; hàng trống không được kiểm / gửi khi lưu.
+  const [f, setF] = React.useState(() => { const n = fromVersion(v); if (minRows) n.lines = padLines(n.lines, minRows); return n; });
   const [errs, setErrs] = React.useState({});
   const [error, setError] = React.useState(null);
   const [savedAt, setSavedAt] = React.useState(null);
@@ -33,7 +35,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   // nhưng GIỮ các ô khách hàng, người báo giá và ngày đã gõ.
   React.useEffect(() => {
     if (first.current) { first.current = false; return; }
-    setF((x) => { const n = fromVersion(v); if (submit) for (const k of HEAD_KEYS) n[k] = x[k]; return n; }); setErrs({});
+    setF((x) => { const n = fromVersion(v); if (submit) for (const k of HEAD_KEYS) n[k] = x[k]; if (minRows) n.lines = padLines(n.lines, minRows); return n; }); setErrs({});
   }, [v]);
   // prefill (tuỳ chọn, trang "Tạo báo giá"): giá trị tự điền cho các ô đầu trang khi chọn khách. Chỉ ghi vào ô đang trống hoặc còn nguyên giá trị
   // tự điền lần trước — ô người dùng đã sửa tay thì giữ.
@@ -55,6 +57,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
       return n;
     });
     setErrs((x) => ({ ...x, [k]: undefined, ...(k === 'quoteDate' ? { validUntil: undefined } : {}) })); setSavedAt(null);
+    if (onHead) onHead(k, val);   // trang "Tạo báo giá" theo dõi ô Công ty để nhận ra khách mới
   };
   const setLine = (i, k) => (e) => {
     const val = e && e.target ? e.target.value : e;
@@ -64,10 +67,15 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   const add = (kind) => { setF((x) => (x.lines.length >= MAX_LINES ? x : { ...x, lines: x.lines.concat([emptyLine(kind)]) })); setSavedAt(null); };
   const remove = (i) => { setF((x) => ({ ...x, lines: x.lines.filter((_, j) => j !== i) })); setErrs({}); setSavedAt(null); };
   const move = (i, d) => { setF((x) => ({ ...x, lines: moveLine(x.lines, i, d) })); setErrs({}); setSavedAt(null); };
-  const t = previewTotals(f.lines, f.vatMode, f.vatPercent);
-  const mg = f.costVisible ? previewMargin(f.lines, t.amounts) : null;
+  // Hàng trống của bảng tính không tham gia tổng tạm tính / lãi gộp (giữ nguyên vị trí để chỉ số dòng không lệch).
+  const calcLines = minRows ? f.lines.map((l) => (isBlankLine(l) ? { ...l, kind: 'SECTION' } : l)) : f.lines;
+  const t = previewTotals(calcLines, f.vatMode, f.vatPercent);
+  const mg = f.costVisible ? previewMargin(calcLines, t.amounts) : null;
   const save = async () => {
-    const r = submit ? await submit(f) : await ctl.save(q, v.versionNo, f);
+    const sb = minRows ? stripBlank(f.lines) : null;
+    const form = sb ? { ...f, lines: sb.lines } : f;
+    const r0 = submit ? await submit(form) : await ctl.save(q, v.versionNo, form);
+    const r = sb && r0 && r0.fieldErrors ? { ...r0, fieldErrors: remapLineErrors(r0.fieldErrors, sb.kept) } : r0;
     if (r.duplicate) return;
     if (r.ok && submit) return;   // trang "Tạo báo giá" tự báo và chuyển sang báo giá vừa tạo
     if (r.ok) { setErrs({}); setError(null); setSavedAt(new Date()); ui.toast({ tone: 'success', title: 'Đã lưu nháp', message: q.code + ' v' + v.versionNo }); onSaved(r.data); return; }
@@ -76,7 +84,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   };
 
   const inp = (i, k, label, extra = {}) => (
-    <><Input size="sm" aria-label={'Dòng ' + (i + 1) + ': ' + label} value={k.startsWith('extra.') ? f.lines[i].extra[k.slice(6)] || '' : f.lines[i][k] || ''} onChange={setLine(i, k)} disabled={busy} error={undefined} {...extra} />{errText(errs['lines[' + i + '].' + k.replace(/^extra\..*/, 'extra')])}</>
+    <><Input size="sm" data-r={i} data-k={k} aria-label={'Dòng ' + (i + 1) + ': ' + label} value={k.startsWith('extra.') ? f.lines[i].extra[k.slice(6)] || '' : f.lines[i][k] || ''} onChange={setLine(i, k)} disabled={busy} error={undefined} {...extra} />{errText(errs['lines[' + i + '].' + k.replace(/^extra\..*/, 'extra')])}</>
   );
   const vatSel = (i) => <Select size="sm" aria-label={'Dòng ' + (i + 1) + ': VAT'} value={f.lines[i].vatPercent == null ? '' : String(f.lines[i].vatPercent)} onChange={(val) => setLine(i, 'vatPercent')(val === '' ? null : val === '8' ? 8 : 10)} options={[{ value: '', label: '—' }].concat(VAT_OPTIONS)} disabled={busy} />;
   const tools = (i) => (
@@ -86,12 +94,29 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
       <IconButton icon="trash-2" size="sm" label={'Xoá dòng ' + (i + 1)} disabled={busy} onClick={() => remove(i)} />
     </div>
   );
-  const amountOf = (i) => (f.lines[i].kind === 'ITEM' ? (t.amounts[i] === null ? '—' : fmtVnd(t.amounts[i])) : '');
+  const amountOf = (i) => (f.lines[i].kind === 'ITEM' ? (t.amounts[i] === null ? (minRows && isBlankLine(f.lines[i]) ? '' : '—') : fmtVnd(t.amounts[i])) : '');
   const nItemCols = 6 + cols.length + (lineMode ? 1 : 0) + (f.costVisible ? 1 : 0);
 
+  // Bảng kiểu bảng tính: Enter / mũi tên xuống-lên chuyển sang ô cùng cột ở hàng dưới / trên; dán nhiều ô chép từ Excel thì điền sang phải và xuống dưới.
+  const sheetKeys = ['description'].concat(cols.map((c) => 'extra.' + c.key), ['unit', 'quantity', 'unitPriceVnd'], lineMode ? [null] : [], [null], f.costVisible ? ['costPriceVnd'] : [], ['note']);
+  const cellOf = (e) => { const el = e.target; return el && el.tagName === 'INPUT' && el.dataset && el.dataset.r != null ? el : null; };
+  const onSheetKey = (e) => {
+    const el = cellOf(e); if (!el) return;
+    const d = e.key === 'ArrowDown' || e.key === 'Enter' ? 1 : e.key === 'ArrowUp' ? -1 : 0; if (!d) return;
+    const r = rowIndex(el.dataset.r) + d;
+    const nx = e.currentTarget.querySelector('input[data-r="' + r + '"][data-k="' + el.dataset.k + '"]') || e.currentTarget.querySelector('input[data-r="' + r + '"]');
+    if (nx) { e.preventDefault(); nx.focus(); if (typeof nx.select === 'function') nx.select(); }
+  };
+  const onSheetPaste = (e) => {
+    const el = cellOf(e); if (!el || busy) return;
+    const g = parseGrid(e.clipboardData ? e.clipboardData.getData('text') : ''); const start = sheetKeys.indexOf(el.dataset.k);
+    if (!g || start < 0) return;
+    e.preventDefault(); const row = rowIndex(el.dataset.r);
+    setF((x) => ({ ...x, lines: pasteGrid(x.lines, row, sheetKeys.slice(start), g) })); setErrs({}); setSavedAt(null);
+  };
   const table = (
-    <div style={{ overflowX: 'auto' }}>
-      <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 + cols.length * 110 }}>
+    <div style={{ overflowX: 'auto' }} onKeyDown={onSheetKey} onPaste={onSheetPaste}>
+      <table className="sg-sheet" style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 + cols.length * 110 }}>
         <thead><tr style={{ borderBottom: '1px solid var(--border-subtle)' }}>
           <th style={thStyle}>TT</th><th style={{ ...thStyle, minWidth: 220 }}>Nội dung công việc</th>
           {cols.map((c) => <th key={c.key} style={thStyle}>{c.label + (c.unit ? ' (' + c.unit + ')' : '')}</th>)}
@@ -176,11 +201,12 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
       <section className="sg-card sg-solid" style={{ padding: ui.mobile ? 14 : 20, display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
         {linesTop}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <h3 style={{ margin: 0, flex: 1, font: 'var(--type-h4, var(--type-body))', fontWeight: 600 }}>{'Dòng hàng (' + f.lines.length + ' / ' + MAX_LINES + ')'}</h3>
+          <h3 style={{ margin: 0, flex: 1, font: 'var(--type-h4, var(--type-body))', fontWeight: 600 }}>{'Dòng hàng (' + (minRows ? stripBlank(f.lines).lines.length : f.lines.length) + ' / ' + MAX_LINES + ')'}</h3>
           {!lineMode ? <div style={{ minWidth: 160 }}><Select label="VAT cho cả báo giá" size="sm" value={f.vatPercent == null ? '' : String(f.vatPercent)} onChange={(val) => setHead('vatPercent')(val === '8' ? 8 : val === '10' ? 10 : null)} options={VAT_OPTIONS} placeholder="Chọn mức VAT" error={errs.vatPercent} disabled={busy} /></div> : <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Loại này tính VAT theo từng dòng.</span>}
         </div>
         {cols.length ? <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{'Cột riêng của loại báo giá này: ' + cols.map((c) => c.label + (c.unit ? ' (' + c.unit + ')' : '')).join(', ') + '.'}</div> : null}
         {errs.lines ? errText(errs.lines) : null}
+        {minRows && !ui.mobile ? <div role="note" style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Gõ như trên Excel: Tab sang ô bên phải, Enter hoặc mũi tên lên / xuống để đổi hàng; chép nhiều ô từ Excel rồi dán vào là điền cả vùng. Hàng để trống không được lưu.</div> : null}
         {f.lines.length ? (ui.mobile ? cards : table) : <div style={{ font: 'var(--type-sm)', color: 'var(--text-3)' }}>Chưa có dòng nào.</div>}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Button size="sm" variant="secondary" icon="plus" disabled={busy || f.lines.length >= MAX_LINES} onClick={() => add('ITEM')}>Thêm dòng hàng</Button>

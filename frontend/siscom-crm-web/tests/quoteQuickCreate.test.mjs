@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import './quoteQuickCreateUi.test.mjs'; // phần giao diện: chạy kèm trong CI
 import { NEW_OPPORTUNITY, EMPTY_QUICK, validateQuick, eligibleOpportunities, runQuickCreate } from '../src/features/quotes/quoteQuickCreate.js';
+import { SHEET_ROWS, isBlankLine, padLines, stripBlank, remapLineErrors, parseGrid, pasteGrid } from '../src/features/quotes/quoteSheet.js';
 
 const META = { types: [{ id: 't-supply', label: 'Cung cấp thiết bị, vật tư', requiresProject: false }, { id: 't-build', label: 'Thi công', requiresProject: true }] };
 const form = (over = {}) => ({ ...EMPTY_QUICK, customerId: 'c1', templateId: 'tpl1', itemName: '  Ống gió vải xưởng A ', target: NEW_OPPORTUNITY, typeId: 't-supply', ...over });
@@ -236,5 +237,41 @@ describe('Trang Tạo báo giá — khách hàng mới (chưa có trong CRM)', (
     const r2 = await runQuickSave(g, quickNew(), blank(), r.progress);
     assert.deepEqual(g.calls.map((c) => c[0]), ['opp', 'quote']);
     assert.equal(g.calls[0][1].customerId, 'c-new'); assert.equal(r2.ok, true);
+  });
+});
+
+describe('Bảng dòng hàng kiểu bảng tính (trang Tạo báo giá)', () => {
+  const L = (o = {}) => ({ ...emptyLine(), ...o });
+  it('mở sẵn 15 hàng trống; hàng trống = hàng chưa gõ gì (kể cả chỉ có khoảng trắng); dòng nhóm không bao giờ là hàng trống', () => {
+    assert.equal(SHEET_ROWS, 15);
+    const p = padLines([L({ description: 'A' })], SHEET_ROWS);
+    assert.equal(p.length, 15); assert.equal(p[0].description, 'A'); assert.ok(p.slice(1).every(isBlankLine));
+    assert.equal(padLines(p, 3).length, 15, 'đã đủ thì không thêm, không cắt');
+    assert.equal(isBlankLine(L({ description: '  ', extra: { dk: ' ' } })), true);
+    for (const o of [{ description: 'x' }, { quantity: '1' }, { unitPriceVnd: '5' }, { costPriceVnd: '1' }, { unit: 'm' }, { note: 'n' }, { vatPercent: 8 }, { extra: { dk: '300' } }]) assert.equal(isBlankLine(L(o)), false, JSON.stringify(o));
+    assert.equal(isBlankLine(emptyLine('SECTION')), false);
+  });
+  it('khi lưu: bỏ hàng trống (cả hàng trống xen giữa), giữ thứ tự; lỗi của máy chủ / kiểm tại chỗ được trả về đúng hàng đang hiện', () => {
+    const lines = [L(), L({ description: 'A' }), L(), L({ description: 'B' }), L()];
+    const r = stripBlank(lines);
+    assert.deepEqual(r.lines.map((l) => l.description), ['A', 'B']); assert.deepEqual(r.kept, [1, 3]);
+    assert.deepEqual(remapLineErrors({ 'lines[0].quantity': 'q', 'lines[1].unitPriceVnd': 'p', vatPercent: 'v', lines: 'x' }, r.kept), { 'lines[1].quantity': 'q', 'lines[3].unitPriceVnd': 'p', vatPercent: 'v', lines: 'x' });
+  });
+  it('dán từ Excel: một ô => để trình duyệt tự dán (null); nhiều ô => lưới theo tab / xuống dòng, bỏ dòng trống cuối', () => {
+    assert.equal(parseGrid('Ống gió'), null); assert.equal(parseGrid(''), null); assert.equal(parseGrid('Ống gió\r\n'), null);
+    assert.deepEqual(parseGrid('A\tm\t2\r\nB\tcái\t3\r\n'), [['A', 'm', '2'], ['B', 'cái', '3']]);
+    assert.deepEqual(parseGrid('A\nB'), [['A'], ['B']]);
+  });
+  it('dán lưới vào bảng từ ô đang đứng: điền sang phải theo thứ tự cột, xuống dưới theo hàng; cột không nhập được (Thành tiền) bị bỏ qua; thiếu hàng thì thêm; không đè kiểu dòng nhóm', () => {
+    const keys = ['description', 'extra.dk', 'unit', 'quantity', 'unitPriceVnd', null, 'note'];
+    const lines = [L({ description: 'cũ', note: 'giữ' }), emptyLine('SECTION'), L()];
+    const out = pasteGrid(lines, 0, keys.slice(2), [['m', '2', '1.000', '2.000', 'ghi chú'], ['x', 'y'], ['cái', '3'], ['bộ', '4']]);
+    assert.deepEqual([out[0].description, out[0].unit, out[0].quantity, out[0].unitPriceVnd, out[0].note], ['cũ', 'm', '2', '1.000', 'ghi chú']);
+    assert.equal(out[1].kind, 'SECTION'); assert.equal(out[1].description, '', 'dán từ cột ĐVT không ghi vào dòng nhóm');
+    assert.deepEqual([out[2].unit, out[2].quantity], ['cái', '3']);
+    assert.equal(out.length, 4); assert.deepEqual([out[3].kind, out[3].unit, out[3].quantity], ['ITEM', 'bộ', '4']);
+    const ex = pasteGrid([L()], 0, keys, [[' Ống ', '300']]);
+    assert.deepEqual([ex[0].description, ex[0].extra.dk], ['Ống', '300']);
+    assert.equal(lines[0].unit, '', 'không sửa mảng gốc');
   });
 });

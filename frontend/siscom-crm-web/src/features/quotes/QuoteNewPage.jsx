@@ -7,6 +7,7 @@ import { canCreate, todayVN, typeRequiresProject } from '../opportunities/opport
 import { scopeOfUi } from '../opportunities/OpportunityActions.jsx';
 import { QuoteEditor } from './QuoteEditor.jsx';
 import { quoteCan } from './QuotesTab.jsx';
+import { SHEET_ROWS } from './quoteSheet.js';
 import { EMPTY_QUICK, NEW_OPPORTUNITY, clientPrefill, draftFromTemplate, eligibleOpportunities, runQuickSave, takeCustomerPreset } from './quoteQuickCreate.js';
 
 // Báo giá — trang "Tạo báo giá" (#/quotes/new; docs/QUOTES_DESIGN.md mục 27): MỘT trang để lập báo giá từ đầu — chọn khách, loại báo giá, hạng mục,
@@ -135,6 +136,9 @@ export function QuoteNewPage({ ui }) {
   };
 
   const allFill = React.useMemo(() => (quoterFill || prefill ? { ...(quoterFill || {}), ...(prefill || {}) } : null), [quoterFill, prefill]);
+  // Khách mới không cần qua ô tìm (Owner 04/12/2026): chưa chọn khách mà gõ thẳng vào ô Công ty => coi là khách mới (cần quyền thêm khách).
+  // Người dùng vẫn quay lại ô tìm được bằng nút "Chọn khách có sẵn".
+  const onHead = (k, val) => { if (k === 'clientCompany' && !cust && !newCust && mayNewCust && !started && String(val || '').trim()) { setNewCust({ name: String(val) }); clear('customerId'); } };
   const head = (
     <>
       <div><Button variant="ghost" size="sm" icon="arrow-left" onClick={() => ui.navigate('/quotes')}>Danh sách báo giá</Button></div>
@@ -194,6 +198,7 @@ export function QuoteNewPage({ ui }) {
         <CustomerPicker ui={ui} value={cust} onPick={(c) => { setCust(c); clear('customerId'); }} error={errs.customerId} disabled={running || started}
           onNew={mayNewCust ? (term) => { setCust(null); setNewCust({ name: term }); clear('customerId'); } : null} />
       )}
+      {!cust && !newCust && mayNewCust ? <div role="note" style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Khách mới chưa có trong CRM: không cần tìm — gõ thẳng tên vào ô "Công ty" bên dưới, khách sẽ được lưu vào Quản lý khách hàng khi lưu báo giá.</div> : null}
       {cust && mine.status === 'loading' ? <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-3)' }}>Đang xem cơ hội của khách…</div> : null}
       {cust && mine.status === 'error' ? <ApiErrorBox error={mine.error} /> : null}
       {blocked ? <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--error-text)' }}>Khách này chưa có cơ hội đang mở nào do bạn phụ trách, và tài khoản của bạn không có quyền tạo cơ hội. Hãy nhờ người phụ trách tạo cơ hội trước.</div> : null}
@@ -218,6 +223,7 @@ export function QuoteNewPage({ ui }) {
       {head}
       {draft ? (
         <QuoteEditor ui={ui} q={null} v={draft} submit={submit} busy={running} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} linesTop={linesTop}
+          minRows={ui.mobile ? 0 : SHEET_ROWS} onHead={onHead}
           quoterNote="Tự điền theo tài khoản đang đăng nhập, sửa được. Chức vụ, điện thoại, email bạn sửa ở đây sẽ được ghi nhớ làm mặc định cho các báo giá sau."
           autoFillNote="Các ô dưới đây IN TRÊN tờ báo giá. Chọn khách có sẵn thì các ô tự điền — sửa được khi tờ báo giá cần ghi khác hồ sơ. Ngày báo giá mặc định là hôm nay, hiệu lực tự cộng theo loại báo giá — đều sửa được. Ô để trống ở khối người báo giá (cuối trang) sẽ được điền từ hồ sơ của bạn khi lưu." />
       ) : (
