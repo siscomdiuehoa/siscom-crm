@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { Prisma } from '../../generated/prisma/client';
+import { Prisma } from '../../generated/prisma/client';
 import { Actor, ACTOR_PROVIDER, ActorProvider, RequestCtx } from '../../common/auth/actor';
 import { AUDIT_PORT, AuditPort } from '../../common/audit/audit.port';
 import { DomainException } from '../../common/errors/domain.exception';
@@ -9,6 +9,7 @@ import { allowsQuoteWrite, QuoteWriteCode, readsQuotesOf, seesCost } from './quo
 import { quoteDbError, quoteErrors } from './quotes.errors';
 import { TEMPLATE_SELECT, TemplateRow } from './quotes.mapper';
 import { computeTotals, LineIn, MoneyError, parseQuantity, parseVnd, qtyText, VatMode } from './quotes.money';
+import { mergeDraftPricing, pricingOf } from './quotes.pricing';
 import { CURRENT_PRINT_TEMPLATE, QuotesService } from './quotes.service';
 import { todayVn } from './quotes.state';
 import type { CreateQuoteDto, DeleteQuoteDto, QuoteLineDto, QuoteVersionRefDto, RejectQuoteDto, SaveQuoteDraftDto, SendQuoteDto, UpdateQuoteDto } from './dto/write-quotes.dto';
@@ -28,7 +29,7 @@ const QUOTE_W = { id: true, code: true, version: true, itemName: true, isPrimary
 interface QuoteW { id: string; code: string; version: number; itemName: string; isPrimary: boolean; deletedAt: Date | null; versions: Array<{ id: string; versionNo: number; status: string; createdById: string }> }
 // Cột của phiên bản được chép sang bản mới (mục 8 điểm 5) — mọi nội dung, KHÔNG có trạng thái / người gửi / kết quả / người tạo.
 const COPY_SELECT = {
-  codeSnapshot: true, itemName: true, templateName: true, title: true, columns: true, vatMode: true, quoteDate: true, validUntil: true,
+  codeSnapshot: true, itemName: true, templateName: true, title: true, columns: true, pricing: true, vatMode: true, quoteDate: true, validUntil: true,
   clientName: true, clientContact: true, clientCompany: true, clientPhone: true, clientEmail: true, clientAddress: true, projectName: true,
   quoterName: true, quoterTitle: true, quoterPhone: true, quoterEmail: true, intro: true, terms: true, paymentInfo: true, note: true,
   subtotalVnd: true, base8Vnd: true, base10Vnd: true, vat8Vnd: true, vat10Vnd: true, totalVnd: true,
@@ -93,6 +94,8 @@ export function parseLines(lines: readonly QuoteLineDto[], vatMode: VatMode, col
   });
   return { ins, rows, errs };
 }
+// Bản chép cấu hình tính giá (mục 28) => giá trị ghi vào cột JSONB cho phép NULL (Prisma cần Prisma.DbNull thay cho null).
+const pricingJson = (v: unknown): Prisma.InputJsonValue | typeof Prisma.DbNull => { const p = pricingOf(v); return p === null ? Prisma.DbNull : ({ ...p } as Prisma.InputJsonValue); };
 const columnKeysOf = (columns: unknown): Set<string> => new Set(Array.isArray(columns) ? columns.map((c) => (typeof c === 'object' && c !== null ? String((c as { key?: unknown }).key ?? '') : '')).filter((k) => k !== '') : []);
 
 // Báo giá Q5a (docs/QUOTES_DESIGN.md mục 6, 7, 8, 9) — GHI: tạo báo giá, đổi hạng mục, lưu nháp, tạo bản mới, xoá nháp, xoá báo giá.
@@ -104,6 +107,8 @@ const columnKeysOf = (columns: unknown): Set<string> => new Set(Array.isArray(co
 // Giá vốn (mục 7.3): chỉ người tạo phiên bản hoặc người có quote.cost sửa được bản nháp (người khác => 403, giá vốn đang lưu giữ nguyên);
 // tạo bản mới chỉ chép giá vốn khi người tạo bản mới được xem giá vốn của bản nguồn.
 // Nhật ký (audit_log): chỉ mã, số phiên bản, số dòng — KHÔNG ghi số tiền, giá vốn hay nội dung dòng hàng (mục 7.2).
+// Cấu hình tính giá (mục 28): phiên bản 1 chép `pricing` của loại báo giá, bản mới chép của phiên bản nguồn (như `columns`); lưu nháp chỉ gộp ba ô
+// factor / exchangeRate / calcUsdPerM2. Máy chủ KHÔNG tính đơn giá từ cấu hình. Sau khi gửi: khoá ở DB (R-Q2a).
 @Injectable()
 export class QuotesWriteService {
   constructor(
@@ -166,6 +171,7 @@ export class QuotesWriteService {
 
   // ───── POST /opportunities/:opportunityId/quotes ─────
   // Báo giá mới + phiên bản 1 (nháp, chưa có dòng); các ô ở mục 4.3 chép từ khách / người liên hệ / cơ hội / người lập / mặc định cá nhân / loại báo giá.
+  // Mục 29: người lập có dòng mặc định cho loại báo giá này => câu chào, điều khoản, thông tin tài khoản, ghi chú nội bộ lấy từ dòng đó (prefillIn).
   async create(ctx: RequestCtx, opportunityId: string, dto: CreateQuoteDto) {
     const { actor } = ctx;
     const scopeOf = this.scopeOf(actor);
@@ -183,11 +189,11 @@ export class QuotesWriteService {
       await tx.quoteVersion.create({
         data: {
           quoteId: q.id, versionNo: 1, codeSnapshot: q.code, itemName: dto.itemName, printTemplate: CURRENT_PRINT_TEMPLATE, templateName: t.name, title: t.title,
-          columns: t.columns as Prisma.InputJsonValue, vatMode: t.vatMode as VatMode,
+          columns: t.columns as Prisma.InputJsonValue, pricing: pricingJson(t.pricing), vatMode: t.vatMode as VatMode,
           quoteDate: new Date(p.quoteDate + 'T00:00:00.000Z'), validUntil: new Date(p.validUntil + 'T00:00:00.000Z'),
           clientName: p.client.name, clientContact: p.client.contact, clientCompany: p.client.company, clientPhone: p.client.phone, clientEmail: p.client.email, clientAddress: p.client.address,
           projectName: p.projectName, quoterName: p.quoter.name || '—', quoterTitle: p.quoter.title, quoterPhone: p.quoter.phone, quoterEmail: p.quoter.email,
-          intro: p.intro, terms: p.terms, paymentInfo: p.paymentInfo, createdById: actor.employeeId,
+          intro: p.intro, terms: p.terms, paymentInfo: p.paymentInfo, note: p.note, createdById: actor.employeeId,
         },
       });
       await this.record(tx, ctx, 'quote.create', q, 'Tạo báo giá ' + q.code, { opportunityId: opp.id, templateId: t.id, versionNo: 1 });
@@ -228,7 +234,7 @@ export class QuotesWriteService {
       // Mục 7.3: bản nháp do người khác tạo và người gọi không được xem giá vốn => không sửa (giá vốn đang lưu không bị xoá, không bị lộ).
       if (!seesCost(actor, scopeOf, v.createdById)) throw quoteErrors.forbidden('Chỉ người tạo bản nháp hoặc Quản trị CRM được sửa bản nháp này. Có thể xoá bản nháp rồi tạo bản mới.');
       if (q.version !== dto.version) throw quoteErrors.versionConflict(q.version);
-      const cur = await tx.quoteVersion.findUniqueOrThrow({ where: { id: v.id }, select: { vatMode: true, columns: true, quoteDate: true, validUntil: true } });
+      const cur = await tx.quoteVersion.findUniqueOrThrow({ where: { id: v.id }, select: { vatMode: true, columns: true, pricing: true, quoteDate: true, validUntil: true } });
 
       const errs: FieldErr[] = [];
       const quoteDate = keep(dateOf(dto.quoteDate, 'quoteDate', errs), cur.quoteDate);
@@ -236,6 +242,9 @@ export class QuotesWriteService {
       if (quoteDate && validUntil && ymd(validUntil)! < ymd(quoteDate)!) errs.push({ field: 'validUntil', code: 'INVALID_DATE', message: 'Hạn hiệu lực phải từ ngày báo giá trở đi.' });
       const parsed = parseLines(dto.lines, cur.vatMode as VatMode, columnKeysOf(cur.columns), dto.vatPercent);
       errs.push(...parsed.errs);
+      // Mục 28: chỉ ba ô factor / exchangeRate / calcUsdPerM2, gộp lên bản chép của phiên bản; không gửi => giữ nguyên.
+      const priced = dto.pricing === undefined ? null : mergeDraftPricing(cur.pricing, dto.pricing);
+      if (priced) errs.push(...priced.errs);
       if (errs.length) throw quoteErrors.validation(errs);
       let totals;
       try { totals = computeTotals(parsed.ins, cur.vatMode as VatMode); } catch (e) {
@@ -257,10 +266,11 @@ export class QuotesWriteService {
           quoterName: dto.quoterName, quoterTitle: text(dto.quoterTitle), quoterPhone: text(dto.quoterPhone), quoterEmail: text(dto.quoterEmail),
           intro: dto.intro, terms: dto.terms, paymentInfo: dto.paymentInfo, note: text(dto.note),
           base8Vnd: totals.base8, base10Vnd: totals.base10, subtotalVnd: totals.subtotal, vat8Vnd: totals.vat8, vat10Vnd: totals.vat10, totalVnd: totals.total,
+          ...(priced?.changed ? { pricing: pricingJson(priced.pricing) } : {}),
         },
       });
       await this.bump(tx, q);
-      await this.record(tx, ctx, 'quote.version.save', q, 'Lưu nháp ' + q.code + ' v' + no, { versionNo: no, lineCount: parsed.rows.length });
+      await this.record(tx, ctx, 'quote.version.save', q, 'Lưu nháp ' + q.code + ' v' + no, { versionNo: no, lineCount: parsed.rows.length, ...(priced?.changed ? { pricing: '(đã thay đổi)' } : {}) });
       return this.reads.detailIn(tx, actor, scopeOf, id);
     });
   }
@@ -286,7 +296,7 @@ export class QuotesWriteService {
       const created = await tx.quoteVersion.create({
         data: {
           quoteId: q.id, versionNo: no, codeSnapshot: q.code, itemName: q.itemName, printTemplate: CURRENT_PRINT_TEMPLATE, templateName: s.templateName, title: s.title,
-          columns: s.columns as Prisma.InputJsonValue, vatMode: s.vatMode, quoteDate: s.quoteDate, validUntil: s.validUntil,
+          columns: s.columns as Prisma.InputJsonValue, pricing: pricingJson(s.pricing), vatMode: s.vatMode, quoteDate: s.quoteDate, validUntil: s.validUntil,
           clientName: s.clientName, clientContact: s.clientContact, clientCompany: s.clientCompany, clientPhone: s.clientPhone, clientEmail: s.clientEmail, clientAddress: s.clientAddress,
           projectName: s.projectName, quoterName: s.quoterName, quoterTitle: s.quoterTitle, quoterPhone: s.quoterPhone, quoterEmail: s.quoterEmail,
           intro: s.intro, terms: s.terms, paymentInfo: s.paymentInfo, note: s.note,

@@ -286,3 +286,6 @@ textarea.sg-input{resize:vertical;min-height:72px}
 .sg-sheet tbody td [role=alert]{padding:0 8px 4px}
 .sg-sheet tbody tr:hover td{background:var(--primary-soft)}.sg-sheet tbody tr:hover td:first-child{background:var(--surface-sunken)}
 .sg-sheet tbody td .sg-input{width:0}.sg-sheet thead th{min-width:64px}
+
+/* Ô tự tính giá (báo giá, mục 28): chỉ đọc, chữ nhạt hơn để phân biệt với ô gõ tay. */
+.sg-sheet tbody td .sg-input[readonly]{color:var(--text-2);cursor:default}

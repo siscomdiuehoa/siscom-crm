@@ -72,7 +72,7 @@ export function draftFromTemplate(tpl, today = null) {
   const x = tpl || {};
   const validDays = Number.isInteger(x.defaultValidDays) && x.defaultValidDays > 0 ? x.defaultValidDays : DEFAULT_VALID_DAYS;
   return { versionNo: 1, status: 'DRAFT', vatMode: x.vatMode === 'LINE' ? 'LINE' : 'QUOTE', costVisible: true, columns: Array.isArray(x.columns) ? x.columns : [],
-    quoteDate: today || null, validUntil: today ? addDays(today, validDays) || null : null, validDays, projectName: null, client: {}, quoter: {}, intro: x.intro || '', terms: x.defaultTerms || '', paymentInfo: '', note: '', lines: [] };
+    quoteDate: today || null, validUntil: today ? addDays(today, validDays) || null : null, validDays, projectName: null, client: {}, quoter: {}, intro: x.intro || '', terms: x.defaultTerms || '', paymentInfo: '', note: '', lines: [], pricing: x.pricing || null };
 }
 
 // Các ô chữ của biểu mẫu soạn mà máy chủ có thể đã điền sẵn.
@@ -83,6 +83,7 @@ const TEXT_KEYS = ['quoteDate', 'validUntil', 'clientName', 'clientContact', 'cl
 export function mergeDraft(server, user) {
   const out = { ...server, vatPercent: user.vatPercent, lines: user.lines || [] };
   for (const k of TEXT_KEYS) if (t(user[k]) !== '') out[k] = user[k];
+  if (user.pricing) out.pricing = user.pricing;   // tham số tính giá người dùng đã sửa trên trang (mục 28)
   return out;
 }
 const sameForm = (a, b) => JSON.stringify(a) === JSON.stringify(b);

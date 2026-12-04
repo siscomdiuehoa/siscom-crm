@@ -275,3 +275,69 @@ describe('Bảng dòng hàng kiểu bảng tính (trang Tạo báo giá)', () =>
     assert.equal(lines[0].unit, '', 'không sửa mảng gốc');
   });
 });
+
+// ───── Tự tính giá theo loại báo giá (mục 28): diện tích ống = pi × D × (L + phần cộng thêm); số liệu ở đây là GIẢ, không phải giá thật.
+describe('Tự tính giá ống gió vải (phần thuần)', async () => {
+  const { priceLine, reprice, pricingInfo, isPriced, pricingOf, validatePricing } = await import('../src/features/quotes/quotePricing.js');
+  const CFG = { kind: 'DUCT_AREA', diameterKey: 'dk', lengthKey: 'dai', pi: '3.14', extraLengthM: '0.5', calcUsdPerM2: '4', exchangeRate: '20000', factor: '2', costUsdPerM2: '3', bulkCostUsdPerM2: '2.5', bulkThresholdUsd: '1000' };
+  const L = (dk, dai, quantity = '', over = {}) => ({ ...emptyLine(), extra: { dk, dai }, quantity, ...over });
+  it('đơn giá một ống = diện tích × giá tính × tỷ giá × hệ số, làm tròn LÊN nghìn; giá vốn = diện tích × giá mua × tỷ giá, làm tròn đồng', () => {
+    // S = 3,14 × 0,47 × (5,4 + 0,5) = 8,70722 m²; × 4 × 20000 × 2 = 1.393.155,2 => 1.394.000; vốn 8,70722 × 3 × 20000 = 522.433,2 => 522.433
+    assert.deepEqual(priceLine(CFG, L('470', '5.4'), false), { unitPriceVnd: '1394000', costPriceVnd: '522433' });
+    assert.deepEqual(priceLine(CFG, L('470', '5,4'), false), { unitPriceVnd: '1394000', costPriceVnd: '522433' }, 'dấu phẩy thập phân kiểu Việt Nam');
+    assert.deepEqual(priceLine(CFG, L('500', '4.5'), false), { unitPriceVnd: '1256000', costPriceVnd: '471000' }, 'kết quả tròn sẵn thì giữ nguyên');
+    assert.equal(priceLine(CFG, L('470', '5.4'), true).costPriceVnd, '435361', 'đơn lớn: dùng giá mua của đơn lớn');
+    assert.equal(priceLine({ ...CFG, factor: '1.5' }, L('470', '5.4'), false).unitPriceVnd, '1045000', 'đổi hệ số => đổi giá bán');
+  });
+  it('thiếu / sai đường kính hoặc chiều dài => không tự tính (dòng nhập giá tay); không có cấu hình => không đụng gì', () => {
+    for (const l of [L('', '5'), L('470', ''), L('abc', '5'), L('470', '-1'), L('0', '5'), emptyLine('SECTION')]) { assert.equal(isPriced(CFG, l), false); assert.equal(priceLine(CFG, l, false), null); }
+    assert.equal(isPriced(null, L('470', '5')), false);
+    const lines = [L('470', '5.4', '2', { unitPriceVnd: '99' })];
+    assert.equal(reprice(null, lines), lines);
+  });
+  it('tính lại cả bảng: dòng có đường kính + chiều dài nhận đơn giá / giá vốn mới; dòng khác giữ nguyên; không có gì đổi => trả đúng mảng cũ', () => {
+    const lines = [L('470', '5.4', '22'), { ...emptyLine(), description: 'Vận chuyển', quantity: '1', unitPriceVnd: '9.000.000' }, emptyLine()];
+    const out = reprice(CFG, lines);
+    assert.deepEqual([out[0].unitPriceVnd, out[0].costPriceVnd], ['1.394.000', '522.433']);
+    assert.equal(out[1], lines[1]); assert.equal(out[2], lines[2]);
+    assert.equal(reprice(CFG, out), out, 'ổn định: chạy lại không sinh mảng mới');
+    assert.equal(reprice({ ...CFG, factor: '' }, out)[0].unitPriceVnd, '', 'tham số đang gõ dở => bỏ trống đơn giá, không giữ số cũ');
+  });
+  it('ngưỡng đơn lớn: tổng tiền mua vào (theo giá thường) của các dòng ống vượt ngưỡng => mọi dòng dùng giá mua của đơn lớn', () => {
+    // một ống: 8,70722 m² × 3 USD = 26,12 USD; 22 ống = 574,68 (dưới 1000); 40 ống = 1044,87 (trên 1000)
+    assert.deepEqual(pricingInfo(CFG, [L('470', '5.4', '22')]), { bulk: false, areaM2: '191.56', purchaseUsd: '574.68' });
+    const big = [L('470', '5.4', '40'), L('470', '5.4', '')];
+    assert.equal(pricingInfo(CFG, big).bulk, true);
+    assert.deepEqual(reprice(CFG, big).map((l) => l.costPriceVnd), ['435.361', '435.361']);
+  });
+  it('tham số sale sửa được (hệ số, tỷ giá, giá tính): lấy từ cấu hình; kiểm số dương tối đa 4 chữ số thập phân', () => {
+    assert.deepEqual(pricingOf({ pricing: CFG }), { factor: '2', exchangeRate: '20000', calcUsdPerM2: '4' });
+    assert.equal(pricingOf({ pricing: null }), null);
+    assert.deepEqual(validatePricing({ factor: '1,25', exchangeRate: '20000', calcUsdPerM2: '4' }), {});
+    assert.deepEqual(Object.keys(validatePricing({ factor: '', exchangeRate: '0', calcUsdPerM2: '1.23456' })).sort(), ['pricing.calcUsdPerM2', 'pricing.exchangeRate', 'pricing.factor']);
+    assert.deepEqual(validatePricing(null), {});
+  });
+  it('người không được xem giá vốn: chỉ tính đơn giá, KHÔNG đụng ô giá vốn', () => {
+    const out = reprice(CFG, [L('470', '5.4', '1', { costPriceVnd: '7' })], false);
+    assert.deepEqual([out[0].unitPriceVnd, out[0].costPriceVnd], ['1.394.000', '7']);
+  });
+  it('nối vào biểu mẫu: phiên bản có cấu hình => biểu mẫu mang ba tham số; lưu gửi ba tham số đã chuẩn hoá; không có cấu hình => không gửi gì', async () => {
+    const { toSaveBody, validateDraft } = await import('../src/features/quotes/quotesModel.js');
+    const v = { vatMode: 'QUOTE', costVisible: true, lines: [], pricing: { ...CFG, factor: '1.6' } };
+    const plain = { vatMode: 'QUOTE', costVisible: true, lines: [] };
+    assert.deepEqual(fromVersion(v).pricing, { factor: '1.6', exchangeRate: '20000', calcUsdPerM2: '4' });
+    assert.equal(fromVersion(plain).pricing, null);
+    const f = { ...fromVersion(v), pricing: { factor: ' 1,5 ', exchangeRate: '20000', calcUsdPerM2: '4' } };
+    assert.deepEqual(toSaveBody(f, 3).pricing, { factor: '1.5', exchangeRate: '20000', calcUsdPerM2: '4' });
+    assert.equal('pricing' in toSaveBody(fromVersion(plain), 3), false);
+    assert.deepEqual(Object.keys(validateDraft({ ...f, pricing: { ...f.pricing, factor: 'x' } })), ['pricing.factor']);
+    assert.deepEqual(validateDraft(f), {});
+  });
+  it('trang Tạo báo giá: bản nháp tại chỗ mang cấu hình của loại; khi gộp vào bản nháp máy chủ thì tham số người dùng đã sửa được giữ', () => {
+    assert.equal(draftFromTemplate({ pricing: CFG }).pricing, CFG);
+    assert.equal(draftFromTemplate({}).pricing, null);
+    const server = fromVersion({ vatMode: 'QUOTE', costVisible: true, lines: [], pricing: CFG });
+    assert.equal(mergeDraft(server, { lines: [], pricing: { factor: '1.5', exchangeRate: '20000', calcUsdPerM2: '4' } }).pricing.factor, '1.5');
+    assert.equal(mergeDraft(server, { lines: [] }).pricing.factor, '2');
+  });
+});

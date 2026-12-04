@@ -2,6 +2,8 @@
 // Tiền và số lượng luôn là CHUỖI (API trả chuỗi vì tổng có thể vượt số nguyên an toàn của JavaScript); mọi phép tính dùng BigInt, không Number.
 // Tạm tính ở đây CHỈ để người soạn thấy ngay; số chính thức luôn là số máy chủ trả về sau khi lưu (máy chủ bỏ qua mọi tổng của trình duyệt).
 
+import { SALE_KEYS, normParam, pricingOf, validatePricing } from './quotePricing.js';
+
 const QTY_RE = /^([0-9]{1,6})(?:\.([0-9]{1,3}))?$/;
 const VND_RE = /^[0-9]{1,12}$/;
 export const MAX_LINES = 300;
@@ -73,7 +75,7 @@ export function previewMargin(lines, amounts) {
 
 // Kiểm tại chỗ (máy chủ vẫn kiểm lại đầy đủ). Khoá lỗi trùng khoá của máy chủ (lines[i].field) để một chỗ hiển thị cho cả hai. Không lặp lại giá trị.
 export function validateDraft(f) {
-  const e = {};
+  const e = { ...validatePricing(f.pricing) };   // tham số tính giá (mục 28) — chỉ có ở loại báo giá có cấu hình
   const lines = f.lines || [];
   if (lines.length > MAX_LINES) { e.lines = 'Tối đa ' + MAX_LINES + ' dòng mỗi phiên bản.'; return e; }
   if (f.vatMode === 'QUOTE' && f.vatPercent !== 8 && f.vatPercent !== 10 && lines.some((l) => l.kind === 'ITEM')) e.vatPercent = 'Chọn mức VAT cho cả báo giá.';
@@ -110,6 +112,8 @@ export function toSaveBody(f, version) {
     if (Object.keys(extra).length) o.extra = extra;
     return o;
   });
+  // Tham số tính giá người lập đã sửa (mục 28): chỉ gửi ba ô sửa được; máy chủ gộp vào bản chép cấu hình của phiên bản.
+  if (f.pricing) { b.pricing = {}; for (const k of SALE_KEYS) b.pricing[k] = normParam(f.pricing[k]); }
   return b;
 }
 
@@ -127,6 +131,7 @@ export function fromVersion(v) {
     clientName: c.name || '', clientContact: c.contact || '', clientCompany: c.company || '', clientPhone: c.phone || '', clientEmail: c.email || '', clientAddress: c.address || '',
     projectName: v.projectName || '', quoterName: q.name || '', quoterTitle: q.title || '', quoterPhone: q.phone || '', quoterEmail: q.email || '',
     intro: v.intro || '', terms: v.terms || '', paymentInfo: v.paymentInfo || '', note: v.note || '',
+    pricing: pricingOf(v),
     lines: (v.lines || []).map((l) => ({
       kind: l.kind, description: l.description || '', unit: l.unit || '', note: l.note || '', extra: { ...(l.extra || {}) },
       quantity: l.quantity == null ? '' : fmtQty(l.quantity).replace(/\./g, ''), unitPriceVnd: l.unitPriceVnd == null ? '' : String(l.unitPriceVnd),
@@ -153,6 +158,14 @@ export const LIST_STATE_FILTERS = [
 ];
 export const LIST_SORTS = [{ value: 'updatedAt:desc', label: 'Mới cập nhật' }, { value: 'createdAt:desc', label: 'Mới tạo' }, { value: 'code:asc', label: 'Theo mã' }];
 export const LIST_PAGE_SIZE = 20;
+// Kiểu xem Kanban của trang danh sách (Owner 04/12/2026): mỗi trạng thái một cột, thứ tự cố định; trong cột giữ thứ tự máy chủ trả (mới nhất trước).
+// Báo giá chưa có phiên bản (hoặc trạng thái lạ) nằm ở cột Nháp. Chỉ để XEM — đổi trạng thái vẫn làm trong trang báo giá (gửi / chốt có kiểm riêng).
+export const KANBAN_STATES = ['DRAFT', 'SENT', 'EXPIRED', 'ACCEPTED', 'REJECTED'];
+export function groupQuotesByState(items) {
+  const cols = KANBAN_STATES.map((state) => ({ state, ...STATE_META[state], items: [] }));
+  for (const q of items || []) { const i = KANBAN_STATES.indexOf(q && q.latest ? q.latest.state : 'DRAFT'); cols[i < 0 ? 0 : i].items.push(q); }
+  return cols;
+}
 // Chỉ gửi tham số máy chủ nhận (tham số lạ => 400). Từ khoá dưới 2 ký tự không gửi. Không có lọc / sắp xếp theo giá vốn (mục 7.2).
 export function buildQuoteListQuery(f = {}) {
   const q = {};

@@ -709,3 +709,152 @@ Q8 (mục 12) được tách làm hai PR nhỏ để dễ review: **Q8a** = tran
 | 19 | **Bảng dòng hàng kiểu bảng tính** (Owner yêu cầu 04/12/2026): trên màn hình rộng, trang mở sẵn **15 hàng trống**, bảng kẻ ô, ô nhập phẳng lấp đầy ô. Tab sang ô bên phải (mặc định của trình duyệt); Enter / mũi tên xuống-lên chuyển sang cùng cột ở hàng dưới / trên. **Dán nhiều ô chép từ Excel** (tab / xuống dòng) ⇒ điền sang phải và xuống dưới từ ô đang đứng, thiếu hàng thì thêm; cột không nhập được (Thành tiền, VAT) bị bỏ qua; dòng nhóm chỉ nhận ô Nội dung. **Hàng trống không được kiểm và không gửi lên máy chủ** (kể cả xen giữa); lỗi được trả về đúng hàng đang hiện; tiêu đề đếm số hàng đã nhập. Hàng gõ dở vẫn báo lỗi. Điện thoại: giữ dạng thẻ, không đệm hàng. Màn hình sửa bản nháp dùng chung kiểu kẻ ô và dán, **không** đệm hàng và **không** bỏ hàng trống (hành vi Q7 giữ nguyên). Phần thuần: `quoteSheet.js` | Nhập nhanh như trên Excel | thuần: đệm / bỏ hàng trống / ánh xạ lỗi / đọc lưới / dán; giao diện: 15 hàng, lưu chỉ gửi hàng đã gõ, lỗi đúng hàng |
 | 20 | **Khách mới không cần qua ô tìm** (Owner gặp lỗi "Chọn khách hàng" 04/12/2026): chưa chọn khách mà gõ vào ô **Công ty** ⇒ trang chuyển sang chế độ khách mới như khi bấm "Thêm khách hàng mới" (cần `customer.create`; không có quyền ⇒ không đổi). Dưới ô tìm có dòng chỉ dẫn. **Giới hạn đã biết:** đi đường này người dùng không thấy kết quả tìm nên có thể tạo khách trùng tên — chưa có bước dò trùng | Bớt một bước vòng | giao diện: gõ Công ty ⇒ khách mới, lưu tạo khách → cơ hội → báo giá; không quyền ⇒ giữ ô tìm |
 | 21 | Ô tìm khách (`CustomerPicker`, dùng chung với hộp "Tạo cơ hội"): `type="search"` + `autocomplete="off"` | Hộp gợi ý địa chỉ đã lưu của trình duyệt che danh sách khách tìm thấy (Owner gửi ảnh 04/12/2026) | giao diện: thuộc tính của ô tìm |
+
+## 28. Cấu hình tính giá theo loại báo giá (ống gió vải) — phần máy chủ
+
+**Vì sao:** báo giá ống gió vải suy đơn giá từ **đường kính** và **chiều dài** của từng dòng theo một bộ hệ số chung của loại báo giá. Để giao diện tự điền đơn giá, mỗi loại báo giá có thêm một **cấu hình tính giá** tuỳ chọn; mỗi phiên bản báo giá giữ **bản chép** của cấu hình đó (như `columns`, mục 4.3) nên sửa loại không làm đổi báo giá đã lập.
+
+**Ranh giới:** máy chủ **chỉ lưu và kiểm** cấu hình. Máy chủ **không tính đơn giá**: `unitPriceVnd` vẫn là giá trị của dòng hàng do người lập gửi lên, mọi tổng vẫn do máy chủ tính từ dòng hàng như mục 6. Công thức và cách trình bày thuộc phần giao diện (PR giao diện đi kèm). **Số liệu thật không nằm trong kho mã:** migration không nạp giá trị nào; giá trị thật của công ty do **một bước riêng được Owner duyệt** nạp trên máy chủ (qua màn hình quản trị loại báo giá hoặc lệnh được duyệt), không ghi vào tệp nào của kho mã, không ghi vào nhật ký. Mọi ví dụ và ca kiểm dùng số bịa.
+
+### 28.1 Hình dạng dữ liệu
+
+`pricing` là `null` (loại / phiên bản không có cấu hình) hoặc một đối tượng JSON có **đúng 11 khoá**, mọi giá trị là **chuỗi**:
+
+| Khoá | Ý nghĩa | Điều kiện |
+|---|---|---|
+| `kind` | Kiểu tính | chỉ nhận `DUCT_AREA` |
+| `diameterKey` | `key` của cột riêng chứa đường kính (mm) | phải là `key` có trong `columns` của chính dòng đó |
+| `lengthKey` | `key` của cột riêng chứa chiều dài (m) | có trong `columns`, **khác** `diameterKey` |
+| `pi` | Hằng số π dùng khi tính | chuỗi thập phân, > 0 |
+| `extraLengthM` | Chiều dài cộng thêm (m) | chuỗi thập phân, ≥ 0 |
+| `calcUsdPerM2` | Đơn giá tính theo m² (USD) | chuỗi thập phân, > 0 |
+| `exchangeRate` | Tỷ giá (VND cho 1 USD) | chuỗi thập phân, > 0 |
+| `factor` | Hệ số | chuỗi thập phân, > 0 |
+| `costUsdPerM2` | Giá vốn theo m² (USD) | chuỗi thập phân, > 0 |
+| `bulkCostUsdPerM2` | Giá vốn theo m² khi đạt ngưỡng (USD) | chuỗi thập phân, > 0 |
+| `bulkThresholdUsd` | Ngưỡng áp giá vốn số lượng lớn (USD) | chuỗi thập phân, > 0 |
+
+Chuỗi thập phân theo mẫu `^\d{1,9}(\.\d{1,4})?$` (tối đa 9 chữ số nguyên, 4 chữ số thập phân; không dấu, không khoảng trắng, không dạng mũ). Số JSON ⇒ từ chối — cùng nguyên tắc "tiền và số lượng là chuỗi" của mục 6.
+
+### 28.2 Cơ sở dữ liệu (migration `20261204000000_quote_pricing` — chỉ cộng thêm)
+
+| # | Nội dung | Ca kiểm |
+|---|---|---|
+| 1 | `quote_template.pricing jsonb NULL`, `quote_version.pricing jsonb NULL`. Dòng đang có nhận `NULL`; không `UPDATE` bảng nào, không nạp giá trị nào | `QUOTES_Q2_STRUCTURE_TESTS` Q180 |
+| 2 | **C-9:** hàm `fn_quote_pricing_ok(p jsonb, cols jsonb)` (IMMUTABLE, cùng cách `fn_quote_columns_ok`): đúng khi `p` là `NULL` hoặc đúng hình dạng 28.1 với `cols` là `columns` của chính dòng đó. CHECK `ck_qt_pricing` (loại) và `ck_qv_pricing` (phiên bản). Hệ quả: bỏ một cột mà cấu hình đang dùng cũng bị CHECK chặn | Q181–Q193 |
+| 3 | **R-Q2a mở rộng:** `fn_quote_version_guard` (chép nguyên văn, thêm một điều kiện) coi `pricing` là cột **bị khoá sau khi gửi** — đổi giá trị hay đặt về `NULL` đều bị từ chối `QUOTE_VERSION_LOCKED`. Bài kiểm B9 (đối chiếu danh sách cột với `information_schema`) nay là 44 cột = 38 cột khoá + 6 cột được phép đổi | Q110, Q111, Q194–Q196; `quotes.write.int-spec` |
+| 4 | Quyền: **không** `GRANT` / `REVOKE`. Quyền của `siscom_app` trên hai bảng là quyền mức bảng (`APP_GRANTS_V5` mục 2e) nên phủ sẵn cột mới; hàm mới chỉ là hàm kiểm thuần, không `SECURITY DEFINER` | `QUOTES_Q3_APP_TESTS` (chạy lại toàn bộ bằng `siscom_app`) |
+| 5 | Đường lùi: ưu tiên lùi mã (bản cũ không đọc / ghi cột `pricing`; cột `NULL` thừa không ảnh hưởng). `backend/docs/QUOTES_PRICING_ROLLBACK.sql.txt` (viết sẵn, không tự chạy) gỡ riêng phần này và **từ chối khi còn dòng có `pricing`**. `QUOTES_Q2_ROLLBACK` (gỡ cả năm bảng) gỡ luôn hàm `fn_quote_pricing_ok` và dòng `_prisma_migrations` của migration này để `migrate deploy` áp lại đủ cả hai | thử trên PostgreSQL tạm; `quotes-q2-concurrency.sh` (F1, F2, P1) |
+
+### 28.3 API (không thêm đường dẫn, không đổi quyền)
+
+| # | Nội dung | Ca kiểm |
+|---|---|---|
+| 1 | **Đọc:** đối tượng loại báo giá (`GET /quotes/templates`, phản hồi thêm / sửa loại, khối `template` của `GET …/quotes/defaults`) và mỗi phiên bản trong phản hồi báo giá có thêm `pricing` (đối tượng 11 khoá hoặc `null`). Ai đang đọc được loại báo giá / phiên bản thì thấy `pricing`; **không có mã quyền mới** | `quotes.read.spec`, `quotes.read.int-spec`, `quotes.templates.int-spec` |
+| 2 | **Thêm / sửa loại** (`POST /quotes/templates`, `PATCH /quotes/templates/:templateId`, vẫn chỉ người có `quote.template`): nhận `pricing` tuỳ chọn. Thêm: không gửi / `null` ⇒ không có cấu hình. Sửa: **không gửi = giữ nguyên, `null` = bỏ cấu hình**. Gửi lại đúng giá trị cũ ⇒ không tăng `version` (so sánh không phụ thuộc thứ tự khoá) | `quotes.templates.int-spec` |
+| 3 | Sai hình dạng ⇒ 400 `VALIDATION_FAILED`, `details: [{ field, code, message }]` với `field` dạng `pricing.<tên trường>` (khoá lạ ⇒ `field: pricing`, **không lặp lại** tên khoá lạ hay giá trị). Mã: `INVALID_PRICING`, `PRICING_UNKNOWN_FIELD`, `PRICING_FIELD_REQUIRED`, `INVALID_PRICING_KIND`, `INVALID_DECIMAL`, `DECIMAL_NOT_POSITIVE`, `PRICING_COLUMN_MISSING`, `PRICING_SAME_COLUMN` | `quotes.pricing.spec`, `quotes.templates.int-spec` |
+| 4 | **Đổi `columns` làm mất cột mà cấu hình đang dùng ⇒ 400** (`pricing.diameterKey` / `pricing.lengthKey`, `PRICING_COLUMN_MISSING`), kể cả khi thân yêu cầu không gửi `pricing`. Muốn đổi cột: gửi kèm `pricing` mới trỏ tới cột mới, hoặc `pricing: null` | `quotes.templates.int-spec` |
+| 5 | **Lập báo giá** (`POST /opportunities/:id/quotes`): phiên bản 1 chép `pricing` của loại, cùng lúc với `columns`. **Tạo bản mới** (`POST /quotes/:id/versions`): chép `pricing` của **phiên bản nguồn**, không lấy lại từ loại | `quotes.write.int-spec` |
+| 6 | **Lưu nháp** (`PUT /quotes/:id/versions/:no`): nhận `pricing` tuỳ chọn **chỉ gồm ba khoá** `factor`, `exchangeRate`, `calcUsdPerM2` (mỗi khoá tuỳ chọn), gộp lên bản chép của phiên bản; tám trường còn lại không đổi được qua đường này. Khoá khác ⇒ 400 (`PRICING_FIELD_NOT_EDITABLE` cho trường của cấu hình, `PRICING_UNKNOWN_FIELD` cho khoá lạ); phiên bản không có bản chép mà thân yêu cầu có `pricing` ⇒ 400 `PRICING_NOT_CONFIGURED`; không gửi ⇒ giữ nguyên. Lỗi ⇒ không lưu gì | `quotes.pricing.spec`, `quotes.write.int-spec` |
+| 7 | **Nhật ký:** thêm loại ghi `hasPricing` (có / không); sửa loại và lưu nháp chỉ ghi `pricing: "(đã thay đổi)"` — **không bao giờ ghi giá trị** | `quotes.templates.int-spec`, `quotes.write.int-spec` |
+
+### 28.4 Điều cần biết
+
+- Cấu hình có hai trường giá vốn (`costUsdPerM2`, `bulkCostUsdPerM2`). Theo quyết định của việc này, `pricing` hiện cho **mọi người đọc được loại báo giá / phiên bản** — khác với giá vốn từng dòng (`costPriceVnd`, mục 7.3) vốn chỉ hiện cho người tạo phiên bản hoặc người có `quote.cost`. Nếu cần che hai trường này theo `quote.cost` thì đó là một thay đổi riêng, cần Owner quyết định.
+- `π` > 0 là điều kiện máy chủ đặt thêm cho chắc (π bằng 0 làm mọi diện tích bằng 0).
+- Máy chủ không kiểm đơn giá của dòng có khớp công thức hay không: người lập vẫn được sửa tay đơn giá như mọi loại báo giá khác.
+
+### 28.5 Giao diện (Owner duyệt đặc tả 04/12/2026)
+
+Phần thuần: `frontend/siscom-crm-web/src/features/quotes/quotePricing.js` (không React; mọi phép tính bằng phân số số nguyên `BigInt`, không dùng số thực). Trong mã và trong test chỉ có **số giả**.
+
+| # | Nội dung | Ca kiểm |
+|---|---|---|
+| 1 | **Công thức** (kiểu `DUCT_AREA`): diện tích một ống `S = pi × đường kính (mm) / 1000 × (chiều dài (m) + extraLengthM)`; **đơn giá** = `S × calcUsdPerM2 × exchangeRate × factor`, làm tròn **lên** nghìn đồng; **giá vốn** = `S × giá mua × exchangeRate`, làm tròn đồng. Dấu phẩy thập phân kiểu Việt Nam được chấp nhận | `quoteQuickCreate.test.mjs` |
+| 2 | **Đơn lớn:** tổng `S × số lượng × costUsdPerM2` của các dòng ống **vượt** `bulkThresholdUsd` ⇒ giá vốn mọi dòng ống tính theo `bulkCostUsdPerM2`. Chỉ đổi giá vốn / lãi gộp, **không đổi giá bán** | `quoteQuickCreate.test.mjs`, `quoteQuickCreateUi.test.mjs` |
+| 3 | **Dải tham số** nằm trên bảng dòng hàng, chỉ hiện khi phiên bản / loại báo giá có `pricing`: ba ô sửa được (Hệ số, Tỷ giá, Giá tính); tổng diện tích, giá mua vào, tiền mua vào và mức "Đơn lớn" chỉ để xem (ba mục sau chỉ hiện với người được xem giá vốn của phiên bản) | `quoteQuickCreateUi.test.mjs` |
+| 4 | Dòng hàng có đủ đường kính + chiều dài hợp lệ ⇒ Đơn giá và Giá vốn **tự tính**, ô chỉ đọc; gõ / dán đè lên cũng bị tính lại. Muốn đổi giá ⇒ đổi Hệ số (dùng chung cho cả báo giá). Đổi tham số ⇒ mọi dòng ống tính lại ngay; tham số đang gõ dở / sai ⇒ đơn giá để trống, không giữ số cũ | `quoteQuickCreateUi.test.mjs` |
+| 5 | Dòng không có đường kính / chiều dài (phụ kiện, vận chuyển) ⇒ nhập đơn giá tay như cũ. Người không được xem giá vốn ⇒ chỉ tự tính đơn giá, không đụng ô giá vốn | `quoteQuickCreate.test.mjs`, `quoteQuickCreateUi.test.mjs` |
+| 6 | **Lưu:** thân `PUT /quotes/:id/versions/:no` kèm `pricing` gồm đúng ba khoá sửa được (đã đổi dấu phẩy thành dấu chấm); phiên bản không có cấu hình ⇒ không gửi khoá `pricing`. Tham số không phải số dương tối đa 4 chữ số thập phân ⇒ báo lỗi tại ô, không gửi gì | `quoteQuickCreate.test.mjs`, `quoteQuickCreateUi.test.mjs` |
+| 7 | Trang "Tạo báo giá" (mục 27): bản nháp tại chỗ lấy `pricing` của loại báo giá; sau khi máy chủ tạo báo giá, ba tham số người dùng đã sửa được giữ khi gộp vào bản nháp máy chủ | `quoteQuickCreate.test.mjs` |
+| 8 | Bản in / Excel không đổi: không in tham số, không in giá mua | — |
+
+**Chưa làm trong PR này:** màn hình cho Quản trị CRM sửa cấu hình của loại báo giá (đi cùng màn hình quản lý Loại báo giá — Q8b); việc nạp giá trị thật vào cơ sở dữ liệu (bước Owner duyệt riêng, không nằm trong kho mã).
+
+## 29. Mặc định theo loại báo giá của từng người — phần máy chủ
+
+**Vì sao (Owner yêu cầu 04/12/2026):** khối bốn ô chữ trên form báo giá — **Câu chào**, **Điều khoản / Ghi chú in trên báo giá**, **Thông tin tài khoản**, **Ghi chú nội bộ** — mỗi loại báo giá một khác. Nội dung một người dùng lần gần nhất cho **một loại báo giá** phải được nhớ và điền sẵn vào báo giá **kế tiếp** của chính người đó với **đúng loại đó**.
+
+**Phạm vi nhớ:** theo **người** và theo **loại báo giá** (mỗi cặp một dòng) — cùng ý tưởng với mặc định cá nhân `quote_user_default` [QB15] (mục 4.3, mục 23), nhưng mặc định cá nhân chỉ theo người. Hai thứ cùng tồn tại: mặc định cá nhân vẫn cấp chức vụ / điện thoại / email của người báo giá và thông tin tài khoản khi **chưa** có dòng theo loại.
+
+**Ranh giới:** máy chủ chỉ **lưu và trả lại** dòng này qua hai đường dẫn riêng và dùng nó khi lập báo giá mới. Máy chủ **không tự ghi** dòng này khi người dùng lưu nháp hay gửi báo giá — lúc nào ghi (ví dụ sau mỗi lần lưu nháp) do giao diện quyết định bằng cách gọi `PUT`. Báo giá đã lập không đổi khi mặc định đổi (phiên bản giữ bản chép của nó, mục 4.3).
+
+### 29.1 Hình dạng dữ liệu
+
+Phản hồi của cả `GET` và `PUT` (trong `data`), danh sách khoá cố định:
+
+| Khoá | Kiểu | Ý nghĩa |
+|---|---|---|
+| `saved` | boolean | `true` khi người gọi đã có dòng cho loại này; `false` khi chưa (bốn ô dưới đây là chuỗi rỗng, `updatedAt` là `null`) |
+| `templateId` | uuid | Loại báo giá của dòng (đúng tham số trên đường dẫn) |
+| `intro` | chuỗi, ≤ 300 | Câu chào |
+| `terms` | chuỗi, ≤ 4000 | Điều khoản / Ghi chú in trên báo giá |
+| `paymentInfo` | chuỗi, ≤ 2000 | Thông tin tài khoản |
+| `note` | chuỗi, ≤ 2000 | Ghi chú nội bộ (không in) |
+| `updatedAt` | chuỗi ISO hoặc `null` | Lần lưu gần nhất |
+
+Độ dài bằng đúng độ dài của các ô cùng tên ở bản nháp (`SaveQuoteDraftDto`) và của các cột `quote_version`. Không bao giờ có mã nhân viên trong phản hồi: dòng luôn là của chính người gọi.
+
+### 29.2 Cơ sở dữ liệu (migration `20261204010000_quote_user_template_default` — chỉ cộng thêm)
+
+| # | Nội dung | Ca kiểm |
+|---|---|---|
+| 1 | Bảng mới `quote_user_template_default`: `employee_id uuid`, `template_id uuid`, khoá chính ghép `(employee_id, template_id)`; `intro varchar(300)`, `terms varchar(4000)`, `payment_info varchar(2000)`, `note varchar(2000)` — cả bốn `NOT NULL DEFAULT ''`; `updated_at timestamptz(3)`. Không hàm, không trigger; không `UPDATE` bảng nào, không nạp dòng nào | `QUOTES_Q2_STRUCTURE_TESTS` Q200, Q201, Q204 |
+| 2 | Khoá ngoại `employee_id → employee` và `template_id → quote_template`, cả hai `ON DELETE RESTRICT`. Loại báo giá không bao giờ bị xoá cứng (R-Q12) nên `RESTRICT` không chặn thao tác nghiệp vụ nào. Mỗi người tối đa một dòng cho mỗi loại | Q200, Q202, Q203; `quotes.templates.int-spec` |
+| 3 | Quyền: migration **không** `GRANT` / `REVOKE` (như `20261125000000_quotes`). Sau tách role: `siscom_app` đọc theo quyền mặc định — bảng đã thêm vào `B1.3_S1_APP_SELECT_ALLOWLIST`; ghi `INSERT` + `UPDATE` (**không** `DELETE`) cấp có điều kiện ở `B1.3_S1_APP_GRANTS_V5` mục 2e — **phải chạy lại `APP_GRANTS_V5` sau `migrate deploy`**, thiếu bước này thì `PUT` bị từ chối ở tầng DB. `siscom_auth`, `siscom_acct` không có quyền nào | `B1.3_S1_VERIFY` (B1s, E5s), `B1.3_S1_APP_SELECT_ALLOWLIST`, `QUOTES_Q3_APP_TESTS` Q205, `db-roles.int-spec` |
+| 4 | Đường lùi: ưu tiên lùi mã (bản cũ không đọc / ghi bảng này; bảng thừa không ảnh hưởng). `backend/docs/QUOTES_TEMPLATE_DEFAULT_ROLLBACK.sql.txt` (viết sẵn, không tự chạy) gỡ riêng bảng và **từ chối khi bảng còn dòng**. `QUOTES_Q2_ROLLBACK` (gỡ cả Báo giá) khoá, kiểm rỗng và gỡ luôn bảng này (trước `quote_template`, vì khoá ngoại) cùng dòng `_prisma_migrations` của migration này để `migrate deploy` áp lại đủ cả ba | thử trên PostgreSQL tạm; `quotes-q2-concurrency.sh` (F1, F2, P1, P2) |
+
+### 29.3 API (hai đường dẫn mới, không thêm mã quyền)
+
+| # | Nội dung | Ca kiểm |
+|---|---|---|
+| 1 | **`GET /quotes/my-template-defaults/:templateId`** ⇒ `{ data: { saved, templateId, intro, terms, paymentInfo, note, updatedAt } }`. Chưa có dòng ⇒ **200** với `saved: false`, bốn chuỗi rỗng, `updatedAt: null`. Luôn là dòng của **chính người gọi** — không có tham số nhân viên, không ai đọc được của người khác | `quotes.read.spec`, `quotes.templates.int-spec` |
+| 2 | **`PUT /quotes/my-template-defaults/:templateId`**, thân `{ intro?, terms?, paymentInfo?, note? }` (chuỗi). **Thay toàn bộ**: ô không gửi ⇒ `''`; chưa có dòng thì tạo, có rồi thì ghi đè. Trả lại đúng dạng của `GET` với `saved: true`. `note` được bỏ khoảng trắng hai đầu như ở bản nháp | `quotes.templates.int-spec` |
+| 3 | **Quyền:** đúng cổng của `GET` / `PUT /quotes/my-defaults` — người có mã `quote.create` (`mayHaveDefaults`); không có ⇒ **403 `FORBIDDEN`**, xét **trước** khi tra loại báo giá. Không thêm mã quyền | `quotes.read.spec`, `quotes.templates.int-spec` |
+| 4 | Loại báo giá không tồn tại ⇒ **404 `QUOTE_TEMPLATE_NOT_FOUND`**; `:templateId` không phải uuid ⇒ 400. Loại **đã ngừng dùng** vẫn đọc / lưu được (dòng đã lưu không mất khi loại bị ngừng; loại đó không lập được báo giá mới nên dòng không có tác dụng cho tới khi bật lại) | `quotes.templates.int-spec` |
+| 5 | Quá độ dài (300 / 4000 / 2000 / 2000), không phải chuỗi (kể cả `null`), thuộc tính lạ (ví dụ `employeeId`, `templateId`) ⇒ **400 `VALIDATION_FAILED`**, không ghi gì. Cả hai đường mang `Cache-Control: no-store` như mọi đường của báo giá | `quotes.templates.int-spec` |
+| 6 | **Lập báo giá** (`POST /opportunities/:id/quotes`): người lập **có dòng** cho loại đã chọn ⇒ phiên bản 1 lấy `intro`, `terms`, `paymentInfo`, `note` từ dòng đó — **cả bốn ô, kể cả ô đang là chuỗi rỗng** (không rơi về loại báo giá hay mặc định cá nhân; `note` rỗng lưu `NULL` như ở bản nháp). **Không có dòng ⇒ như cũ**: `intro` + `terms` của loại báo giá, `paymentInfo` của mặc định cá nhân, không có ghi chú. Dòng của người khác / của loại khác không bao giờ được dùng | `quotes.templates.int-spec` |
+| 7 | **`GET …/quotes/defaults`** báo trước đúng những gì lập báo giá sẽ ghi (cùng một hàm `prefillIn`): `intro`, `terms`, `paymentInfo` theo quy tắc ở dòng 6 và thêm khoá **`note`** (chuỗi hoặc `null`) | `quotes.read.int-spec`, `quotes.templates.int-spec` |
+| 8 | **Nhật ký** của `PUT`: hành động `quote.my_template_defaults.update` trên nhân viên (người gọi), kèm `templateId`; bốn ô chỉ ghi `"(đã ghi)"` — **không bao giờ ghi nội dung** | `quotes.templates.int-spec` |
+
+### 29.4 Điều cần biết
+
+- **Tạo bản mới** (`POST /quotes/:id/versions`) không dùng dòng này: bản mới chép từ phiên bản nguồn như mục 8 điểm 5.
+- Dòng theo loại **thay** cả `paymentInfo` của mặc định cá nhân khi lập báo giá với loại đó; chức vụ / điện thoại / email của người báo giá vẫn lấy từ mặc định cá nhân như cũ.
+- Triển khai: sau `migrate deploy` phải chạy lại `B1.3_S1_APP_GRANTS_V5` (dòng 3 của bảng 29.2) rồi `B1.3_S1_VERIFY`.
+
+### 29.5 Giao diện (Owner yêu cầu 04/12/2026)
+
+- Khối cuối màn hình soạn xếp lại: **Điều khoản** → một hàng gồm **Thông tin tài khoản** và **Ghi chú nội bộ (không in)** → **Câu chào** ở dưới cùng.
+- Trang "Tạo báo giá": chọn loại báo giá thì bốn ô (câu chào, điều khoản, thông tin tài khoản, ghi chú nội bộ) lấy dòng đã nhớ của chính người đó cho loại ấy; ô nào người dùng đã sửa tay thì giữ.
+- Tự nhớ: sau khi **tạo báo giá thành công**, nếu một trong bốn ô khác giá trị ban đầu thì giao diện gọi `PUT /quotes/my-template-defaults/:templateId` với bốn giá trị của báo giá vừa lưu. Sửa bản nháp đã có thì không tự nhớ.
+
+## 30. Bản in `siscom-v1`: đầu trang công ty, ghi chú, con dấu (Owner yêu cầu 04/12/2026)
+
+Báo giá **chưa phát hành** nên bố cục `siscom-v1` được sửa tại chỗ và chốt lại mã băm; từ khi phát hành, quy tắc "không sửa tệp bố cục" của mục 4.3 có hiệu lực trở lại.
+
+- **Đầu trang công ty**: logo bên trái; bên phải là tên công ty, địa chỉ, văn phòng đại diện, điện thoại, email, website — thông tin liên hệ công khai, viết trong tệp bố cục.
+- **Ghi chú**: nhãn "Ghi chú:" đứng riêng một dòng; nội dung xuống dòng bên dưới, mỗi dòng lùi vào, dòng bị ngắt thẳng với chữ sau số thứ tự.
+- **Khoảng cách dòng** của tờ in: 1,6.
+- **Con dấu công ty** dưới "XÁC NHẬN CÔNG TY":
+  - Ảnh con dấu **không nằm trong mã nguồn** (repo công khai). Người vận hành đặt một tệp PNG trên máy chủ và trỏ biến môi trường `QUOTE_SEAL_FILE` tới tệp đó. Đây là bước triển khai cần Owner duyệt riêng.
+  - `GET /quotes/company-seal` (đường tĩnh, khai báo trước `:id`) → `{ image: "data:image/png;base64,…" | null }`. Cần `quote.read`; không có thì 403. Chưa cấu hình, tệp không đọc được, không phải PNG (kiểm chữ ký đầu tệp) hoặc lớn hơn 600 KiB → `image = null`, bản in vẫn chạy và không có dấu.
+  - Giao diện chỉ hỏi máy chủ và chỉ đóng dấu trên phiên bản **đã gửi** (trạng thái khác `DRAFT`); bản nháp không có dấu. Chỉ nhận chuỗi bắt đầu bằng `data:image/png;base64,`.
+  - Cỡ ảnh tính theo milimét để vòng dấu trên giấy A4 gần cỡ dấu thật; ảnh đặt tuyệt đối, nhô lên đè vào chữ "XÁC NHẬN CÔNG TY".
+  - Không đổi cơ sở dữ liệu, không thêm mã quyền.
+- Tệp Excel xuất ra (Q10) chưa có các thay đổi này.
+
+## 31. Trang "Báo giá": kiểu hiển thị Kanban (Owner yêu cầu 04/12/2026) — chỉ giao diện
+
+- Trên máy tính có nút chuyển **Danh sách / Kanban**. Kanban chia các báo giá của trang hiện tại thành năm cột theo trạng thái của phiên bản mới nhất; thẻ chỉ để xem (mã, phiên bản, hạng mục, khách hàng, giá trị trước VAT, hiệu lực, nhãn "đang theo đuổi", nút in). Không kéo thả, không đổi trạng thái từ thẻ.
+- Dùng đúng dữ liệu và bộ lọc của `GET /quotes`; không gọi thêm máy chủ. Thứ tự mặc định vẫn là mới cập nhật trước.

@@ -32,11 +32,12 @@ const version = (no, status, extra = {}) => ({
 });
 const DETAIL = (versions) => ({ ...row(1, null), id: QID, code: 'BG-0001', versions, can: { update: true, send: true, decide: true, delete: true, export: true } });
 
-const server = ({ pages = [{ items: PAGE1, page: 1, pageSize: 20, total: 4, totalPages: 1 }], detail = DETAIL([version(1, 'SENT')]), fail = 0 } = {}) => {
+const server = ({ pages = [{ items: PAGE1, page: 1, pageSize: 20, total: 4, totalPages: 1 }], detail = DETAIL([version(1, 'SENT')]), fail = 0, seal = null } = {}) => {
   const calls = []; let failures = fail;
   const f = async (url, init = {}) => {
     const method = init.method || 'GET'; const u = new URL(url); const p = u.pathname.replace('/api/v1', '');
     calls.push({ p, method, query: Object.fromEntries(u.searchParams) });
+    if (p === '/quotes/company-seal') return res(200, { data: { image: seal } });
     if (p === '/quotes/templates') return res(200, { data: { items: TPL, canManage: false } });
     if (p === '/quotes') {
       if (failures > 0) { failures--; return res(500, { error: { code: 'INTERNAL', message: 'lỗi' } }); }
@@ -141,6 +142,31 @@ describe('Báo giá Q8a — trang danh sách và bản in', () => {
     assert.ok(text(m2.container).includes('BG-0001'));
     await m2.unmount();
   });
+  it('kiểu xem Kanban (máy tính): nút chuyển "Danh sách / Kanban"; mỗi trạng thái một cột có số lượng; thẻ có mã, hạng mục, khách, tổng, hạn; bấm mã mở báo giá; đổi kiểu xem KHÔNG gọi lại máy chủ', async () => {
+    const f = server(); const m = await mount(f, listEl);
+    const tab = (re) => findAll(m.container, (e) => e.attributes.role === 'tab' && re.test(text(e)))[0];
+    assert.ok(tab(/Danh sách/) && tab(/Kanban/), 'có nút chuyển kiểu xem');
+    await doAct(() => click(tab(/Kanban/)));
+    assert.equal(byTag(m.container, 'table').length, 0, 'kanban thay cho bảng');
+    const cols = findAll(m.container, (e) => !!e.attributes['data-state']);
+    assert.deepEqual(cols.map((c) => [c.attributes['data-state'], byTag(c, 'li').length]), [['DRAFT', 2], ['SENT', 1], ['EXPIRED', 1], ['ACCEPTED', 0], ['REJECTED', 0]]);
+    const sent = text(cols[1]);
+    for (const s of ['Đã gửi', 'BG-0001', 'Hạng mục 1', 'Công ty 1', '18.926.364', 'Còn 5 ngày', 'Đang theo đuổi', 'v2']) assert.ok(sent.includes(s), 'cột Đã gửi có ' + s);
+    assert.ok(text(cols[0]).includes('BG-0003') && text(cols[0]).includes('BG-0004') && /Chưa có phiên bản/.test(text(cols[0])));
+    assert.match(text(cols[3]), /Chưa có báo giá/);
+    assert.ok(text(m.container).includes('4 / 4 báo giá'));
+    assert.equal(f.lists().length, 1, 'không gọi lại máy chủ khi đổi kiểu xem');
+    await doAct(() => click(byTag(cols[1], 'a')[0]));
+    assert.deepEqual(m.nav, ['/quotes/aaaaaaaa-0000-4000-8000-000000000001']);
+    await doAct(() => click(tab(/Danh sách/)));
+    assert.equal(byTag(m.container, 'table').length, 1);
+    await m.unmount();
+  });
+  it('điện thoại: không có nút chuyển sang Kanban', async () => {
+    const f = server(); const m = await mount(f, listEl, { mobile: true });
+    assert.equal(findAll(m.container, (e) => e.attributes.role === 'tab').length, 0);
+    await m.unmount();
+  });
   it('điện thoại: mỗi báo giá một thẻ, không có bảng rộng', async () => {
     const f = server(); const m = await mount(f, listEl, { mobile: true });
     assert.equal(byTag(m.container, 'table').length, 0);
@@ -168,6 +194,40 @@ describe('Báo giá Q8a — trang danh sách và bản in', () => {
     assert.ok(!t.includes('ghi chú nội bộ'), 'ghi chú nội bộ không lên bản in');
     assert.ok(!t.includes('BẢN NHÁP'), 'bản đã gửi không có chữ chìm');
     await m.unmount();
+  });
+  it('đầu trang (Owner 04/12/2026): logo bên trái; bên phải là tên công ty, địa chỉ, văn phòng đại diện, điện thoại, email và website — nằm TRƯỚC khối khách hàng', async () => {
+    const f = server(); const m = await mount(f, printEl());
+    const s = sheet(m.container); const head = findAll(s, (e) => (e.attributes.class || '').split(' ').includes('qp-company'))[0];
+    assert.ok(head, 'có khối đầu trang công ty');
+    assert.equal(byTag(head, 'img').length, 1, 'logo nằm trong đầu trang');
+    const t = text(head);
+    for (const x of ['CÔNG TY CỔ PHẦN THƯƠNG MẠI KỸ THUẬT SISCOM', 'Địa chỉ:', 'Vp đại diện:', 'Tel:', 'Mobi:', 'Email:', 'Website:', 'siscom.vn']) assert.ok(t.includes(x), 'đầu trang có ' + x);
+    assert.ok(text(s).indexOf('CÔNG TY CỔ PHẦN') < text(s).indexOf('Khách hàng / Client'));
+    await m.unmount();
+  });
+  it('ghi chú (Owner 04/12/2026): nội dung nằm DƯỚI nhãn "Ghi chú:", mỗi dòng một khối riêng', async () => {
+    const f = server(); const m = await mount(f, printEl());
+    const s = sheet(m.container); const box = findAll(s, (e) => (e.attributes.class || '').split(' ').includes('qp-terms'))[0];
+    assert.ok(box, 'có khối nội dung ghi chú');
+    assert.ok(!text(box).includes('Ghi chú:'), 'nhãn nằm ngoài khối nội dung');
+    const rows = byTag(box, 'div').filter((e) => e !== box);
+    assert.deepEqual(rows.map((e) => text(e)), ['Giá chưa gồm vận chuyển', 'Thanh toán 50 %']);
+    await m.unmount();
+  });
+  // Con dấu (Owner 04/12/2026): ảnh do MÁY CHỦ trả về (không nằm trong mã nguồn), chỉ hiện trên bản ĐÃ GỬI, dưới chữ "XÁC NHẬN CÔNG TY".
+  const SEAL = 'data:image/png;base64,iVBORw0KGgo=';
+  const seals = (c) => findAll(sheet(c), (e) => e.tagName === 'IMG' && e.attributes.alt === 'Con dấu công ty');
+  const sealCalls = (f) => f.calls.filter((x) => x.p === '/quotes/company-seal').length;
+  it('con dấu: bản đã gửi + máy chủ có ảnh => hiện ảnh con dấu; máy chủ không có ảnh => không hiện gì', async () => {
+    const f = server({ seal: SEAL }); const m = await mount(f, printEl());
+    const imgs = seals(m.container); assert.equal(imgs.length, 1); assert.equal(imgs[0].attributes.src, SEAL); assert.equal(sealCalls(f), 1);
+    await m.unmount();
+    const f2 = server(); const m2 = await mount(f2, printEl()); assert.equal(seals(m2.container).length, 0); await m2.unmount();
+  });
+  it('con dấu: BẢN NHÁP không có con dấu và không hỏi máy chủ; dữ liệu trả về không phải ảnh PNG => bỏ qua', async () => {
+    const f = server({ seal: SEAL, detail: DETAIL([version(1, 'DRAFT')]) }); const m = await mount(f, printEl());
+    assert.equal(seals(m.container).length, 0); assert.equal(sealCalls(f), 0); await m.unmount();
+    const f2 = server({ seal: 'javascript:alert(1)' }); const m2 = await mount(f2, printEl()); assert.equal(seals(m2.container).length, 0); await m2.unmount();
   });
   it('E5: tờ in luôn nền trắng chữ đen (không dùng biến màu của giao diện sáng / tối)', async () => {
     const f = server(); const m = await mount(f, printEl());

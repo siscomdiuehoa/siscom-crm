@@ -3,7 +3,7 @@ import type { RequestCtx } from '../../common/auth/actor';
 import { CurrentCtx } from '../../common/auth/actor.decorator';
 import { ActorGuard } from '../../common/auth/actor.guard';
 import { QueryQuoteDefaultsDto, QueryQuotesDto, QueryTemplatesDto } from './dto/query-quotes.dto';
-import { CreateQuoteDto, CreateTemplateDto, DeleteQuoteDto, MyDefaultsDto, QuoteVersionRefDto, RejectQuoteDto, SaveQuoteDraftDto, SendQuoteDto, UpdateQuoteDto, UpdateTemplateDto } from './dto/write-quotes.dto';
+import { CreateQuoteDto, CreateTemplateDto, DeleteQuoteDto, MyDefaultsDto, MyTemplateDefaultsDto, QuoteVersionRefDto, RejectQuoteDto, SaveQuoteDraftDto, SendQuoteDto, UpdateQuoteDto, UpdateTemplateDto } from './dto/write-quotes.dto';
 import { QuotesService } from './quotes.service';
 import { QuotesSetupService } from './quotes.setup.service';
 import { QuotesWriteService } from './quotes.write.service';
@@ -55,6 +55,12 @@ export class QuotesController {
     return { data: await this.service.myDefaults(ctx) };
   }
 
+  // Mục 30: con dấu công ty cho bản in — ĐƯỜNG TĨNH, khai báo trước ':id'. Ảnh nằm trên máy chủ, không nằm trong mã nguồn.
+  @Get('company-seal')
+  async companySeal(@CurrentCtx() ctx: RequestCtx) {
+    return { data: await this.service.companySeal(ctx) };
+  }
+
   // ───── Q6: loại báo giá (chỉ Quản trị CRM) + mặc định cá nhân — ĐƯỜNG TĨNH, khai báo trước ':id' ─────
   @Post('templates')
   async createTemplate(@CurrentCtx() ctx: RequestCtx, @Body() dto: CreateTemplateDto) {
@@ -69,6 +75,17 @@ export class QuotesController {
   @Put('my-defaults')
   async putMyDefaults(@CurrentCtx() ctx: RequestCtx, @Body() dto: MyDefaultsDto) {
     return { data: await this.setup.putMyDefaults(ctx, dto) };
+  }
+
+  // ───── Mục 29: mặc định theo LOẠI báo giá của chính người gọi — ĐƯỜNG TĨNH, khai báo trước ':id' ─────
+  @Get('my-template-defaults/:templateId')
+  async myTemplateDefaults(@CurrentCtx() ctx: RequestCtx, @Param('templateId', new ParseUUIDPipe()) templateId: string) {
+    return { data: await this.service.myTemplateDefaults(ctx, templateId) };
+  }
+
+  @Put('my-template-defaults/:templateId')
+  async putMyTemplateDefaults(@CurrentCtx() ctx: RequestCtx, @Param('templateId', new ParseUUIDPipe()) templateId: string, @Body() dto: MyTemplateDefaultsDto) {
+    return { data: await this.setup.putMyTemplateDefaults(ctx, templateId, dto) };
   }
 
   @Get(':id')

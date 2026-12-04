@@ -3,7 +3,7 @@
 import type { INestApplication } from '@nestjs/common';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { as, makeApp, TestApp } from './helpers/test-app';
-import { assertTestConnection, createTestPrisma } from './helpers/test-db';
+import { assertTestConnection, caught, createTestPrisma } from './helpers/test-db';
 import { ensureFixtures, Fixtures, makeCustomer, makeOpportunity, uniq } from './helpers/fixtures';
 
 const T = '/api/v1/quotes/templates';
@@ -14,6 +14,8 @@ const a = (who?: string, app: INestApplication = t.app) => as(app, who);
 const err = (r: { status: number; body: { error?: { code?: string } } }) => ({ s: r.status, code: r.body.error?.code });
 const code = () => 'zt-' + uniq().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20);
 const COLS = [{ key: 'dk', label: 'Đường kính', unit: 'mm' }, { key: 'dai', label: 'Chiều dài', unit: 'm' }];
+// Số BỊA để kiểm (mục 28) — không phải giá thật.
+const PRICING = { kind: 'DUCT_AREA', diameterKey: 'dk', lengthKey: 'dai', pi: '3.14', extraLengthM: '0.5', calcUsdPerM2: '4', exchangeRate: '20000', factor: '2', costUsdPerM2: '3', bulkCostUsdPerM2: '2.5', bulkThresholdUsd: '1000' };
 const body = (extra: object = {}) => ({ code: code(), name: 'Ống gió vải ' + uniq(), title: 'BẢNG BÁO GIÁ ỐNG GIÓ VẢI', intro: 'Kính gửi', defaultTerms: 'Thanh toán 50 %', defaultValidDays: 20, defaultVat: 8, vatMode: 'QUOTE', columns: COLS, ...extra });
 const newOpp = async () => { const cu = await makeCustomer(prisma, fx, { ownerId: fx.empA }); return makeOpportunity(prisma, fx, { customerId: cu.id, ownerId: fx.empA }); };
 
@@ -125,6 +127,84 @@ describe('PATCH /quotes/templates/:id — sửa / ngừng dùng loại báo giá
   });
 });
 
+describe('Cấu hình tính giá của loại báo giá (mục 28) — máy chủ chỉ lưu và kiểm, không tính giá', () => {
+  const fieldsOf = (r: { body: { error?: { details?: Array<{ field: string }> } } }) => (r.body.error?.details ?? []).map((d) => d.field).sort();
+  it('thêm kèm pricing: 201, trả đúng 11 trường; không gửi / null => pricing null; có trong GET danh sách; nhật ký không ghi giá trị', async () => {
+    t.audit.entries.length = 0;
+    const b = body({ pricing: PRICING });
+    const r = await a('crmAdmin').post(T, b);
+    expect(r.status).toBe(201);
+    expect(r.body.data.pricing).toEqual(PRICING);
+    expect(Object.keys(r.body.data.pricing)).toEqual(['kind', 'diameterKey', 'lengthKey', 'pi', 'extraLengthM', 'calcUsdPerM2', 'exchangeRate', 'factor', 'costUsdPerM2', 'bulkCostUsdPerM2', 'bulkThresholdUsd']);
+    const listed = ((await a('salesA').get(T)).body.data.items as Array<{ code: string; pricing: unknown }>).find((x) => x.code === b.code)!;
+    expect(listed.pricing).toEqual(PRICING);
+    expect(t.audit.entries.map((e) => e.action)).toEqual(['quote.template.create']);
+    expect(JSON.stringify(t.audit.entries)).not.toMatch(/20000|3\.14|DUCT_AREA/);
+    expect((await a('crmAdmin').post(T, body())).body.data.pricing).toBeNull();
+    expect((await a('crmAdmin').post(T, body({ pricing: null }))).body.data.pricing).toBeNull();
+  });
+  it('hình dạng sai => 400 VALIDATION_FAILED, lỗi theo trường pricing.*, không lặp lại giá trị', async () => {
+    const { factor: _f, ...noFactor } = PRICING;
+    const bad: Array<[string, unknown, string[]]> = [
+      ['khoá lạ', { ...PRICING, formula: '=1+1' }, ['pricing']],
+      ['số sai dạng (5 chữ số thập phân)', { ...PRICING, factor: '2.00005' }, ['pricing.factor']],
+      ['số JSON', { ...PRICING, exchangeRate: 20000 }, ['pricing.exchangeRate']],
+      ['số âm', { ...PRICING, costUsdPerM2: '-3' }, ['pricing.costUsdPerM2']],
+      ['bằng 0', { ...PRICING, calcUsdPerM2: '0' }, ['pricing.calcUsdPerM2']],
+      ['khoá cột không thuộc cột', { ...PRICING, diameterKey: 'khac' }, ['pricing.diameterKey']],
+      ['hai khoá cột trùng nhau', { ...PRICING, lengthKey: 'dk' }, ['pricing.lengthKey']],
+      ['thiếu trường', noFactor, ['pricing.factor']],
+      ['kind lạ', { ...PRICING, kind: 'FLAT' }, ['pricing.kind']],
+    ];
+    for (const [why, pricing, fields] of bad) {
+      const r = await a('crmAdmin').post(T, body({ pricing }));
+      expect({ why, ...err(r), fields: fieldsOf(r) }).toEqual({ why, s: 400, code: 'VALIDATION_FAILED', fields });
+      expect(JSON.stringify(r.body)).not.toMatch(/2\.00005|formula/);
+    }
+    for (const pricing of [[], 'x', 5]) expect((await a('crmAdmin').post(T, body({ pricing }))).status).toBe(400);
+    // loại không có cột riêng thì không có cột nào để trỏ tới
+    expect(fieldsOf(await a('crmAdmin').post(T, body({ columns: [], pricing: PRICING })))).toEqual(['pricing.diameterKey', 'pricing.lengthKey']);
+  });
+  it('sửa: đặt pricing, đổi một số, gửi lại y hệt (không tăng version), null => bỏ; nhật ký chỉ ghi "(đã thay đổi)"; Kinh doanh => 403', async () => {
+    const c = (await a('crmAdmin').post(T, body())).body.data;
+    t.audit.entries.length = 0;
+    const set = await a('crmAdmin').patch(T + '/' + c.id, { version: 1, pricing: PRICING });
+    expect(set.status).toBe(200);
+    expect(set.body.data).toMatchObject({ version: 2, pricing: PRICING });
+    expect(t.audit.entries.map((e) => [e.action, e.changes])).toEqual([['quote.template.update', { pricing: '(đã thay đổi)' }]]);
+    const again = await a('crmAdmin').patch(T + '/' + c.id, { version: 2, pricing: Object.fromEntries(Object.entries(PRICING).reverse()) });
+    expect(again.body.data).toMatchObject({ version: 2, pricing: PRICING });
+    const keep = await a('crmAdmin').patch(T + '/' + c.id, { version: 2, name: 'Tên mới ' + uniq() });
+    expect(keep.body.data).toMatchObject({ version: 3, pricing: PRICING });
+    const upd = await a('crmAdmin').patch(T + '/' + c.id, { version: 3, pricing: { ...PRICING, factor: '2.5' } });
+    expect(upd.body.data).toMatchObject({ version: 4, pricing: { ...PRICING, factor: '2.5' } });
+    expect(err(await a('salesA').patch(T + '/' + c.id, { version: 4, pricing: null }))).toEqual({ s: 403, code: 'FORBIDDEN' });
+    expect(err(await a('crmAdmin').patch(T + '/' + c.id, { version: 4, pricing: { ...PRICING, pi: 'ba' } }))).toEqual({ s: 400, code: 'VALIDATION_FAILED' });
+    const cleared = await a('crmAdmin').patch(T + '/' + c.id, { version: 4, pricing: null });
+    expect(cleared.body.data).toMatchObject({ version: 5, pricing: null });
+    expect((await prisma.quoteTemplate.findUniqueOrThrow({ where: { id: c.id }, select: { pricing: true } })).pricing).toBeNull();
+    expect(JSON.stringify(t.audit.entries)).not.toMatch(/20000|3\.14|"2\.5"/);
+  });
+  it('đổi cột làm mất cột mà pricing đang dùng => 400, không đổi gì; đổi cột kèm bỏ pricing hoặc kèm pricing hợp cột mới thì được', async () => {
+    const c = (await a('crmAdmin').post(T, body({ pricing: PRICING }))).body.data;
+    const r = await a('crmAdmin').patch(T + '/' + c.id, { version: 1, columns: [COLS[0]] });
+    expect({ ...err(r), fields: fieldsOf(r) }).toEqual({ s: 400, code: 'VALIDATION_FAILED', fields: ['pricing.lengthKey'] });
+    expect((await prisma.quoteTemplate.findUniqueOrThrow({ where: { id: c.id }, select: { version: true } })).version).toBe(1);
+    const moved = await a('crmAdmin').patch(T + '/' + c.id, { version: 1, columns: [{ key: 'd', label: 'D', unit: 'mm' }, { key: 'l', label: 'L', unit: 'm' }], pricing: { ...PRICING, diameterKey: 'd', lengthKey: 'l' } });
+    expect(moved.body.data).toMatchObject({ version: 2, pricing: { diameterKey: 'd', lengthKey: 'l' } });
+    const dropped = await a('crmAdmin').patch(T + '/' + c.id, { version: 2, columns: [], pricing: null });
+    expect(dropped.body.data).toMatchObject({ version: 3, columns: [], pricing: null });
+  });
+  it('DB (CHECK ck_qt_pricing) chặn cấu hình sai ghi thẳng bằng SQL', async () => {
+    const c = (await a('crmAdmin').post(T, body({ pricing: PRICING }))).body.data;
+    for (const bad of [{ ...PRICING, extra: '1' }, { ...PRICING, factor: '0' }, { ...PRICING, lengthKey: 'khac' }, { ...PRICING, pi: 3.14 }, ['x']]) {
+      const e = await caught(prisma.$executeRaw`UPDATE quote_template SET pricing = ${JSON.stringify(bad)}::jsonb WHERE id = ${c.id}::uuid`);
+      expect(String((e as { message?: string }).message)).toMatch(/ck_qt_pricing|23514/);
+    }
+    expect((await a('crmAdmin').get(T + '?all=1')).body.data.items.find((x: { id: string }) => x.id === c.id).pricing).toEqual(PRICING);
+  });
+});
+
 describe('PUT /quotes/my-defaults — mặc định cá nhân [QB15] (C12)', () => {
   it('lưu của CHÍNH MÌNH (không có tham số nhân viên); đọc lại đúng; người khác không thấy; lưu lại thay toàn bộ', async () => {
     const r = await a('salesA').put(MY, { quoterTitle: 'Trưởng nhóm', quoterPhone: '0903000111', quoterEmail: 'a@vidu.vn', paymentInfo: 'TK 0001 - Ngân hàng thử' });
@@ -150,5 +230,126 @@ describe('PUT /quotes/my-defaults — mặc định cá nhân [QB15] (C12)', () 
     expect(q.versions[0]).toMatchObject({ quoter: { title: 'Chức vụ điền sẵn' }, paymentInfo: 'TK điền sẵn' });
     await a('salesA').put(MY, { quoterTitle: 'Đổi sau', paymentInfo: 'TK sau' });
     expect((await a('salesA').get('/api/v1/quotes/' + q.id)).body.data.versions[0]).toMatchObject({ quoter: { title: 'Chức vụ điền sẵn' }, paymentInfo: 'TK điền sẵn' });
+  });
+});
+
+describe('GET | PUT /quotes/my-template-defaults/:templateId — mặc định theo loại báo giá của từng người (mục 29)', () => {
+  const MT = '/api/v1/quotes/my-template-defaults/';
+  const EMPTY = { saved: false, intro: '', terms: '', paymentInfo: '', note: '', updatedAt: null };
+  const newTpl = async (extra: object = {}) => (await a('crmAdmin').post(T, body(extra))).body.data as { id: string; code: string };
+  const quoteOf = async (who: string, templateId: string) => {
+    const cu = await makeCustomer(prisma, fx, { ownerId: who === 'salesB' ? fx.empB : fx.empA });
+    const o = await makeOpportunity(prisma, fx, { customerId: cu.id, ownerId: who === 'salesB' ? fx.empB : fx.empA });
+    const r = await a(who).post('/api/v1/opportunities/' + o.id + '/quotes', { templateId, itemName: 'Mặc định theo loại ' + uniq() });
+    expect(r.status).toBe(201);
+    return { o, q: r.body.data as { id: string; versions: Array<{ intro: string; terms: string; paymentInfo: string; note: string | null }> } };
+  };
+
+  it('GET khi chưa lưu: 200, saved false, bốn chuỗi rỗng, updatedAt null; danh sách khoá cố định; no-store', async () => {
+    const tp = await newTpl();
+    const r = await a('salesA').get(MT + tp.id);
+    expect(r.status).toBe(200);
+    expect(r.headers['cache-control']).toBe('no-store');
+    expect(r.body.data).toEqual({ ...EMPTY, templateId: tp.id });
+    expect(Object.keys(r.body.data).sort()).toEqual(['intro', 'note', 'paymentInfo', 'saved', 'templateId', 'terms', 'updatedAt']);
+  });
+  it('PUT rồi GET: lưu của CHÍNH MÌNH cho đúng loại đó, saved true; PUT lại thay toàn bộ (ô không gửi => rỗng); nhật ký không ghi nội dung', async () => {
+    const tp = await newTpl();
+    t.audit.entries.length = 0;
+    const r = await a('salesA').put(MT + tp.id, { intro: 'Kính gửi Quý khách (thử)', terms: 'Điều khoản riêng thử', paymentInfo: 'TK loại thử 0002', note: '  Ghi chú nội bộ thử  ' });
+    expect(r.status).toBe(200);
+    expect(r.headers['cache-control']).toBe('no-store');
+    expect(r.body.data).toMatchObject({ saved: true, templateId: tp.id, intro: 'Kính gửi Quý khách (thử)', terms: 'Điều khoản riêng thử', paymentInfo: 'TK loại thử 0002', note: 'Ghi chú nội bộ thử' });
+    expect(typeof r.body.data.updatedAt).toBe('string');
+    expect(Object.keys(r.body.data).sort()).toEqual(['intro', 'note', 'paymentInfo', 'saved', 'templateId', 'terms', 'updatedAt']);
+    expect((await a('salesA').get(MT + tp.id)).body.data).toEqual(r.body.data);
+    expect(t.audit.entries.map((e) => [e.action, e.entityType, e.entityId])).toEqual([['quote.my_template_defaults.update', 'employee', fx.empA]]);
+    expect(t.audit.entries[0]!.changes).toEqual({ templateId: tp.id, intro: '(đã ghi)', terms: '(đã ghi)', paymentInfo: '(đã ghi)', note: '(đã ghi)' });
+    expect(JSON.stringify(t.audit.entries)).not.toMatch(/Quý khách|Điều khoản riêng|0002|nội bộ thử/);
+    const again = await a('salesA').put(MT + tp.id, { terms: 'Chỉ còn điều khoản' });
+    expect(again.body.data).toMatchObject({ saved: true, intro: '', terms: 'Chỉ còn điều khoản', paymentInfo: '', note: '' });
+    expect(await prisma.quoteUserTemplateDefault.count({ where: { employeeId: fx.empA, templateId: tp.id } })).toBe(1);
+    const empty = await a('salesA').put(MT + tp.id, {});
+    expect(empty.body.data).toMatchObject({ saved: true, intro: '', terms: '', paymentInfo: '', note: '' });
+  });
+  it('người khác không thấy (kể cả cố gửi employeeId); loại báo giá khác không nhận', async () => {
+    const tp = await newTpl();
+    const other = await newTpl();
+    expect((await a('salesA').put(MT + tp.id, { intro: 'Của A cho loại này', note: 'Bí mật của A' })).status).toBe(200);
+    expect((await a('salesB').get(MT + tp.id)).body.data).toEqual({ ...EMPTY, templateId: tp.id });
+    const forced = await a('salesB').get(MT + tp.id + '?employeeId=' + fx.empA);
+    expect(JSON.stringify(forced.body)).not.toMatch(/Của A|Bí mật/);
+    expect((await a('salesB').put(MT + tp.id, { employeeId: fx.empA, intro: 'x' })).status).toBe(400);
+    expect((await a('salesA').get(MT + other.id)).body.data).toEqual({ ...EMPTY, templateId: other.id });
+    // B lưu của B: dòng của A không đổi
+    expect((await a('salesB').put(MT + tp.id, { intro: 'Của B' })).status).toBe(200);
+    expect((await a('salesA').get(MT + tp.id)).body.data).toMatchObject({ intro: 'Của A cho loại này', note: 'Bí mật của A' });
+    expect(await prisma.quoteUserTemplateDefault.count({ where: { templateId: tp.id } })).toBe(2);
+  });
+  it('loại không tồn tại => 404 QUOTE_TEMPLATE_NOT_FOUND (GET và PUT); id không phải uuid => 400; loại đã ngừng dùng vẫn đọc / lưu được', async () => {
+    expect(err(await a('salesA').get(MT + GHOST))).toEqual({ s: 404, code: 'QUOTE_TEMPLATE_NOT_FOUND' });
+    expect(err(await a('salesA').put(MT + GHOST, { intro: 'x' }))).toEqual({ s: 404, code: 'QUOTE_TEMPLATE_NOT_FOUND' });
+    expect((await a('salesA').get(MT + 'khong-phai-uuid')).status).toBe(400);
+    expect((await a('salesA').put(MT + 'khong-phai-uuid', {})).status).toBe(400);
+    const off = await newTpl({ isActive: false });
+    expect((await a('salesA').put(MT + off.id, { intro: 'Loại đã ngừng' })).status).toBe(200);
+    expect((await a('salesA').get(MT + off.id)).body.data).toMatchObject({ saved: true, intro: 'Loại đã ngừng' });
+  });
+  it('quyền như my-defaults: Kế toán / Kỹ thuật / không quyền => 403 (GET và PUT), trước cả khi tra loại báo giá', async () => {
+    const tp = await newTpl();
+    for (const who of ['acctA', 'techB', 'none']) {
+      expect({ who, ...err(await a(who).get(MT + tp.id)) }).toEqual({ who, s: 403, code: 'FORBIDDEN' });
+      expect({ who, ...err(await a(who).put(MT + tp.id, { intro: 'x' })) }).toEqual({ who, s: 403, code: 'FORBIDDEN' });
+      expect({ who, ...err(await a(who).get(MT + GHOST)) }).toEqual({ who, s: 403, code: 'FORBIDDEN' });
+    }
+    expect(await prisma.quoteUserTemplateDefault.count({ where: { templateId: tp.id } })).toBe(0);
+    expect((await a('crmAdmin').put(MT + tp.id, { intro: 'Quản trị cũng có mặc định riêng' })).status).toBe(200);
+  });
+  it('quá dài / sai kiểu / thuộc tính lạ => 400, không ghi gì; đúng giới hạn => 200', async () => {
+    const tp = await newTpl();
+    const bad: Array<[string, object]> = [
+      ['intro 301', { intro: 'x'.repeat(301) }], ['terms 4001', { terms: 'x'.repeat(4001) }], ['paymentInfo 2001', { paymentInfo: 'x'.repeat(2001) }], ['note 2001', { note: 'x'.repeat(2001) }],
+      ['intro là số', { intro: 5 }], ['terms null', { terms: null }], ['thuộc tính lạ', { intro: 'x', quoterTitle: 'y' }], ['gửi kèm templateId', { templateId: tp.id }],
+    ];
+    for (const [why, b] of bad) expect({ why, ...err(await a('salesA').put(MT + tp.id, b)) }).toEqual({ why, s: 400, code: 'VALIDATION_FAILED' });
+    expect(await prisma.quoteUserTemplateDefault.count({ where: { templateId: tp.id } })).toBe(0);
+    const max = await a('salesA').put(MT + tp.id, { intro: 'x'.repeat(300), terms: 'y'.repeat(4000), paymentInfo: 'z'.repeat(2000), note: 'n'.repeat(2000) });
+    expect(max.status).toBe(200);
+    expect([max.body.data.intro.length, max.body.data.terms.length, max.body.data.paymentInfo.length, max.body.data.note.length]).toEqual([300, 4000, 2000, 2000]);
+  });
+  it('lập báo giá: có dòng cho loại đó => phiên bản 1 lấy CẢ BỐN ô từ dòng (kể cả ô rỗng), thay cho loại báo giá và mặc định cá nhân; GET …/defaults báo trước đúng như vậy', async () => {
+    await a('salesA').put(MY, { paymentInfo: 'TK mặc định cá nhân' });
+    const tp = await newTpl(); // loại: intro 'Kính gửi', defaultTerms 'Thanh toán 50 %'
+    await a('salesA').put(MT + tp.id, { intro: 'Câu chào đã nhớ', terms: '', paymentInfo: 'TK theo loại', note: 'Ghi chú đã nhớ' });
+    const { o, q } = await quoteOf('salesA', tp.id);
+    expect(q.versions[0]).toMatchObject({ intro: 'Câu chào đã nhớ', terms: '', paymentInfo: 'TK theo loại', note: 'Ghi chú đã nhớ' });
+    const d = (await a('salesA').get('/api/v1/opportunities/' + o.id + '/quotes/defaults?templateId=' + tp.id)).body.data;
+    expect(d).toMatchObject({ intro: 'Câu chào đã nhớ', terms: '', paymentInfo: 'TK theo loại', note: 'Ghi chú đã nhớ' });
+    // cả bốn ô rỗng: vẫn lấy từ dòng (không rơi về loại báo giá / mặc định cá nhân); ghi chú rỗng lưu NULL như bản nháp
+    await a('salesA').put(MT + tp.id, {});
+    const blank = await quoteOf('salesA', tp.id);
+    expect(blank.q.versions[0]).toMatchObject({ intro: '', terms: '', paymentInfo: '', note: null });
+    expect((await a('salesA').get('/api/v1/opportunities/' + blank.o.id + '/quotes/defaults?templateId=' + tp.id)).body.data).toMatchObject({ intro: '', terms: '', paymentInfo: '', note: null });
+    // báo giá đã lập không đổi khi mặc định đổi sau đó
+    await a('salesA').put(MT + tp.id, { intro: 'Đổi sau' });
+    expect((await a('salesA').get('/api/v1/quotes/' + q.id)).body.data.versions[0]).toMatchObject({ intro: 'Câu chào đã nhớ', note: 'Ghi chú đã nhớ' });
+  });
+  it('lập báo giá: không có dòng cho loại đó => như cũ (loại báo giá + mặc định cá nhân, không ghi chú); dòng của người khác / của loại khác không được dùng', async () => {
+    await a('salesA').put(MY, { paymentInfo: 'TK mặc định cá nhân' });
+    const tp = await newTpl();
+    const other = await newTpl();
+    await a('salesA').put(MT + other.id, { intro: 'Của loại khác', terms: 'Của loại khác', paymentInfo: 'Của loại khác', note: 'Của loại khác' });
+    await a('salesB').put(MT + tp.id, { intro: 'Của người khác', terms: 'Của người khác', paymentInfo: 'Của người khác', note: 'Của người khác' });
+    const { o, q } = await quoteOf('salesA', tp.id);
+    expect(q.versions[0]).toMatchObject({ intro: 'Kính gửi', terms: 'Thanh toán 50 %', paymentInfo: 'TK mặc định cá nhân', note: null });
+    expect((await a('salesA').get('/api/v1/opportunities/' + o.id + '/quotes/defaults?templateId=' + tp.id)).body.data).toMatchObject({ intro: 'Kính gửi', terms: 'Thanh toán 50 %', paymentInfo: 'TK mặc định cá nhân', note: null });
+    // B lập báo giá cùng loại: nhận dòng của B
+    expect((await quoteOf('salesB', tp.id)).q.versions[0]).toMatchObject({ intro: 'Của người khác', note: 'Của người khác' });
+  });
+  it('DB chặn ghi thẳng: trùng (nhân viên, loại) => 23505; loại không tồn tại => 23503', async () => {
+    const tp = await newTpl();
+    await a('salesA').put(MT + tp.id, { intro: 'x' });
+    expect(String((await caught(prisma.$executeRaw`INSERT INTO quote_user_template_default (employee_id, template_id) VALUES (${fx.empA}::uuid, ${tp.id}::uuid)`) as { message?: string }).message)).toMatch(/23505|quote_user_template_default_pkey|Unique/i);
+    expect(String((await caught(prisma.$executeRaw`INSERT INTO quote_user_template_default (employee_id, template_id) VALUES (${fx.empA}::uuid, ${GHOST}::uuid)`) as { message?: string }).message)).toMatch(/23503|template_id_fkey|Foreign key/i);
   });
 });
