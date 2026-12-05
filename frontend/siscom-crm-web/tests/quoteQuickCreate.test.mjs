@@ -366,7 +366,8 @@ describe('Dấu chấm hàng nghìn khi gõ số tiền; khối lượng hàng �
   const { starterLines: SL } = await import('../src/features/quotes/quoteSheet.js');
   const CF = { kind: 'DUCT_AREA', diameterKey: 'dk', lengthKey: 'dai', pi: '3', extraLengthM: '0', calcUsdPerM2: '4', exchangeRate: '20000', factor: '2', costUsdPerM2: '3', bulkCostUsdPerM2: '2', bulkThresholdUsd: '999999' };
   it('ô tiền: gõ chữ số nào cũng nhóm lại theo nghìn; chữ không phải số thì giữ nguyên để báo lỗi; mở bản nháp cũ cũng hiện có dấu chấm; gửi máy chủ thì bỏ dấu', () => {
-    assert.deepEqual(['15000', '15.0000', '999', '1000', '', '0012000'].map(liveVnd), ['15.000', '150.000', '999', '1.000', '', '12.000']);
+    assert.deepEqual(['15000', '999', '1000', '', '0012000', '1.234', '1.636.000'].map((x) => liveVnd(x)), ['15.000', '999', '1.000', '', '12.000', '1.234', '1.636.000']);
+    assert.equal(liveVnd('15.0000', '15.000'), '150.000', 'gõ thêm một chữ số vào số đã nhóm => nhóm lại');
     assert.equal(liveVnd('12a'), '12a'); assert.equal(liveVnd('1,5'), '1,5');
     const f = fromVersion({ vatMode: 'QUOTE', lines: [{ kind: 'ITEM', description: 'A', unit: 'm', quantity: '2', unitPriceVnd: '1636000', costPriceVnd: '900000', vatPercent: 8 }] });
     assert.deepEqual([f.lines[0].unitPriceVnd, f.lines[0].costPriceVnd], ['1.636.000', '900.000']);
@@ -374,7 +375,8 @@ describe('Dấu chấm hàng nghìn khi gõ số tiền; khối lượng hàng �
     assert.deepEqual([b.lines[0].unitPriceVnd, b.lines[0].costPriceVnd], ['1636000', '900000']);
   });
   it('tỷ giá: chấm là hàng nghìn, phẩy là thập phân; hệ số / giá tính vẫn nhận cả chấm lẫn phẩy làm thập phân', () => {
-    assert.deepEqual(['25000', '25.0005', '25000,5', '25.000,', '7'].map(liveRate), ['25.000', '250.005', '25.000,5', '25.000,', '7']);
+    assert.deepEqual(['25000', '25000,5', '25.000,', '7', '25.000,5'].map((x) => liveRate(x)), ['25.000', '25.000,5', '25.000,', '7', '25.000,5']);
+    assert.equal(liveRate('25.0005', '25.000'), '250.005', 'gõ thêm một chữ số => nhóm lại');
     assert.equal(liveRate('abc'), 'abc');
     assert.deepEqual([normParam('25.000', 'exchangeRate'), normParam('25.000,5', 'exchangeRate'), normParam('1,5', 'factor'), normParam('1.5', 'factor')], ['25000', '25000.5', '1.5', '1.5']);
     assert.equal(pricingOf({ pricing: { ...CF, exchangeRate: '20000.5' } }).exchangeRate, '20.000,5');
@@ -392,5 +394,53 @@ describe('Dấu chấm hàng nghìn khi gõ số tiền; khối lượng hàng �
     assert.equal(reprice(CF, [{ ...pin, quantity: '9' }])[0].quantity, '', 'hết dòng ống => xoá khối lượng');
     const manual = { ...pin, quantityFactor: undefined, quantity: '5' };
     assert.equal(reprice(CF, [duct, manual])[1].quantity, '5');
+  });
+});
+
+// Review R1 PR278-R1-BIZ-01: chuẩn hoá dấu chấm KHÔNG được âm thầm đổi giá trị tiền. Chỉ bỏ dấu chấm khi tách đúng nhóm 3 chữ số
+// hoặc khi người dùng đang gõ / xoá từng ký tự trên một số đã nhóm đúng; còn lại giữ nguyên chuỗi để bước kiểm dữ liệu báo lỗi.
+describe('PR278-R1-BIZ-01 — dấu chấm sai nhóm nghìn không bị đổi thành số khác', async () => {
+  const { liveRate, normParam, calcParams, validatePricing } = await import('../src/features/quotes/quotePricing.js');
+  const { normVnd, validateDraft } = await import('../src/features/quotes/quotesModel.js');
+  const line = (unitPriceVnd) => ({ ...emptyLine(), description: 'A', unit: 'm', quantity: '1', unitPriceVnd, vatPercent: 8 });
+  const form = (lines, pricing) => ({ vatMode: 'QUOTE', vatPercent: 8, quoteDate: '2026-12-05', validUntil: '2026-12-20', title: 'T', lines, ...(pricing ? { pricing } : {}) });
+  it('ô tiền: dán / gõ cả chuỗi sai nhóm nghìn => giữ nguyên, không thành 15 hay 1234', () => {
+    for (const x of ['1.5', '12.34', '1.2345', '0.500', '1..000', '.500', '1.000.00']) assert.equal(liveVnd(x), x, x);
+    for (const x of ['1.5', '12.34', '0.500']) assert.equal(liveVnd(x, ''), x, 'dán vào ô trống: ' + x);
+    assert.equal(liveVnd('12.34', '1.23'), '12.34', 'dán đè cả ô (không phải gõ một ký tự) => giữ nguyên');
+    assert.equal(liveVnd('1.234'), '1.234'); assert.equal(liveVnd('1.234.567'), '1.234.567');
+  });
+  it('ô tiền: đang gõ / xoá TỪNG ký tự trên số đã nhóm đúng thì vẫn nhóm lại; gõ dấu chấm thì không nuốt mất dấu chấm', () => {
+    assert.equal(liveVnd('1.2345', '1.234'), '12.345', 'gõ thêm số cuối');
+    assert.equal(liveVnd('12.45', '12.345'), '1.245', 'xoá một chữ số giữa');
+    assert.equal(liveVnd('1.23', '1.234'), '123', 'xoá chữ số cuối');
+    assert.equal(liveVnd('15000', '15.000'), '15.000', 'xoá dấu chấm => nhóm lại như cũ');
+    assert.equal(liveVnd('1.', '1'), '1.', 'gõ dấu chấm vào số => giữ, để còn thấy và báo lỗi');
+    assert.equal(liveVnd('1.5', '1.'), '1.5', 'sau đó gõ 5 => vẫn là 1.5, không thành 15');
+    assert.equal(liveVnd('15', '1.5'), '15', 'người dùng tự xoá dấu chấm => 15 là ý người dùng');
+  });
+  it('ô tiền: giá trị thật gửi máy chủ — sai nhóm nghìn bị kiểm dữ liệu chặn, không gửi số khác', () => {
+    assert.equal(normVnd('1.234'), '1234');
+    for (const x of ['1.5', '12.34', '0.500', '1.000.00']) {
+      assert.equal(normVnd(liveVnd(x)), x, 'không đổi: ' + x);
+      assert.ok(validateDraft(form([line(liveVnd(x))]))['lines[0].unitPriceVnd'], 'phải báo lỗi: ' + x);
+    }
+    assert.equal(validateDraft(form([line(liveVnd('1.234'))]))['lines[0].unitPriceVnd'], undefined);
+    assert.equal(toSaveBody(form([line(liveVnd('1.636.000'))]), 1).lines[0].unitPriceVnd, '1636000');
+  });
+  it('tỷ giá: 1.234 => 1234; 25.000,5 => 25000.5; 1.5 và 12.34 không tự thành 15 / 1234 mà bị kiểm dữ liệu chặn', () => {
+    assert.equal(normParam(liveRate('1.234'), 'exchangeRate'), '1234');
+    assert.equal(normParam(liveRate('25.000,5'), 'exchangeRate'), '25000.5');
+    for (const x of ['1.5', '12.34', '0.500', '25.00,5', '1.2345']) {
+      assert.equal(liveRate(x), x, 'giữ nguyên: ' + x);
+      assert.notEqual(normParam(x, 'exchangeRate'), x.replace(/./g, ''), 'không bỏ dấu chấm: ' + x);
+      assert.ok(validatePricing({ factor: '1,5', exchangeRate: x, calcUsdPerM2: '4' })['pricing.exchangeRate'], 'phải báo lỗi: ' + x);
+      assert.equal(calcParams({ factor: '1,5', exchangeRate: x, calcUsdPerM2: '4' }).exchangeRate, '', 'không dùng để tính: ' + x);
+    }
+    assert.equal(liveRate('25.0005', '25.000'), '250.005', 'đang gõ => vẫn nhóm lại');
+    assert.equal(liveRate('2.500', '25.00'), '2.500');
+    assert.equal(liveRate('1.5', '1.'), '1.5');
+    assert.deepEqual(validatePricing({ factor: '1,5', exchangeRate: '25.000,5', calcUsdPerM2: '4' }), {});
+    assert.equal(toSaveBody(form([], { factor: '1,5', exchangeRate: liveRate('25.000,5'), calcUsdPerM2: '4' }), 1).pricing.exchangeRate, '25000.5');
   });
 });

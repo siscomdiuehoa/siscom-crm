@@ -62,7 +62,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   }, [cfg, f.lines]);
   const setPricing = (k) => (e) => {
     const val = e && e.target ? e.target.value : e;
-    setF((x) => ({ ...x, pricing: { ...x.pricing, [k]: k === 'exchangeRate' ? liveRate(val) : val } }));
+    setF((x) => ({ ...x, pricing: { ...x.pricing, [k]: k === 'exchangeRate' ? liveRate(val, x.pricing[k]) : val } }));
     setErrs((x) => ({ ...x, ['pricing.' + k]: undefined })); setSavedAt(null);
   };
   const autoQty = (i, k) => (cfg && k === 'quantity' && f.lines[i].pinned && f.lines[i].quantityFactor ? { readOnly: true, title: 'Tự tính từ tổng chiều dài các dòng ống.' } : null);
@@ -81,8 +81,8 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   };
   const setLine = (i, k) => (e) => {
     const raw = e && e.target ? e.target.value : e;
-    const val = k === 'unitPriceVnd' || k === 'costPriceVnd' ? liveVnd(raw) : raw;   // ô tiền: hiện dấu chấm hàng nghìn ngay khi gõ
-    setF((x) => ({ ...x, lines: x.lines.map((l, j) => (j === i ? (k.startsWith('extra.') ? { ...l, extra: { ...l.extra, [k.slice(6)]: val } } : { ...l, [k]: val }) : l)) }));
+    const money = k === 'unitPriceVnd' || k === 'costPriceVnd';   // ô tiền: hiện dấu chấm hàng nghìn ngay khi gõ; so với giá trị trước để biết đang gõ hay dán
+    setF((x) => ({ ...x, lines: x.lines.map((l, j) => { if (j !== i) return l; const val = money ? liveVnd(raw, l[k]) : raw; return k.startsWith('extra.') ? { ...l, extra: { ...l.extra, [k.slice(6)]: val } } : { ...l, [k]: val }; }) }));
     setErrs((x) => ({ ...x, ['lines[' + i + '].' + k]: undefined })); setSavedAt(null);
   };
   const add = (kind) => { setF((x) => (x.lines.length >= MAX_LINES ? x : { ...x, lines: insertAbovePinned(x.lines, emptyLine(kind)) })); setSavedAt(null); };

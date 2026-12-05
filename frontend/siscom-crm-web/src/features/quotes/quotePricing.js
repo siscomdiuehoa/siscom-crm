@@ -24,6 +24,20 @@ const roundInt = (a) => (2n * a.n + a.d) / (2n * a.d);            // làm tròn 
 const ceilInt = (a) => (a.n + a.d - ONE) / a.d;                    // làm tròn lên
 const fixed2 = (a) => { const c = roundInt({ n: a.n * 100n, d: a.d }).toString().padStart(3, '0'); return c.slice(0, -2) + '.' + c.slice(-2); };
 const group = (digits) => digits.replace(/\B(?=(\d{3})+$)/g, '.');
+// Số nguyên đã nhóm nghìn ĐÚNG: '1.234', '1.636.000' (nhóm đầu 1–3 chữ số, không bắt đầu bằng 0; các nhóm sau đủ 3 chữ số).
+export const GROUPED_INT = /^[1-9]\d{0,2}(\.\d{3})+$/;
+const intShaped = (t) => t === '' || /^\d+$/.test(t) || GROUPED_INT.test(t);
+// next = prev thêm hoặc bớt ĐÚNG MỘT ký tự (người dùng đang gõ / xoá) => trả ký tự đó; ngược lại (dán, sửa nhiều ký tự) => null.
+export function oneCharEdit(prev, next) {
+  if (typeof prev !== 'string' || typeof next !== 'string') return null;
+  const [a, b] = next.length > prev.length ? [prev, next] : [next, prev];
+  if (b.length - a.length !== 1) return null;
+  let i = 0; while (i < a.length && a[i] === b[i]) i++;
+  return b.slice(i + 1) === a.slice(i) ? b[i] : null;
+}
+// Phần nguyên (chỉ chữ số và dấu chấm) có được nhóm lại không: chưa có dấu chấm, hoặc đã nhóm đúng, hoặc là MỘT ký tự (không phải dấu chấm)
+// vừa gõ / xoá trên số trước đó đã nhóm đúng ('1.234' gõ 5 => '1.2345' => '12.345'; '12.345' xoá 3 => '12.45' => '1.245').
+export const regroupable = (ip, prevIp, edited) => !ip.includes('.') || GROUPED_INT.test(ip) || (edited !== null && edited !== '.' && prevIp !== null && intShaped(prevIp));
 
 const usable = (cfg) => !!cfg && cfg.kind === 'DUCT_AREA' && typeof cfg.diameterKey === 'string' && typeof cfg.lengthKey === 'string';
 // Diện tích một ống (m²) của dòng; null khi dòng không phải dòng hàng hoặc thiếu / sai đường kính, chiều dài.
@@ -103,18 +117,30 @@ export function pricingOf(v) {
   return o;
 }
 // Tỷ giá là SỐ TIỀN nên theo quy tắc ô tiền (Owner 04/12/2026): hiện dấu chấm hàng nghìn ngay khi gõ, phẩy là thập phân ('25000' => '25.000').
-export function liveRate(s) {
-  const raw = String(s == null ? '' : s); const m = /^([\d.]*)(,\d*)?$/.exec(raw.replace(/\s+/g, ''));
+// prev = giá trị ngay trước của ô. PR278-R1-BIZ-01: phần nguyên có dấu chấm sai nhóm nghìn ('1.5', '12.34') => giữ nguyên để báo lỗi.
+export function liveRate(s, prev) {
+  const raw = String(s == null ? '' : s); const t = raw.replace(/\s+/g, ''); const m = /^([\d.]*)(,\d*)?$/.exec(t);
   if (!m || !/\d/.test(m[1])) return raw;
+  const p = prev == null ? null : String(prev).replace(/\s+/g, ''); const pm = p === null ? null : /^([\d.]*)(,\d*)?$/.exec(p);
+  if (!regroupable(m[1], pm ? pm[1] : null, pm ? oneCharEdit(p, t) : null)) return raw;
   return group(m[1].replace(/\./g, '').replace(/^0+(?=\d)/, '')) + (m[2] || '');
 }
-// Chuẩn hoá để gửi máy chủ / để tính: tỷ giá => bỏ dấu chấm hàng nghìn, phẩy thành chấm; tham số khác => phẩy thành chấm.
-export const normParam = (s, k) => { const t = String(s == null ? '' : s).trim(); return k === 'exchangeRate' ? t.replace(/\./g, '').replace(',', '.') : t.replace(',', '.'); };
-// Ba tham số đang gõ trên màn hình => dạng dùng để tính.
-export const calcParams = (p) => { const o = {}; for (const k of SALE_KEYS) o[k] = normParam((p || {})[k], k); return o; };
+// Tỷ giá viết đúng: chữ số trơn hoặc nhóm nghìn đúng, có thể thêm phẩy + phần thập phân.
+const RATE_OK = /^(\d+|[1-9]\d{0,2}(\.\d{3})+)(,\d+)?$/;
+export const rateOk = (s) => RATE_OK.test(String(s == null ? '' : s).trim());
+// Chuẩn hoá để gửi máy chủ / để tính: tỷ giá viết đúng => bỏ dấu chấm hàng nghìn, phẩy thành chấm; viết sai => giữ nguyên (kiểm dữ liệu báo lỗi);
+// tham số khác => phẩy thành chấm.
+export const normParam = (s, k) => {
+  const t = String(s == null ? '' : s).trim();
+  if (k !== 'exchangeRate') return t.replace(',', '.');
+  return RATE_OK.test(t) ? t.replace(/\./g, '').replace(',', '.') : t;
+};
+// Ba tham số đang gõ trên màn hình => dạng dùng để tính; tỷ giá viết sai => '' (không tính giá từ một số đoán).
+export const calcParams = (p) => { const o = {}; for (const k of SALE_KEYS) o[k] = k === 'exchangeRate' && !rateOk((p || {})[k]) ? '' : normParam((p || {})[k], k); return o; };
 export function validatePricing(p) {
   const e = {};
   if (!p) return e;
   for (const k of SALE_KEYS) if (!/^\d{1,9}(\.\d{1,4})?$/.test(normParam(p[k], k)) || /^0+(\.0+)?$/.test(normParam(p[k], k))) e['pricing.' + k] = 'Nhập số dương, tối đa 4 chữ số thập phân.';
+  if (!e['pricing.exchangeRate'] && !rateOk(p.exchangeRate)) e['pricing.exchangeRate'] = 'Tỷ giá: dấu chấm tách nhóm 3 chữ số (25.000), dấu phẩy cho phần thập phân.';
   return e;
 }

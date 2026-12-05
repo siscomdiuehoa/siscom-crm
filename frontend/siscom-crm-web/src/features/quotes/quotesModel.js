@@ -2,7 +2,7 @@
 // Tiền và số lượng luôn là CHUỖI (API trả chuỗi vì tổng có thể vượt số nguyên an toàn của JavaScript); mọi phép tính dùng BigInt, không Number.
 // Tạm tính ở đây CHỈ để người soạn thấy ngay; số chính thức luôn là số máy chủ trả về sau khi lưu (máy chủ bỏ qua mọi tổng của trình duyệt).
 
-import { SALE_KEYS, normParam, pricingOf, validatePricing } from './quotePricing.js';
+import { SALE_KEYS, normParam, pricingOf, validatePricing, regroupable, oneCharEdit } from './quotePricing.js';
 
 const QTY_RE = /^([0-9]{1,6})(?:\.([0-9]{1,3}))?$/;
 const VND_RE = /^[0-9]{1,12}$/;
@@ -21,16 +21,20 @@ export function normQty(s) {
 // không âm thầm hiểu thành 15.
 export function normVnd(s) {
   const t = String(s == null ? '' : s).trim();
-  return /^\d{1,3}([.,\s]\d{3})+$/.test(t) ? t.replace(/[.,\s]/g, '') : t;
+  return /^[1-9]\d{0,2}([.,\s]\d{3})+$/.test(t) ? t.replace(/[.,\s]/g, '') : t;   // '0.500' không phải nhóm nghìn (PR278-R1-BIZ-01)
 }
 
 // Nhóm nghìn trên CHUỖI chữ số (không qua Number).
 const group = (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-// Ô tiền KHI ĐANG GÕ (Owner 04/12/2026 — quy tắc cho mọi ô tiền): toàn chữ số (kể cả đang có dấu chấm cũ) => nhóm lại theo nghìn, '15000' => '15.000'.
-// Có ký tự khác => giữ nguyên để bước kiểm dữ liệu báo lỗi, không âm thầm sửa.
-export function liveVnd(s) {
-  const raw = String(s == null ? '' : s); const d = raw.replace(/[.\s]/g, '');
-  return /^\d+$/.test(d) ? group(d.replace(/^0+(?=\d)/, '')) : raw;
+// Ô tiền KHI ĐANG GÕ (Owner 04/12/2026 — quy tắc cho mọi ô tiền): '15000' => '15.000'. prev = giá trị ngay trước của ô.
+// PR278-R1-BIZ-01: dấu chấm sai nhóm nghìn ('1.5', '12.34' khi dán / gõ cả chuỗi) => GIỮ NGUYÊN để bước kiểm dữ liệu báo lỗi, không âm thầm thành 15 / 1234.
+export function liveVnd(s, prev) {
+  const raw = String(s == null ? '' : s); const t = raw.replace(/\s/g, '');
+  if (!/^[\d.]+$/.test(t)) return raw;
+  const p = prev == null ? null : String(prev).replace(/\s/g, '');
+  if (!regroupable(t, p, oneCharEdit(p, t))) return raw;
+  const d = t.replace(/\./g, '');
+  return d === '' ? raw : group(d.replace(/^0+(?=\d)/, ''));
 }
 export function fmtVnd(v) {
   if (v === null || v === undefined || v === '') return '—';
