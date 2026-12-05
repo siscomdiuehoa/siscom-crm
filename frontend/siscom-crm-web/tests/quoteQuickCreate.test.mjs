@@ -399,6 +399,12 @@ describe('Dấu chấm hàng nghìn khi gõ số tiền; khối lượng hàng �
 
 // Review R1 PR278-R1-BIZ-01: chuẩn hoá dấu chấm KHÔNG được âm thầm đổi giá trị tiền. Chỉ bỏ dấu chấm khi tách đúng nhóm 3 chữ số
 // hoặc khi người dùng đang gõ / xoá từng ký tự trên một số đã nhóm đúng; còn lại giữ nguyên chuỗi để bước kiểm dữ liệu báo lỗi.
+describe('Hiển thị số thập phân kiểu Việt Nam (tiền USD, diện tích) — dấu chấm hàng nghìn, dấu phẩy thập phân', async () => {
+  const { vnDec } = await import('../src/features/quotes/quotePricing.js');
+  it('vnDec: 12345.67 => 12.345,67; 20000 => 20.000; 1234.56 => 1.234,56; 4 => 4; 1.5 => 1,5; rỗng => rỗng', () => {
+    assert.deepEqual(['12345.67', '20000', '1234.56', '4', '1.5', '', '0.50', '1234567'].map(vnDec), ['12.345,67', '20.000', '1.234,56', '4', '1,5', '', '0,50', '1.234.567']);
+  });
+});
 describe('PR278-R1-BIZ-01 — dấu chấm sai nhóm nghìn không bị đổi thành số khác', async () => {
   const { liveRate, normParam, calcParams, validatePricing } = await import('../src/features/quotes/quotePricing.js');
   const { normVnd, validateDraft } = await import('../src/features/quotes/quotesModel.js');

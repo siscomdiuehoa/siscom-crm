@@ -118,6 +118,8 @@ export function pricingOf(v) {
 }
 // Tỷ giá là SỐ TIỀN nên theo quy tắc ô tiền (Owner 04/12/2026): hiện dấu chấm hàng nghìn ngay khi gõ, phẩy là thập phân ('25000' => '25.000').
 // prev = giá trị ngay trước của ô. PR278-R1-BIZ-01: phần nguyên có dấu chấm sai nhóm nghìn ('1.5', '12.34') => giữ nguyên để báo lỗi.
+// Hiển thị số thập phân (chuỗi dạng máy chủ '18312.57') theo kiểu Việt Nam: dấu chấm hàng nghìn, dấu phẩy thập phân => '18.312,57'. Không qua Number.
+export const vnDec = (s) => { const t = String(s == null ? '' : s); const m = /^(\d+)(?:\.(\d+))?$/.exec(t); return m ? group(m[1]) + (m[2] !== undefined ? ',' + m[2] : '') : t.replace('.', ','); };
 export function liveRate(s, prev) {
   const raw = String(s == null ? '' : s); const t = raw.replace(/\s+/g, ''); const m = /^([\d.]*)(,\d*)?$/.exec(t);
   if (!m || !/\d/.test(m[1])) return raw;

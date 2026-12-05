@@ -4,12 +4,29 @@ import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { QuoteEditor } from './QuoteEditor.jsx';
 import { fmtQty, fmtVnd, STATE_META } from './quotesModel.js';
+import { pricingInfo, pricingOf, vnDec } from './quotePricing.js';
 
 // Báo giá Q7: trang một báo giá (#/quotes/:id). Bản nháp mới nhất + có quyền sửa => màn hình soạn; còn lại => xem nội dung phiên bản (chỉ đọc) và
 // nút "Tạo bản mới". Chọn được phiên bản cũ để xem. Mọi số liệu đọc từ máy chủ; không lưu gì vào bộ nhớ trình duyệt.
 const dmy = (s) => (s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : '—');
 const th = { padding: '6px 4px', textAlign: 'left', font: 'var(--type-caption)', color: 'var(--text-3)', fontWeight: 600 };
 const td = { padding: '6px 4px', verticalAlign: 'top', font: 'var(--type-sm)' };
+const vn = vnDec;
+
+// Tham số tính giá của phiên bản, chỉ đọc (mục 28). Owner 05/12/2026: giá mua vào được xem bởi Kinh doanh, Kế toán, Quản trị CRM — tức mọi người
+// đọc được báo giá (quote.read) — kể cả khi không được xem giá vốn từng dòng. Không có cấu hình => không hiện.
+function PricingRead({ v, mobile }) {
+  const pv = pricingOf(v); if (!pv) return null;
+  const cfg = v.pricing; const info = pricingInfo(cfg, v.lines);
+  return (
+    <section className="sg-card sg-solid" aria-label="Tham số tính giá" style={{ padding: mobile ? 14 : 20, font: 'var(--type-sm)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <div style={{ fontWeight: 600 }}>Tham số tính giá</div>
+      <div>{'Hệ số: ' + vn(pv.factor) + ' · Tỷ giá: ' + pv.exchangeRate + ' đ / USD · Giá tính: ' + vn(pv.calcUsdPerM2) + ' USD / m²'}</div>
+      <div>{'Tổng diện tích: ' + vn(info.areaM2) + ' m² · Giá mua vào: ' + vn(info.bulk ? cfg.bulkCostUsdPerM2 : cfg.costUsdPerM2) + ' USD / m² · Tiền mua vào (giá thường): ' + vn(info.purchaseUsd) + ' USD'}</div>
+      {info.bulk ? <div style={{ color: 'var(--text-2)', fontWeight: 600 }}>{'Đơn lớn (tiền mua vào trên ' + vn(cfg.bulkThresholdUsd) + ' USD): giá mua theo mức đơn lớn.'}</div> : null}
+    </section>
+  );
+}
 
 function VersionRead({ v, mobile }) {
   const cols = Array.isArray(v.columns) ? v.columns : [];
@@ -58,6 +75,7 @@ function VersionRead({ v, mobile }) {
           {v.costVisible && v.margin ? <div style={{ marginTop: 6, color: 'var(--text-2)' }}>{v.margin.costedLines === 0 ? 'Lãi gộp tạm tính: chưa nhập giá vốn dòng nào.' : 'Lãi gộp tạm tính: ' + fmtVnd(v.margin.grossProfitVnd) + ' đ trên ' + v.margin.costedLines + ' / ' + v.margin.itemLines + ' dòng đã nhập giá vốn'}</div> : null}
         </div>
       </section>
+      <PricingRead v={v} mobile={mobile} />
       {v.intro || v.terms || v.paymentInfo ? <section className="sg-card sg-solid" style={{ padding: mobile ? 14 : 20, font: 'var(--type-sm)', whiteSpace: 'pre-line', display: 'flex', flexDirection: 'column', gap: 8 }}>
         {v.intro ? <div>{v.intro}</div> : null}{v.terms ? <div><b>Ghi chú: </b>{v.terms}</div> : null}{v.paymentInfo ? <div><b>Thông tin tài khoản: </b>{v.paymentInfo}</div> : null}
       </section> : null}

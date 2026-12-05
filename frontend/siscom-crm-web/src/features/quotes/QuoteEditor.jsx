@@ -3,7 +3,7 @@ import { Button, IconButton, Input, Select } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { addDays } from './quoteQuickCreate.js';
-import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liveRate } from './quotePricing.js';
+import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liveRate, vnDec } from './quotePricing.js';
 import { insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd } from './quotesModel.js';
 
@@ -135,8 +135,8 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     e.preventDefault(); const row = rowIndex(el.dataset.r);
     setF((x) => ({ ...x, lines: pasteGrid(x.lines, row, sheetKeys.slice(start), g) })); setErrs({}); setSavedAt(null);
   };
-  // Dải tham số tính giá: ba ô người lập sửa được; giá mua vào, tổng diện tích và mức đơn lớn chỉ để xem (giá mua chỉ hiện với người được xem giá vốn).
-  const vn = (s) => String(s == null ? '' : s).replace('.', ',');
+  // Dải tham số tính giá: ba ô người lập sửa được; giá mua vào, tổng diện tích và mức đơn lớn chỉ để xem (giá mua hiện cho mọi người đọc được báo giá — Owner 05/12/2026: Kinh doanh, Kế toán, Quản trị CRM).
+  const vn = vnDec;   // số thập phân hiển thị: dấu chấm hàng nghìn, dấu phẩy thập phân
   const colLabel = (key) => { const c = cols.find((x) => x.key === key); return c ? c.label : key; };
   const pricingStrip = () => {
     const info = pricingInfo(cfg, calcLines);
@@ -145,8 +145,8 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
         {SALE_KEYS.map((k) => <div key={k} style={{ width: ui.mobile ? '100%' : 160 }}><Input label={SALE_LABELS[k]} size="sm" inputMode="decimal" autoComplete="off" maxLength={15} value={f.pricing[k] || ''} onChange={setPricing(k)} error={errs['pricing.' + k]} disabled={busy} /></div>)}
         <div role="note" style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 2, font: 'var(--type-caption)', color: 'var(--text-3)' }}>
           <div>{'Dòng có đủ ' + colLabel(cfg.diameterKey) + ' và ' + colLabel(cfg.lengthKey) + ' tự ra đơn giá (làm tròn lên nghìn đồng). Muốn đổi giá thì đổi Hệ số; dòng khác nhập đơn giá tay.'}</div>
-          <div>{'Tổng diện tích: ' + vn(info.areaM2) + ' m²' + (f.costVisible ? ' · Giá mua vào: ' + vn(info.bulk ? cfg.bulkCostUsdPerM2 : cfg.costUsdPerM2) + ' USD / m² · Tiền mua vào (giá thường): ' + vn(info.purchaseUsd) + ' USD' : '')}</div>
-          {f.costVisible && info.bulk ? <div style={{ color: 'var(--text-2)', fontWeight: 600 }}>{'Đơn lớn (tiền mua vào trên ' + vn(cfg.bulkThresholdUsd) + ' USD): giá vốn tính theo giá mua của đơn lớn.'}</div> : null}
+          <div>{'Tổng diện tích: ' + vn(info.areaM2) + ' m²' + (cfg ? ' · Giá mua vào: ' + vn(info.bulk ? cfg.bulkCostUsdPerM2 : cfg.costUsdPerM2) + ' USD / m² · Tiền mua vào (giá thường): ' + vn(info.purchaseUsd) + ' USD' : '')}</div>
+          {info.bulk ? <div style={{ color: 'var(--text-2)', fontWeight: 600 }}>{'Đơn lớn (tiền mua vào trên ' + vn(cfg.bulkThresholdUsd) + ' USD): giá vốn tính theo giá mua của đơn lớn.'}</div> : null}
         </div>
       </div>
     );
