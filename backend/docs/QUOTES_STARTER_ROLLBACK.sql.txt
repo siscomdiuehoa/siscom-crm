@@ -1,0 +1,68 @@
+-- SISCOM CRM - ROLLBACK Bao gia: hang mac dinh theo loai bao gia (20261204020000_quote_template_starter). VIET SAN, KHONG TU CHAY.
+-- Dich: backend\docs\QUOTES_STARTER_ROLLBACK.sql.txt (noi dung la SQL - chay bang psql -f).
+-- CHI dung tren BAN SAO THU (siscom_crm_restore_* / siscom_crm_test_*). Ap len siscom_crm_dev/staging/production: CAM, tru khi co phe duyet RIENG.
+-- Viec lam: go CHECK ck_qt_starter, go cot starter o quote_template, go ham fn_quote_starter_ok, xoa dong _prisma_migrations cua migration nay.
+--   KHONG dung toi 5 bang, cac ham va du lieu khac cua Bao gia Q2, KHONG dung toi cau hinh tinh gia (20261204000000_quote_pricing) va
+--   mac dinh theo loai bao gia cua tung nguoi (20261204010000_quote_user_template_default).
+-- THU TU (docs/QUOTES_DESIGN.md muc 12 "Duong lui": UU TIEN LUI MA, giu cau truc): (1) trien khai lai backend + frontend ban TRUOC hang mac dinh
+--   (ban cu khong doc / ghi cot starter; cot NULL thua khong anh huong ban cu - thuong KHONG can chay file nay); (2) file nay;
+--   roi moi toi QUOTES_TEMPLATE_DEFAULT_ROLLBACK / QUOTES_PRICING_ROLLBACK / QUOTES_Q2_ROLLBACK neu can (QUOTES_Q2_ROLLBACK tu go duoc phan starter
+--   khi chay thang).
+-- MOT transaction. KHONG BAO GIO tu xoa/sua du lieu. TU CHOI khi con BAT KY dong quote_template nao co starter khac NULL.
+--   Xu ly tay TRUOC (Owner duyet rieng, tren ban sao, xuat du lieu, ghi evidence). Khong co co "ep buoc".
+-- KHOA TRUOC KHI KIEM: ACCESS EXCLUSIVE tren quote_template => khong co giao dich nao ghi starter giua luc dem va luc go. Chay khi bao tri.
+-- Chay bang CHU SO HUU BANG (siscom_migrator sau tach role; siscom_app neu DB chua tach); khong phai chu so huu => 42501, huy.
+-- Quyen: khong GRANT/REVOKE (quyen cua siscom_app tren bang la quyen muc bang - khong doi khi them / go cot).
+\set ON_ERROR_STOP on
+\set ON_ERROR_ROLLBACK off
+\pset pager off
+SET client_encoding TO 'UTF8';
+SELECT current_database() AS db_rollback, current_user AS chay_bang;
+BEGIN;
+DO $$ BEGIN
+  IF current_database() !~ '^siscom_crm_(restore|test)_[0-9]{8}_[0-9]{6}$'
+     OR current_database() IN ('siscom_crm_restore_20261014_214105', 'siscom_crm_restore_20261015_214948') THEN
+    RAISE EXCEPTION 'TU CHOI: % khong phai ban sao thu hop le cho rollback.', current_database();
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261204020000_quote_template_starter') THEN
+    RAISE EXCEPTION 'TU CHOI: chua ap 20261204020000_quote_template_starter (khong co gi de rollback).';
+  END IF;
+  IF to_regclass('public.quote_template') IS NULL THEN
+    RAISE EXCEPTION 'TU CHOI: khong con bang quote_template (Bao gia Q2 da bi go?).';
+  END IF;
+END $$;
+LOCK TABLE public.quote_template IN ACCESS EXCLUSIVE MODE;
+DO $$
+DECLARE n bigint;
+BEGIN
+  -- migration ap MOT PHAN co the chua co cot => chi dem khi cot ton tai
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'quote_template' AND column_name = 'starter') THEN
+    EXECUTE 'SELECT count(*) FROM public.quote_template WHERE starter IS NOT NULL' INTO n;
+    IF n > 0 THEN
+      RAISE EXCEPTION 'TU CHOI: con % dong quote_template co hang mac dinh (starter khac NULL) - xuat du lieu truoc, khong tu xoa.', n;
+    END IF;
+  END IF;
+END $$;
+
+ALTER TABLE public.quote_template DROP CONSTRAINT IF EXISTS ck_qt_starter;
+ALTER TABLE public.quote_template DROP COLUMN IF EXISTS starter;
+DROP FUNCTION IF EXISTS public.fn_quote_starter_ok(jsonb);
+DELETE FROM public._prisma_migrations WHERE migration_name = '20261204020000_quote_template_starter';
+
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'quote_template' AND column_name = 'starter')
+     OR EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_qt_starter')
+     OR to_regprocedure('public.fn_quote_starter_ok(jsonb)') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261204020000_quote_template_starter')
+     -- doi tuong cua Bao gia Q2 va cua hai migration 20261204 truoc do (neu da ap) phai con nguyen
+     OR to_regclass('public.quote_line') IS NULL OR to_regprocedure('public.fn_quote_columns_ok(jsonb)') IS NULL
+     OR NOT EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261125000000_quotes')
+     OR (EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261204000000_quote_pricing')
+         AND (to_regprocedure('public.fn_quote_pricing_ok(jsonb, jsonb)') IS NULL OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ck_qt_pricing')))
+     OR (EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261204010000_quote_user_template_default')
+         AND to_regclass('public.quote_user_template_default') IS NULL) THEN
+    RAISE EXCEPTION 'Rollback hang mac dinh theo loai bao gia (quote_template_starter) chua sach.';
+  END IF;
+END $$;
+COMMIT;
+SELECT 'ROLLBACK hang mac dinh theo loai bao gia (20261204020000_quote_template_starter) XONG' AS ket_qua;

@@ -2,17 +2,26 @@ import React from 'react';
 import logo from '../../../assets/logo-siscom.png';
 import { fmtQty, fmtVnd } from '../quotesModel.js';
 
-// Bố cục in mã `siscom-v1` (docs/QUOTES_DESIGN.md mục 4.2). SAU KHI PHÁT HÀNH KHÔNG SỬA tệp này: đổi logo / mẫu = thêm bố cục mới với mã mới
+// Bố cục in mã `siscom-v1` (docs/QUOTES_DESIGN.md mục 4.2). SAU KHI PHÁT HÀNH KHÔNG SỬA tệp này (04/12/2026: Báo giá chưa phát hành — thêm đầu trang công ty theo Owner, chốt lại mã băm): đổi logo / mẫu = thêm bố cục mới với mã mới
 // (mục 4.3) — bài kiểm chốt mã băm của tệp. Mọi chữ lấy từ CHÍNH phiên bản; React tự thoát ký tự nên nội dung người dùng nhập luôn là văn bản thuần.
 // Màu cố định trắng / đen: không dùng biến màu của giao diện (nền tối vẫn in nền trắng). Giá vốn và ghi chú nội bộ không có ở đây.
 const dmy = (s) => (s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : '');
 const B = '1px solid #000';
-const th = { border: B, padding: '4px 5px', fontWeight: 700, textAlign: 'center', verticalAlign: 'middle', background: '#f0f0f0' };
-const td = { border: B, padding: '4px 5px', verticalAlign: 'top', overflowWrap: 'anywhere' };
+const th = { border: B, padding: '6px 6px', fontWeight: 700, textAlign: 'center', verticalAlign: 'middle', background: '#f0f0f0' };
+const td = { border: B, padding: '6px 6px', verticalAlign: 'top', overflowWrap: 'anywhere' };
 const num = { ...td, textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' };
 
+// Thông tin công ty in ở đầu trang — thông tin liên hệ CÔNG KHAI của công ty (như trên website / đầu thư).
+const COMPANY = {
+  name: 'CÔNG TY CỔ PHẦN THƯƠNG MẠI KỸ THUẬT SISCOM',
+  address: 'Số 105 Hoàng Văn Thái - P. Phương Liệt - TP. Hà Nội',
+  office: '458 Liên Phường - P. Phước Long - TP. HCM',
+  tel: '0242.3480.777', mobile: '0969.777.854', email: 'contact@siscom.vn', website: 'siscom.vn',
+};
+const GREEN = '#1a9c3e';
+
 export const SISCOM_V1_CSS = `
-.qp-sheet { font-family: Arial, 'Helvetica Neue', Helvetica, sans-serif; font-size: 11px; line-height: 1.35; }
+.qp-sheet { font-family: Arial, 'Helvetica Neue', Helvetica, sans-serif; font-size: 11px; line-height: 1.6; }
 .qp-sheet table { width: 100%; border-collapse: collapse; }
 .qp-sheet thead { display: table-header-group; }
 .qp-sheet tr, .qp-keep { break-inside: avoid; page-break-inside: avoid; }
@@ -25,12 +34,12 @@ export const SISCOM_V1_CSS = `
 function Info({ rows }) {
   return (
     <div style={{ flex: '1 1 0', minWidth: 0 }}>
-      {rows.map(([k, val]) => <div key={k} style={{ display: 'flex', gap: 6 }}><span style={{ flex: '0 0 46%', fontWeight: 700 }}>{k + ':'}</span><span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{val || ''}</span></div>)}
+      {rows.map(([k, val]) => <div key={k} style={{ display: 'flex', gap: 6, padding: '1px 0' }}><span style={{ flex: '0 0 46%', fontWeight: 700 }}>{k + ':'}</span><span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{val || ''}</span></div>)}
     </div>
   );
 }
 
-export function SiscomV1Sheet({ v, layout }) {
+export function SiscomV1Sheet({ v, layout, seal }) {
   const c = v.client || {}; const q = v.quoter || {};
   const cols = layout.columns;
   const span = 6 + cols.length + (layout.vatColumn ? 1 : 0);
@@ -43,7 +52,17 @@ export function SiscomV1Sheet({ v, layout }) {
   return (
     <>
       {layout.draft ? <div className="qp-watermark" aria-hidden="true">BẢN NHÁP</div> : null}
-      <div style={{ marginBottom: 10 }}><img src={logo} alt="SISCOM" style={{ height: 44, width: 'auto' }} /></div>
+      {/* Đầu trang công ty (Owner 04/12/2026): logo bên trái, thông tin công ty bên phải — giống đầu thư của SISCOM. */}
+      <div className="qp-company" style={{ display: 'flex', alignItems: 'center', gap: 18, marginBottom: 12 }}>
+        <img src={logo} alt="SISCOM" style={{ height: 58, width: 'auto', flex: '0 0 auto' }} />
+        <div style={{ flex: 1, minWidth: 0, lineHeight: 1.6 }}>
+          <div style={{ fontSize: 13, fontWeight: 700 }}>{COMPANY.name}</div>
+          <div style={{ fontWeight: 700 }}>{'Địa chỉ: ' + COMPANY.address}</div>
+          <div style={{ fontWeight: 700 }}>{'Vp đại diện: ' + COMPANY.office}</div>
+          <div style={{ display: 'flex', gap: 12, fontWeight: 700 }}><span style={{ flex: '0 0 46%' }}>{'Tel: ' + COMPANY.tel}</span><span>{'Mobi: ' + COMPANY.mobile}</span></div>
+          <div style={{ display: 'flex', gap: 12, fontWeight: 700 }}><span style={{ flex: '0 0 46%' }}>Email: <span style={{ color: GREEN }}>{COMPANY.email}</span></span><span>Website: <span style={{ color: GREEN }}>{COMPANY.website}</span></span></div>
+        </div>
+      </div>
       <div style={{ display: 'flex', gap: 24, marginBottom: 12 }}>
         <Info rows={[['Khách hàng / Client', c.name], ['Dự án / Project', v.projectName], ['Điện thoại / Mobile', c.phone], ['Email', c.email], ['Công ty / Company', c.company], ['Địa chỉ / Address', c.address]]} />
         <Info rows={[['Báo giá bởi / Quotation by', q.name], ['Chức vụ / Position', q.title], ['Điện thoại / Mobile', q.phone], ['Email', q.email], ['Ngày báo giá / Date', dmy(v.quoteDate)], ['Mã báo giá / Seri no.', layout.codeLabel]]} />
@@ -75,14 +94,21 @@ export function SiscomV1Sheet({ v, layout }) {
           {totalRow('Tổng giá trị sau VAT', v.totalVnd, true)}
         </tbody>
       </table>
-      <div className="qp-keep" style={{ display: 'flex', gap: 24, marginTop: 10 }}>
-        <div style={{ flex: 1, minWidth: 0, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}><b>Ghi chú: </b>{v.terms || ''}</div>
+      <div className="qp-keep" style={{ display: 'flex', gap: 24, marginTop: 14 }}>
+        {/* Ghi chú (Owner 04/12/2026): nội dung xuống dòng dưới nhãn, mỗi dòng lùi vào; dòng dài bị ngắt thì phần sau thẳng với chữ sau số thứ tự. */}
+        <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+          <b>Ghi chú:</b>
+          <div className="qp-terms" style={{ marginTop: 2 }}>
+            {String(v.terms || '').split('\n').map((line, i) => <div key={i} style={{ paddingLeft: 28, textIndent: -14, minHeight: '1.6em' }}>{line}</div>)}
+          </div>
+        </div>
         <div style={{ flex: '0 0 auto', whiteSpace: 'nowrap' }}><b>Hiệu lực đến: </b>{dmy(v.validUntil)}</div>
       </div>
-      {v.paymentInfo ? <div className="qp-keep" style={{ marginTop: 8, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}><b>Thông tin tài khoản: </b>{v.paymentInfo}</div> : null}
-      <div className="qp-keep" style={{ display: 'flex', justifyContent: 'space-around', gap: 24, marginTop: 22, textAlign: 'center', fontWeight: 700 }}>
+      {v.paymentInfo ? <div className="qp-keep" style={{ marginTop: 12, whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}><b>Thông tin tài khoản: </b>{v.paymentInfo}</div> : null}
+      <div className="qp-keep" style={{ display: 'flex', justifyContent: 'space-around', gap: 24, marginTop: 26, textAlign: 'center', fontWeight: 700 }}>
         <div style={{ minHeight: 90 }}>XÁC NHẬN ĐẶT HÀNG</div>
-        <div style={{ minHeight: 90 }}>XÁC NHẬN CÔNG TY</div>
+        {/* Con dấu (Owner 04/12/2026): ảnh do máy chủ trả về — KHÔNG nằm trong mã nguồn; bản nháp không đóng dấu. Cỡ ảnh tính theo mm để vòng dấu ra giấy A4 gần cỡ dấu thật (~36 mm); ảnh đặt tuyệt đối (không đẩy hai cột chữ) và nhô lên để vòng dấu đè lên chữ như mẫu của Owner. */}
+        <div style={{ minHeight: 90 }}>XÁC NHẬN CÔNG TY{seal && !layout.draft ? <div style={{ position: 'relative', height: '50mm' }}><img src={seal} alt="Con dấu công ty" style={{ position: 'absolute', top: '-11mm', left: '50%', marginLeft: '-32mm', height: '60mm', width: 'auto', maxWidth: 'none' }} /></div> : null}</div>
       </div>
     </>
   );

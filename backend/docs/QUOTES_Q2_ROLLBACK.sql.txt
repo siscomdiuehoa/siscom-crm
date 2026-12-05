@@ -3,10 +3,17 @@
 -- CHI dung tren BAN SAO THU (siscom_crm_restore_* / siscom_crm_test_*). Ap len siscom_crm_dev/staging/production: CAM, tru khi co phe duyet RIENG.
 -- Viec lam: go 5 bang (quote_line, quote_version, quote, quote_user_default, quote_template) + trigger, 6 ham fn_quote_*, ham + sequence ma BG-,
 --   3 enum, chi muc opportunity_id_customer_id_key; tra fn_auth_perm_class ve ban Sales S5 (khong con tien to "quote."); xoa dong _prisma_migrations.
+--   Tu 20261204000000_quote_pricing (cau hinh tinh gia, muc 28): hai cot pricing di theo bang bi go; file nay go LUON ham fn_quote_pricing_ok va dong
+--   _prisma_migrations cua migration do (neu co) - de migrate deploy ap lai DU ca hai. Chi go rieng phan pricing: QUOTES_PRICING_ROLLBACK.sql.txt.
+--   Tu 20261204010000_quote_user_template_default (mac dinh theo loai bao gia cua tung nguoi, muc 29): bang quote_user_template_default co khoa ngoai toi
+--   quote_template nen file nay go LUON bang do (TRUOC quote_template) va dong _prisma_migrations cua migration do (neu co); TU CHOI khi bang con dong.
+--   Chi go rieng bang do: QUOTES_TEMPLATE_DEFAULT_ROLLBACK.sql.txt.
+--   Tu 20261204020000_quote_template_starter (hang mac dinh theo loai bao gia, muc 32): cot starter di theo bang quote_template bi go; file nay go LUON
+--   ham fn_quote_starter_ok va dong _prisma_migrations cua migration do (neu co). Chi go rieng phan starter: QUOTES_STARTER_ROLLBACK.sql.txt.
 -- THU TU (docs/QUOTES_DESIGN.md muc 12 "Duong lui": UU TIEN LUI MA, giu cau truc): (1) trien khai lai backend ban TRUOC Bao gia;
 --   (2) go ma quyen quote.* (script go quyen cua PR Q3); (3) file nay; roi moi toi rollback cua migration cu hon (P1_ACCOUNT_ADMIN_ROLLBACK ...).
 -- MOT transaction. KHONG BAO GIO tu xoa/sua du lieu. TU CHOI khi (F1, F7b):
---   (1) con BAT KY dong nao trong quote / quote_version / quote_line / quote_user_default (ke ca bao gia da xoa mem);
+--   (1) con BAT KY dong nao trong quote / quote_version / quote_line / quote_user_default / quote_user_template_default (ke ca bao gia da xoa mem);
 --   (2) quote_template co dong khac dong nap san "chung", hoac dong "chung" da bi sua (version > 1 / co nguoi sua);
 --   (3) bang permission con ma quote.* (phan loai SoD se mat).
 --   Xu ly tay TRUOC (Owner duyet rieng, tren ban sao, xuat du lieu, ghi evidence). Khong co co "ep buoc".
@@ -34,7 +41,7 @@ LOCK TABLE public.opportunity IN ACCESS EXCLUSIVE MODE;
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['quote_template', 'quote_user_default', 'quote', 'quote_version', 'quote_line'] LOOP
+  FOREACH t IN ARRAY ARRAY['quote_template', 'quote_user_default', 'quote_user_template_default', 'quote', 'quote_version', 'quote_line'] LOOP
     IF to_regclass('public.' || t) IS NOT NULL THEN EXECUTE format('LOCK TABLE public.%I IN ACCESS EXCLUSIVE MODE', t); END IF;
   END LOOP;
 END $$;
@@ -44,7 +51,7 @@ SELECT pg_sleep(:q2_test_pause);
 DO $$
 DECLARE t text; n bigint;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['quote', 'quote_version', 'quote_line', 'quote_user_default'] LOOP
+  FOREACH t IN ARRAY ARRAY['quote', 'quote_version', 'quote_line', 'quote_user_default', 'quote_user_template_default'] LOOP
     IF to_regclass('public.' || t) IS NOT NULL THEN
       EXECUTE format('SELECT count(*) FROM public.%I', t) INTO n;
       IF n > 0 THEN
@@ -68,6 +75,7 @@ DROP TABLE IF EXISTS public.quote_line;
 DROP TABLE IF EXISTS public.quote_version;
 DROP TABLE IF EXISTS public.quote;
 DROP TABLE IF EXISTS public.quote_user_default;
+DROP TABLE IF EXISTS public.quote_user_template_default;
 DROP TABLE IF EXISTS public.quote_template;
 DROP FUNCTION IF EXISTS public.fn_quote_line_guard();
 DROP FUNCTION IF EXISTS public.fn_quote_version_guard();
@@ -75,6 +83,8 @@ DROP FUNCTION IF EXISTS public.fn_quote_guard();
 DROP FUNCTION IF EXISTS public.fn_quote_template_no_delete();
 DROP FUNCTION IF EXISTS public.fn_quote_columns_ok(jsonb);
 DROP FUNCTION IF EXISTS public.fn_quote_extra_ok(jsonb);
+DROP FUNCTION IF EXISTS public.fn_quote_pricing_ok(jsonb, jsonb);
+DROP FUNCTION IF EXISTS public.fn_quote_starter_ok(jsonb);
 DROP FUNCTION IF EXISTS public.fn_next_quote_code();
 DROP SEQUENCE IF EXISTS public.quote_code_seq;
 DROP TYPE IF EXISTS public.quote_line_kind;
@@ -89,15 +99,16 @@ CREATE OR REPLACE FUNCTION public.fn_auth_perm_class(p_code text) RETURNS text L
     WHEN p_code ~ '^(customer|contact|activity|interaction|approval|opportunity)\.' THEN 'BIZ'
     ELSE 'OTHER' END $$;
 COMMENT ON FUNCTION public.fn_auth_perm_class(text) IS 'B1.3 + Sales S5: phan loai quyen APPROVE/REQUEST/BIZ/OTHER cho SoD (BIZ gom opportunity.*). Doi = migration moi.';
-DELETE FROM public._prisma_migrations WHERE migration_name = '20261125000000_quotes';
+DELETE FROM public._prisma_migrations WHERE migration_name IN ('20261125000000_quotes', '20261204000000_quote_pricing', '20261204010000_quote_user_template_default', '20261204020000_quote_template_starter');
 
 DO $$ BEGIN
   IF to_regclass('public.quote_line') IS NOT NULL OR to_regclass('public.quote_version') IS NOT NULL OR to_regclass('public.quote') IS NOT NULL
      OR to_regclass('public.quote_user_default') IS NOT NULL OR to_regclass('public.quote_template') IS NOT NULL
+     OR to_regclass('public.quote_user_template_default') IS NOT NULL
      OR to_regclass('public.quote_code_seq') IS NOT NULL OR to_regclass('public.opportunity_id_customer_id_key') IS NOT NULL
      OR to_regtype('public.quote_line_kind') IS NOT NULL OR to_regtype('public.quote_version_status') IS NOT NULL OR to_regtype('public.quote_vat_mode') IS NOT NULL
      OR EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace ns ON ns.oid = p.pronamespace WHERE ns.nspname = 'public' AND (p.proname LIKE 'fn\_quote\_%' OR p.proname = 'fn_next_quote_code'))
-     OR EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261125000000_quotes')
+     OR EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name IN ('20261125000000_quotes', '20261204000000_quote_pricing', '20261204010000_quote_user_template_default', '20261204020000_quote_template_starter'))
      OR public.fn_auth_perm_class('quote.read') <> 'OTHER'
      -- doi tuong cua cac migration truoc phai con nguyen
      OR public.fn_auth_perm_class('opportunity.read') <> 'BIZ' OR public.fn_auth_perm_class('customer.read') <> 'BIZ'

@@ -1,0 +1,60 @@
+-- SISCOM CRM - ROLLBACK Bao gia: mac dinh theo loai bao gia cua tung nguoi (20261204010000_quote_user_template_default). VIET SAN, KHONG TU CHAY.
+-- Dich: backend\docs\QUOTES_TEMPLATE_DEFAULT_ROLLBACK.sql.txt (noi dung la SQL - chay bang psql -f).
+-- CHI dung tren BAN SAO THU (siscom_crm_restore_* / siscom_crm_test_*). Ap len siscom_crm_dev/staging/production: CAM, tru khi co phe duyet RIENG.
+-- Viec lam: go bang quote_user_template_default (kem khoa chinh + 2 khoa ngoai cua no), xoa dong _prisma_migrations cua migration nay.
+--   KHONG dung toi 5 bang, cac ham va du lieu khac cua Bao gia Q2, KHONG dung toi cau hinh tinh gia (20261204000000_quote_pricing).
+-- THU TU (docs/QUOTES_DESIGN.md muc 12 "Duong lui": UU TIEN LUI MA, giu cau truc): (1) trien khai lai backend + frontend ban TRUOC muc 29
+--   (ban cu khong doc / ghi bang nay; bang thua khong anh huong ban cu - thuong KHONG can chay file nay); (2) file nay;
+--   roi moi toi QUOTES_PRICING_ROLLBACK / QUOTES_Q2_ROLLBACK neu can (QUOTES_Q2_ROLLBACK tu go duoc bang nay khi chay thang).
+-- MOT transaction. KHONG BAO GIO tu xoa/sua du lieu. TU CHOI khi bang con BAT KY dong nao (noi dung nguoi dung da luu). Xu ly tay TRUOC
+--   (Owner duyet rieng, tren ban sao, xuat du lieu, ghi evidence). Khong co co "ep buoc".
+-- KHOA TRUOC KHI KIEM: ACCESS EXCLUSIVE tren quote_user_template_default => khong co giao dich nao ghi them dong giua luc dem va luc go. Chay khi bao tri.
+-- Chay bang CHU SO HUU BANG (siscom_migrator sau tach role; siscom_app neu DB chua tach); khong phai chu so huu => 42501, huy.
+-- Quyen: khong GRANT/REVOKE (quyen cua siscom_app tren bang mat theo bang; APP_GRANTS_V5 muc 2e cap co dieu kien to_regclass nen chay lai van dung).
+\set ON_ERROR_STOP on
+\set ON_ERROR_ROLLBACK off
+\pset pager off
+SET client_encoding TO 'UTF8';
+SELECT current_database() AS db_rollback, current_user AS chay_bang;
+BEGIN;
+DO $$ BEGIN
+  IF current_database() !~ '^siscom_crm_(restore|test)_[0-9]{8}_[0-9]{6}$'
+     OR current_database() IN ('siscom_crm_restore_20261014_214105', 'siscom_crm_restore_20261015_214948') THEN
+    RAISE EXCEPTION 'TU CHOI: % khong phai ban sao thu hop le cho rollback.', current_database();
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261204010000_quote_user_template_default') THEN
+    RAISE EXCEPTION 'TU CHOI: chua ap 20261204010000_quote_user_template_default (khong co gi de rollback).';
+  END IF;
+  IF to_regclass('public.quote_template') IS NULL THEN
+    RAISE EXCEPTION 'TU CHOI: khong con bang quote_template (Bao gia Q2 da bi go?).';
+  END IF;
+END $$;
+DO $$
+DECLARE n bigint;
+BEGIN
+  -- migration ap MOT PHAN co the chua co bang => chi khoa va dem khi bang ton tai
+  IF to_regclass('public.quote_user_template_default') IS NOT NULL THEN
+    LOCK TABLE public.quote_user_template_default IN ACCESS EXCLUSIVE MODE;
+    SELECT count(*) INTO n FROM public.quote_user_template_default;
+    IF n > 0 THEN
+      RAISE EXCEPTION 'TU CHOI: con % dong quote_user_template_default (mac dinh nguoi dung da luu) - xuat du lieu truoc, khong tu xoa.', n;
+    END IF;
+  END IF;
+END $$;
+
+DROP TABLE IF EXISTS public.quote_user_template_default;
+DELETE FROM public._prisma_migrations WHERE migration_name = '20261204010000_quote_user_template_default';
+
+DO $$ BEGIN
+  IF to_regclass('public.quote_user_template_default') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM pg_constraint WHERE conname LIKE 'quote\_user\_template\_default\_%')
+     OR EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261204010000_quote_user_template_default')
+     -- doi tuong cua Bao gia Q2 va cau hinh tinh gia phai con nguyen
+     OR to_regclass('public.quote_template') IS NULL OR to_regclass('public.quote_user_default') IS NULL OR to_regclass('public.quote_version') IS NULL
+     OR to_regclass('public.quote_line') IS NULL OR to_regclass('public.employee') IS NULL
+     OR NOT EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261125000000_quotes') THEN
+    RAISE EXCEPTION 'Rollback mac dinh theo loai bao gia (quote_user_template_default) chua sach.';
+  END IF;
+END $$;
+COMMIT;
+SELECT 'ROLLBACK mac dinh theo loai bao gia (20261204010000_quote_user_template_default) XONG' AS ket_qua;

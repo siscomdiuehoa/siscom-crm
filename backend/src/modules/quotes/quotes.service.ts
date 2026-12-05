@@ -3,11 +3,12 @@ import { Prisma } from '../../generated/prisma/client';
 import { Actor, ACTOR_PROVIDER, ActorProvider, RequestCtx } from '../../common/auth/actor';
 import { PrismaService } from '../../prisma/prisma.service';
 import { fullReadWhere, OppRef, ScopeOf } from '../opportunities/opportunities.access';
+import { loadCompanySeal } from './quotes.seal';
 import { allowsQuoteWrite, assertQuoteReadCode, mayHaveDefaults, mayManageTemplates, mayUseTemplates, quoteReadWhere, readsQuotesOf, seesCost } from './quotes.access';
 import { quoteErrors } from './quotes.errors';
 import {
-  oppRefOf, QUOTE_DETAIL_SELECT, QUOTE_LIST_SELECT, QuoteDetailRow, QuoteListRow, TEMPLATE_SELECT, TemplateRow, toQuoteDetail, toQuoteListItem, toQuoteOfOpportunity, toTemplate,
-  VERSION_SUMMARY_SELECT, VersionSummaryRow,
+  oppRefOf, QUOTE_DETAIL_SELECT, QUOTE_LIST_SELECT, QuoteDetailRow, QuoteListRow, TEMPLATE_DEFAULT_SELECT, TEMPLATE_SELECT, TemplateDefaultRow, TemplateRow, toQuoteDetail, toQuoteListItem,
+  toQuoteOfOpportunity, toTemplate, toTemplateDefault, VERSION_SUMMARY_SELECT, VersionSummaryRow,
 } from './quotes.mapper';
 import { candidateIds, todayVn } from './quotes.state';
 import type { QueryQuotesDto } from './dto/query-quotes.dto';
@@ -151,6 +152,13 @@ export class QuotesService {
     });
   }
 
+  // ───── GET /quotes/company-seal ─────
+  // Con dấu công ty cho bản in (mục 30): ai xem được báo giá (quote.read) thì lấy được; chưa cấu hình => image = null.
+  async companySeal(ctx: RequestCtx) {
+    if (this.scopeOf(ctx.actor)('quote.read') === null) throw quoteErrors.forbidden('Không có quyền xem báo giá.');
+    return { image: await loadCompanySeal() };
+  }
+
   // ───── GET /quotes/my-defaults ─────
   // Mặc định cá nhân [QB15]: LUÔN là của chính người gọi (không có tham số nhân viên) — không ai đọc được của người khác.
   async myDefaults(ctx: RequestCtx) {
@@ -159,6 +167,19 @@ export class QuotesService {
     return this.snapshot(async (tx) => {
       const d = await tx.quoteUserDefault.findUnique({ where: { employeeId: ctx.actor.employeeId }, select: { quoterTitle: true, quoterPhone: true, quoterEmail: true, paymentInfo: true, updatedAt: true } });
       return { saved: d !== null, quoterTitle: d?.quoterTitle ?? null, quoterPhone: d?.quoterPhone ?? null, quoterEmail: d?.quoterEmail ?? null, paymentInfo: d?.paymentInfo ?? '', updatedAt: d ? d.updatedAt.toISOString() : null };
+    });
+  }
+
+  // ───── GET /quotes/my-template-defaults/:templateId ─────
+  // Mặc định theo LOẠI báo giá của từng người (mục 29): LUÔN là dòng của chính người gọi cho loại đó — không có tham số nhân viên. Cùng quyền với
+  // mặc định cá nhân (quote.create). Loại báo giá không tồn tại => 404; loại đã ngừng dùng vẫn đọc được (dòng đã lưu không mất khi loại bị ngừng).
+  async myTemplateDefaults(ctx: RequestCtx, templateId: string) {
+    const scopeOf = this.scopeOf(ctx.actor);
+    if (!mayHaveDefaults(scopeOf)) throw quoteErrors.forbidden('Không có quyền dùng mặc định báo giá.');
+    return this.snapshot(async (tx) => {
+      if (!(await tx.quoteTemplate.findUnique({ where: { id: templateId }, select: { id: true } }))) throw quoteErrors.templateNotFound();
+      const d = (await tx.quoteUserTemplateDefault.findUnique({ where: { employeeId_templateId: { employeeId: ctx.actor.employeeId, templateId } }, select: TEMPLATE_DEFAULT_SELECT })) as TemplateDefaultRow | null;
+      return toTemplateDefault(templateId, d);
     });
   }
 
@@ -182,6 +203,9 @@ export class QuotesService {
 
   // Giá trị điền sẵn từ khách, người liên hệ, cơ hội, nhân viên lập + mặc định cá nhân, loại báo giá (mục 4.3). Dùng cho GET …/defaults và cho
   // POST …/quotes (Q5: phiên bản 1 chép đúng các giá trị này). Người gọi đã kiểm quyền, trạng thái cơ hội và loại báo giá.
+  // Mục 29: người lập đã có dòng mặc định cho CHÍNH loại báo giá này => câu chào, điều khoản, thông tin tài khoản, ghi chú nội bộ lấy từ dòng đó
+  // (cả bốn ô, kể cả ô đang để trống); chưa có dòng => như cũ (câu chào + điều khoản của loại, thông tin tài khoản của mặc định cá nhân, không ghi chú).
+  // note: null = không có ghi chú (cùng dạng với phiên bản — ô trống lưu NULL).
   async prefillIn(tx: Tx, actor: Actor, o: { customerId: string; contactId: string | null; projectName: string | null }, t: TemplateRow) {
     const today = await todayVn(tx);
     const customer = await tx.customer.findFirst({ where: { id: o.customerId, deletedAt: null }, select: { name: true, phone: true, email: true, address: true } });
@@ -192,6 +216,7 @@ export class QuotesService {
       : await tx.contact.findFirst({ where: { customerId: o.customerId, deletedAt: null, isPrimary: true }, orderBy: { createdAt: 'asc' }, select: { fullName: true, phone: true, email: true } });
     const me = await tx.employee.findUnique({ where: { id: actor.employeeId }, select: { fullName: true, positionTitle: true, phone: true, email: true } });
     const mine = await tx.quoteUserDefault.findUnique({ where: { employeeId: actor.employeeId }, select: { quoterTitle: true, quoterPhone: true, quoterEmail: true, paymentInfo: true } });
+    const perTemplate = (await tx.quoteUserTemplateDefault.findUnique({ where: { employeeId_templateId: { employeeId: actor.employeeId, templateId: t.id } }, select: TEMPLATE_DEFAULT_SELECT })) as TemplateDefaultRow | null;
     return {
       template: toTemplate(t),
       printTemplate: CURRENT_PRINT_TEMPLATE,
@@ -202,7 +227,8 @@ export class QuotesService {
       },
       projectName: cut(o.projectName, 200),
       quoter: { name: cut(me?.fullName, 200) ?? '', title: cut(mine?.quoterTitle ?? me?.positionTitle, 120), phone: cut(mine?.quoterPhone ?? me?.phone, 30), email: cut(mine?.quoterEmail ?? me?.email, 254) },
-      intro: t.intro, terms: t.defaultTerms, paymentInfo: mine?.paymentInfo ?? '',
+      intro: perTemplate ? perTemplate.intro : t.intro, terms: perTemplate ? perTemplate.terms : t.defaultTerms,
+      paymentInfo: perTemplate ? perTemplate.paymentInfo : (mine?.paymentInfo ?? ''), note: perTemplate && perTemplate.note !== '' ? perTemplate.note : null,
     };
   }
 }

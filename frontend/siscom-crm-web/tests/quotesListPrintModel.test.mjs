@@ -9,6 +9,13 @@ import {
 } from '../src/features/quotes/quotesModel.js';
 
 describe('Báo giá Q8a — model danh sách và bản in', () => {
+  it('kanban: chia báo giá theo trạng thái của phiên bản mới nhất, đủ 5 cột theo thứ tự cố định, giữ thứ tự máy chủ trả; chưa có phiên bản => cột Nháp', async () => {
+    const { groupQuotesByState } = await import('../src/features/quotes/quotesModel.js');
+    const q = (id, state) => ({ id, latest: state ? { state } : null });
+    const g = groupQuotesByState([q('a', 'SENT'), q('b', 'DRAFT'), q('c', null), q('d', 'REJECTED'), q('e', 'SENT'), q('f', 'LẠ')]);
+    assert.deepEqual(g.map((c) => [c.state, c.label, c.items.map((x) => x.id)]), [['DRAFT', 'Nháp', ['b', 'c', 'f']], ['SENT', 'Đã gửi', ['a', 'e']], ['EXPIRED', 'Hết hiệu lực', []], ['ACCEPTED', 'Được chấp nhận', []], ['REJECTED', 'Bị từ chối', ['d']]]);
+    assert.equal(groupQuotesByState(null).length, 5);
+  });
   it('bộ lọc trạng thái đúng các giá trị máy chủ nhận (gồm "sắp hết hạn" và "hết hiệu lực")', () => {
     assert.deepEqual(LIST_STATE_FILTERS.map((x) => x.value), ['', 'DRAFT', 'SENT', 'EXPIRING', 'EXPIRED', 'ACCEPTED', 'REJECTED']);
     for (const x of LIST_STATE_FILTERS) assert.ok(x.label, 'có nhãn ' + x.value);
@@ -83,7 +90,7 @@ describe('Báo giá Q8a — model danh sách và bản in', () => {
   });
   it('mục 4.3: bố cục in đã có mã thì không sửa — chốt mã băm của tệp bố cục siscom-v1 (đổi mẫu / logo = thêm bố cục mới với mã mới)', () => {
     const src = readFileSync(new URL('../src/features/quotes/print/siscom-v1.jsx', import.meta.url), 'utf8').split(String.fromCharCode(13)).join('');
-    assert.equal(createHash('sha256').update(src).digest('hex'), '91c7f583afbad84b418814557f841aacf23704a2d2254fc8657d741601c71db4');
+    assert.equal(createHash('sha256').update(src).digest('hex'), '358ee8871515ab75d5221bddbca79e3a165c47686c042f38d99bee4870fdd6a4');
   });
   it('kiểm tĩnh: màn hình Q8a không dùng Number( / parseFloat( / parseInt(, không ghi bộ nhớ trình duyệt, không chèn HTML thô', () => {
     for (const f of ['QuotesPage.jsx', 'QuotePrint.jsx']) {
