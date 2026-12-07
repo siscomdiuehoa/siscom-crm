@@ -56,9 +56,25 @@ export function validateEnv(raw: Record<string, unknown>): Record<string, unknow
 
   const auth = validateAuthEnv(str, nodeEnv, corsList, errors);
 
+  const ai = validateAiEnv(str, nodeEnv, errors);
+
   if (errors.length) throw new Error('Cấu hình không hợp lệ:\n - ' + errors.join('\n - '));
 
-  return { ...raw, NODE_ENV: nodeEnv, HOST: host, PORT: port, DATABASE_URL: dbUrl, CORS_ORIGIN_LIST: corsList, LOG_LEVELS: LEVELS[level], ...auth };
+  return { ...raw, NODE_ENV: nodeEnv, HOST: host, PORT: port, DATABASE_URL: dbUrl, CORS_ORIGIN_LIST: corsList, LOG_LEVELS: LEVELS[level], ...auth, ...ai };
+}
+
+// SISCOM AI R1-3 (docs/SISCOM_AI_ARCHITECTURE_R0.md mục 6). Chưa có khoá nhà cung cấp nào ở đây: khoá thật thuộc PR adapter thật (R1-4).
+// Adapter giả chỉ dành cho phát triển và kiểm thử — cấm bật ở production để không ai nhận câu trả lời giả như thật.
+function validateAiEnv(str: (k: string) => string, nodeEnv: string, errors: string[]): Record<string, unknown> {
+  const fakeRaw = (str('AI_FAKE_PROVIDER_ENABLED') || 'false').toLowerCase();
+  if (fakeRaw !== 'true' && fakeRaw !== 'false') errors.push('AI_FAKE_PROVIDER_ENABLED phải là true hoặc false');
+  if (nodeEnv === 'production' && fakeRaw === 'true') errors.push('Môi trường production không được đặt AI_FAKE_PROVIDER_ENABLED=true');
+
+  const timeoutRaw = str('AI_PROVIDER_TIMEOUT_MS');
+  const timeout = timeoutRaw ? Number(timeoutRaw) : 60000;
+  if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 300000) errors.push('AI_PROVIDER_TIMEOUT_MS phải là số nguyên từ 1000 đến 300000');
+
+  return { AI_FAKE_PROVIDER_ENABLED: fakeRaw === 'true', AI_PROVIDER_TIMEOUT_MS: timeout };
 }
 
 // B1.3.2-A: JWT_ACCESS_SECRET chưa bắt buộc (module auth chưa bật). Gói C đổi thành true khi nhập AuthApiModule.
