@@ -883,7 +883,7 @@ Mỗi hàng điền sẵn:
 | `unitPriceVnd` | Đơn giá điền sẵn | `null` hoặc chuỗi chữ số `^\d{1,12}$` — cùng mẫu với đơn giá của dòng hàng (mục 6); số JSON ⇒ từ chối |
 | `vatPercent` | Mức VAT điền sẵn | `null` hoặc số `8` / `10` — như VAT của dòng hàng |
 | `quantityFactor` | Hệ số để giao diện tự tính số lượng của hàng này | `null` hoặc chuỗi thập phân `^\d{1,9}(\.\d{1,4})?$` và **> 0** — cùng mẫu với `factor` của cấu hình tính giá (mục 28.1); số JSON ⇒ từ chối |
-| `quantity` | Số lượng điền sẵn (Owner 07/12/2026: dòng "Vận chuyển", 1 Lô) | `null` hoặc chuỗi như số lượng của dòng hàng `^d{1,6}(.d{1,3})?$` và **> 0**; số JSON ⇒ từ chối; **không** đặt cùng `quantityFactor` (`STARTER_QUANTITY_CONFLICT`) |
+| `quantity` | Số lượng điền sẵn (Owner 07/12/2026: dòng "Vận chuyển", 1 Lô) | `null` hoặc chuỗi như số lượng của dòng hàng `^[0-9]{1,6}(\.[0-9]{1,3})?$` và **> 0**; số JSON ⇒ từ chối; **không** đặt cùng `quantityFactor` (`STARTER_QUANTITY_CONFLICT`) |
 
 `quantityFactor` chỉ có nghĩa ở giao diện, máy chủ chỉ lưu: số lượng của hàng này tự tính = **làm tròn LÊN số nguyên** của `quantityFactor` × tổng (chiều dài × số lượng) của các dòng tự tính giá. `null` = không tự tính.
 

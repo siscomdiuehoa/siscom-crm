@@ -23,7 +23,7 @@
 --     vatPercent   = null HOAC so 8 / 10;
 --     quantityFactor = null HOAC chuoi thap phan ^[0-9]{1,9}(\.[0-9]{1,4})?$ va > 0 (cung mau voi `factor` cua cau hinh tinh gia, muc 28).
 --       May chu chi luu; giao dien dung de tu tinh so luong cua hang (muc 32).
---     quantity     = null HOAC chuoi ^[0-9]{1,6}(.[0-9]{1,3})?$ va > 0 (cung mau voi so luong cua dong hang); KHONG di cung quantityFactor.
+--     quantity     = null HOAC chuoi ^[0-9]{1,6}(\.[0-9]{1,3})?$ va > 0 (cung mau voi so luong cua dong hang); KHONG di cung quantityFactor.
 --   Bo khoang trang hai dau cua description / unit la viec cua tang API (quotes.starter.ts); DB chi kiem do dai.
 CREATE OR REPLACE FUNCTION public.fn_quote_starter_ok(p jsonb) RETURNS boolean LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog, public AS $$
 DECLARE n int; r int; l jsonb; k text;
@@ -56,7 +56,7 @@ BEGIN
     k := jsonb_typeof(l -> 'quantity');
     IF k <> 'null' AND k <> 'string' THEN RETURN false; END IF;
     IF k = 'string' THEN
-      IF l ->> 'quantity' !~ '^[0-9]{1,6}(.[0-9]{1,3})?$' THEN RETURN false; END IF;
+      IF l ->> 'quantity' !~ '^[0-9]{1,6}(\.[0-9]{1,3})?$' THEN RETURN false; END IF;
       IF (l ->> 'quantity')::numeric <= 0 THEN RETURN false; END IF;
       IF jsonb_typeof(l -> 'quantityFactor') <> 'null' THEN RETURN false; END IF;
     END IF;
