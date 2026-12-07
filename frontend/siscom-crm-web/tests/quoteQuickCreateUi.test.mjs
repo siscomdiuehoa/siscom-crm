@@ -5,7 +5,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import React from 'react';
-import { installDom, text, findAll, byTag, buttonByText, inputByLabel, click, type } from './helpers/miniDom.mjs';
+import { installDom, text, findAll, byTag, buttonByText, inputByLabel, click, type, typeAs } from './helpers/miniDom.mjs';
 
 const BASE = 'http://127.0.0.1:3000/api/v1';
 const ON = { VITE_CRM_API_ENABLED: 'true', VITE_CRM_API_BASE: BASE };
@@ -567,6 +567,31 @@ describe('Tạo báo giá — tự tính giá theo đường kính + chiều dà
       await typeLine(d, /^Dòng 1: Số lượng$/, '40');
       assert.match(text(d), /Đơn lớn/);
       assert.equal(lineInput(d, /^Dòng 1: Giá vốn$/).value, '435.361');
+    } finally { await m.unmount(); }
+  });
+  it('PR278-R1-BIZ-01 (R2): gõ / xoá từng ký tự thì nhóm lại nghìn; dán đè ô đã có giá trị thì giữ nguyên chuỗi dán và báo lỗi — đơn giá, giá vốn, tỷ giá', async () => {
+    const f = server(); const m = await openPage(f);
+    try {
+      const d = m.container;
+      await chooseCustomer(d); await pickField(d, /Loại báo giá/, /Ống tự tính giá/);
+      const as = async (el, value, inputType) => { await doAct(() => typeAs(el, value, inputType)); };
+      const rate = () => inputByLabel(d, /^Tỷ giá/);
+      // Tỷ giá đang '20.000'
+      await as(rate(), '20.0005', 'insertText'); assert.equal(rate().value, '200.005', 'gõ thêm một chữ số => nhóm lại');
+      await as(rate(), '20.000', 'deleteContentBackward'); assert.equal(rate().value, '20.000', 'xoá một chữ số => nhóm lại');
+      await as(rate(), '25.0005', 'insertFromPaste'); assert.equal(rate().value, '25.0005', 'dán đè => giữ nguyên chuỗi dán');
+      await pickField(d, /Loại báo giá/, /Gas lạnh/);
+      const price = () => lineInput(d, /^Dòng 1: Đơn giá$/);
+      await as(price(), '1234', 'insertText'); assert.equal(price().value, '1.234');
+      await as(price(), '1.2345', 'insertText'); assert.equal(price().value, '12.345', 'gõ thêm => nhóm lại');
+      await as(price(), '12.34', 'deleteContentBackward'); assert.equal(price().value, '1.234', 'xoá bớt => nhóm lại');
+      await as(price(), '1.2345', 'insertFromPaste'); assert.equal(price().value, '1.2345', 'dán đè => giữ nguyên');
+      await as(price(), '12.34', 'insertFromPaste'); assert.equal(price().value, '12.34', 'dán đè (ngắn hơn) => giữ nguyên');
+      const cost = lineInput(d, /^Dòng 1: Giá vốn$/);
+      if (cost) {
+        await as(cost, '1234', 'insertText'); assert.equal(cost.value, '1.234');
+        await as(lineInput(d, /^Dòng 1: Giá vốn$/), '1.2345', 'insertFromPaste'); assert.equal(lineInput(d, /^Dòng 1: Giá vốn$/).value, '1.2345', 'giá vốn dán đè => giữ nguyên');
+      }
     } finally { await m.unmount(); }
   });
 });

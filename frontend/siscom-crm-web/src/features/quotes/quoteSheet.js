@@ -1,6 +1,7 @@
 // Báo giá — bảng dòng hàng kiểu bảng tính trên trang "Tạo báo giá" (docs/QUOTES_DESIGN.md mục 27 dòng 19). Phần thuần: không React / DOM.
 // Trang mở sẵn SHEET_ROWS hàng trống để gõ ngay như trên Excel; hàng trống KHÔNG được gửi lên máy chủ.
 import { emptyLine, fmtQty, liveVnd, MAX_LINES } from './quotesModel.js';
+import { editQty } from './quotePricing.js';
 
 export const SHEET_ROWS = 15;
 // Số thứ tự hàng (0, 1, 2…) đọc từ thuộc tính data-r của ô — chỉ là chỉ số mảng, không phải tiền hay số lượng.
@@ -70,7 +71,7 @@ export function pasteGrid(lines, row, keys, grid) {
       const k = keys[c]; if (!k) return;
       if (l.kind !== 'ITEM' && k !== 'description') return;
       const val = String(raw == null ? '' : raw).trim();
-      if (k.startsWith('extra.')) l.extra[k.slice(6)] = val; else l = { ...l, [k]: val };
+      if (k.startsWith('extra.')) l.extra[k.slice(6)] = val; else if (k === 'quantity') l = { ...editQty(l, val), extra: l.extra }; else l = { ...l, [k]: val };
     });
     out[i] = l;
   });

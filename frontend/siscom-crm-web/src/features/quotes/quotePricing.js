@@ -124,11 +124,11 @@ export function pricingOf(v) {
 // prev = giá trị ngay trước của ô. PR278-R1-BIZ-01: phần nguyên có dấu chấm sai nhóm nghìn ('1.5', '12.34') => giữ nguyên để báo lỗi.
 // Hiển thị số thập phân (chuỗi dạng máy chủ '18312.57') theo kiểu Việt Nam: dấu chấm hàng nghìn, dấu phẩy thập phân => '18.312,57'. Không qua Number.
 export const vnDec = (s) => { const t = String(s == null ? '' : s); const m = /^(\d+)(?:\.(\d+))?$/.exec(t); return m ? group(m[1]) + (m[2] !== undefined ? ',' + m[2] : '') : t.replace('.', ','); };
-export function liveRate(s, prev) {
+export function liveRate(s, prev, typed = false) {
   const raw = String(s == null ? '' : s); const t = raw.replace(/\s+/g, ''); const m = /^([\d.]*)(,\d*)?$/.exec(t);
   if (!m || !/\d/.test(m[1])) return raw;
   const p = prev == null ? null : String(prev).replace(/\s+/g, ''); const pm = p === null ? null : /^([\d.]*)(,\d*)?$/.exec(p);
-  if (!regroupable(m[1], pm ? pm[1] : null, pm ? oneCharEdit(p, t) : null)) return raw;
+  if (!regroupable(m[1], pm ? pm[1] : null, pm && typed ? oneCharEdit(p, t) : null)) return raw;
   return group(m[1].replace(/\./g, '').replace(/^0+(?=\d)/, '')) + (m[2] || '');
 }
 // Tỷ giá viết đúng: chữ số trơn hoặc nhóm nghìn đúng, có thể thêm phẩy + phần thập phân.

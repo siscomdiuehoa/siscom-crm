@@ -28,11 +28,11 @@ export function normVnd(s) {
 const group = (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 // Ô tiền KHI ĐANG GÕ (Owner 04/12/2026 — quy tắc cho mọi ô tiền): '15000' => '15.000'. prev = giá trị ngay trước của ô.
 // PR278-R1-BIZ-01: dấu chấm sai nhóm nghìn ('1.5', '12.34' khi dán / gõ cả chuỗi) => GIỮ NGUYÊN để bước kiểm dữ liệu báo lỗi, không âm thầm thành 15 / 1234.
-export function liveVnd(s, prev) {
+export function liveVnd(s, prev, typed = false) {
   const raw = String(s == null ? '' : s); const t = raw.replace(/\s/g, '');
   if (!/^[\d.]+$/.test(t)) return raw;
   const p = prev == null ? null : String(prev).replace(/\s/g, '');
-  if (!regroupable(t, p, oneCharEdit(p, t))) return raw;
+  if (!regroupable(t, p, typed ? oneCharEdit(p, t) : null)) return raw;
   const d = t.replace(/\./g, '');
   return d === '' ? raw : group(d.replace(/^0+(?=\d)/, ''));
 }
@@ -224,3 +224,9 @@ export function printLayout(v, quoteCode = '') {
     codeLabel: (v.codeSnapshot || quoteCode) + (v.versionNo > 1 ? ' (v' + v.versionNo + ')' : ''),
   };
 }
+
+// Sự kiện nhập là GÕ / XOÁ từng ký tự (không phải dán, kéo thả, sửa nhiều ký tự)? Dựa vào inputType thật của trình duyệt (PR278-R1-BIZ-01, R2).
+export const isTypedInput = (e) => {
+  const t = e && e.nativeEvent ? e.nativeEvent.inputType : undefined;
+  return t === 'insertText' || t === 'deleteContentBackward' || t === 'deleteContentForward';
+};
