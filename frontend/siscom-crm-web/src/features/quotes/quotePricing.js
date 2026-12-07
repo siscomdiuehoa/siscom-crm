@@ -99,7 +99,7 @@ export function reprice(cfg, lines, withCost = true) {
   let len = { n: 0n, d: ONE };
   for (const l of out) { if (areaOf(cfg, l) === null) continue; const Ln = dec(l.extra[cfg.lengthKey]); const q = dec(l.quantity); if (Ln && q) len = add(len, mul(Ln, q)); }
   const out2 = out.map((l) => {
-    const f = l.pinned && l.quantityFactor ? dec(l.quantityFactor) : null;
+    const f = l.pinned && l.quantityFactor && !l.qtyManual ? dec(l.quantityFactor) : null;
     if (!f) return l;
     const q = len.n === 0n ? '' : ceilInt(mul(f, len)).toString();
     if (l.quantity === q) return l;
@@ -108,6 +108,10 @@ export function reprice(cfg, lines, withCost = true) {
   });
   return changed ? out2 : lines;
 }
+
+// Gõ vào ô số lượng. Hàng điền sẵn tự tính khối lượng (Owner 07/12/2026): gõ số => giữ số đã gõ (qtyManual, chỉ ở giao diện), không tự tính đè;
+// xoá trống => bỏ dấu sửa tay để tự tính lại. Dòng khác: chỉ đổi số lượng.
+export const editQty = (l, val) => (l.quantityFactor ? { ...l, quantity: val, qtyManual: String(val == null ? '' : val).trim() !== '' } : { ...l, quantity: val });
 
 // Ba tham số sửa được, lấy từ cấu hình đi kèm phiên bản / bản nháp; không có cấu hình => null.
 export function pricingOf(v) {

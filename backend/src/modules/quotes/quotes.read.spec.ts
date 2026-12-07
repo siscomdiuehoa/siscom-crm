@@ -154,7 +154,7 @@ describe('Báo giá — loại báo giá: hàng mặc định (mục 32)', () =>
     expect(o.starter).toBeNull();
   });
   it('có => đúng { rows, lines } và mỗi hàng đúng 5 trường (bỏ mọi khoá khác của JSONB); cùng danh sách khoá', () => {
-    const line = { description: 'Phụ kiện mẫu', unit: 'bộ', unitPriceVnd: '12345', vatPercent: 8, quantityFactor: '3.5' };
+    const line = { description: 'Phụ kiện mẫu', unit: 'bộ', unitPriceVnd: '12345', vatPercent: 8, quantityFactor: '3.5', quantity: null };
     const o = toTemplate({ ...row, starter: { rows: 15, lines: [{ ...line, la: 'x' }], la: 1 } });
     expect(Object.keys(o).sort()).toEqual(KEYS);
     expect(o.starter).toEqual({ rows: 15, lines: [line] });

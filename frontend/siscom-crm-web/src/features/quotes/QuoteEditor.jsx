@@ -3,7 +3,7 @@ import { Button, IconButton, Input, Select } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { addDays } from './quoteQuickCreate.js';
-import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liveRate, vnDec } from './quotePricing.js';
+import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liveRate, vnDec, editQty } from './quotePricing.js';
 import { insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd } from './quotesModel.js';
 
@@ -65,8 +65,8 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     setF((x) => ({ ...x, pricing: { ...x.pricing, [k]: k === 'exchangeRate' ? liveRate(val, x.pricing[k]) : val } }));
     setErrs((x) => ({ ...x, ['pricing.' + k]: undefined })); setSavedAt(null);
   };
-  const autoQty = (i, k) => (cfg && k === 'quantity' && f.lines[i].pinned && f.lines[i].quantityFactor ? { readOnly: true, title: 'Tự tính từ tổng chiều dài các dòng ống.' } : null);
-  const autoCell = (i, k) => autoQty(i, k) || (cfg && (k === 'unitPriceVnd' || k === 'costPriceVnd') && isPriced(cfg, f.lines[i]) ? { readOnly: true, title: 'Tự tính từ đường kính, chiều dài và tham số tính giá — muốn đổi giá thì đổi Hệ số.' } : null);
+  const qtyHint = (i, k) => (cfg && k === 'quantity' && f.lines[i].pinned && f.lines[i].quantityFactor ? { title: f.lines[i].qtyManual ? 'Đã sửa tay — xoá trống để tự tính lại từ tổng chiều dài các dòng ống.' : 'Tự tính từ tổng chiều dài các dòng ống — gõ số khác để sửa tay.' } : null);
+  const autoCell = (i, k) => qtyHint(i, k) || (cfg && (k === 'unitPriceVnd' || k === 'costPriceVnd') && isPriced(cfg, f.lines[i]) ? { readOnly: true, title: 'Tự tính từ đường kính, chiều dài và tham số tính giá — muốn đổi giá thì đổi Hệ số.' } : null);
   // Trang "Tạo báo giá": đổi ngày báo giá => "Hiệu lực đến" đi theo (ngày mới + số ngày hiệu lực của loại) khi ô đó còn trống hoặc còn đúng giá trị tự tính;
   // người dùng đã sửa tay ngày hiệu lực thì giữ.
   const setHead = (k) => (e) => {
@@ -82,7 +82,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   const setLine = (i, k) => (e) => {
     const raw = e && e.target ? e.target.value : e;
     const money = k === 'unitPriceVnd' || k === 'costPriceVnd';   // ô tiền: hiện dấu chấm hàng nghìn ngay khi gõ; so với giá trị trước để biết đang gõ hay dán
-    setF((x) => ({ ...x, lines: x.lines.map((l, j) => { if (j !== i) return l; const val = money ? liveVnd(raw, l[k]) : raw; return k.startsWith('extra.') ? { ...l, extra: { ...l.extra, [k.slice(6)]: val } } : { ...l, [k]: val }; }) }));
+    setF((x) => ({ ...x, lines: x.lines.map((l, j) => { if (j !== i) return l; const val = money ? liveVnd(raw, l[k]) : raw; if (k === 'quantity') return editQty(l, val); return k.startsWith('extra.') ? { ...l, extra: { ...l.extra, [k.slice(6)]: val } } : { ...l, [k]: val }; }) }));
     setErrs((x) => ({ ...x, ['lines[' + i + '].' + k]: undefined })); setSavedAt(null);
   };
   const add = (kind) => { setF((x) => (x.lines.length >= MAX_LINES ? x : { ...x, lines: insertAbovePinned(x.lines, emptyLine(kind)) })); setSavedAt(null); };

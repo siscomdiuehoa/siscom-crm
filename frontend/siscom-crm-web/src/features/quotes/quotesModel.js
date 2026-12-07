@@ -52,19 +52,20 @@ const qtyOf = (s) => { const m = QTY_RE.exec(normQty(s)); if (!m) return null; c
 const vndOf = (s) => { const t = normVnd(s); return VND_RE.test(t) ? BigInt(t) : null; };
 const vatOf = (base, p) => (base * BigInt(p) + 50n) / 100n;
 
-// Tạm tính (cùng công thức với máy chủ, mục 6). vatMode QUOTE: mọi dòng hàng dùng topVat. Dòng còn sai => thành tiền null, không tính, ok=false.
+// Tạm tính (cùng công thức với máy chủ, mục 6). vatMode QUOTE: mọi dòng hàng dùng topVat. Dòng sai số lượng / đơn giá => thành tiền null, không tính, ok=false.
+// Chưa chọn VAT (Owner 07/12/2026): thành tiền = SL × đơn giá VẪN hiện và vào tổng trước VAT, chỉ không có tiền thuế; ok=false.
 export function previewTotals(lines, vatMode, topVat) {
-  let base8 = 0n; let base10 = 0n; let ok = true;
+  let base8 = 0n; let base10 = 0n; let baseNoVat = 0n; let ok = true;
   const amounts = (lines || []).map((l) => {
     if (l.kind !== 'ITEM') return null;
     const q = qtyOf(l.quantity); const p = vndOf(l.unitPriceVnd);
     const vat = vatMode === 'QUOTE' ? topVat : l.vatPercent;
-    if (q === null || p === null || (vat !== 8 && vat !== 10)) { ok = false; return null; }
+    if (q === null || p === null) { ok = false; return null; }
     const a = (q * p + 500n) / 1000n;
-    if (vat === 8) base8 += a; else base10 += a;
+    if (vat === 8) base8 += a; else if (vat === 10) base10 += a; else { baseNoVat += a; ok = false; }
     return a.toString();
   });
-  const subtotal = base8 + base10;
+  const subtotal = base8 + base10 + baseNoVat;
   if (subtotal > MAX_SUBTOTAL) ok = false;
   const vat8 = vatOf(base8, 8); const vat10 = vatOf(base10, 10);
   return { ok, base8: base8.toString(), base10: base10.toString(), vat8: vat8.toString(), vat10: vat10.toString(), subtotal: subtotal.toString(), total: (subtotal + vat8 + vat10).toString(), amounts };
@@ -131,12 +132,13 @@ export const emptyLine = (kind = 'ITEM') => ({ kind, description: '', unit: '', 
 export const moveLine = (arr, i, d) => { const j = i + d; if (j < 0 || j >= arr.length) return arr; const n = arr.slice(); [n[i], n[j]] = [n[j], n[i]]; return n; };
 
 // Phiên bản của API => biểu mẫu soạn. Loại "một mức VAT": mức chung = mức của dòng hàng đầu (bản chép trong phiên bản);
-// chưa có dòng hàng => ĐỂ TRỐNG, người soạn phải chọn — không lấy VAT mặc định của loại hiện tại vì loại có thể đã sửa / ngừng dùng (Q7-R1-03, Owner chốt 26/11/2026).
+// chưa có dòng hàng => MẶC ĐỊNH 10 % (DEFAULT_VAT, Owner chốt 07/12/2026, thay quy tắc "để trống" Q7-R1-03 của 26/11); người soạn sửa được. Không lấy VAT của loại hiện tại vì loại có thể đã sửa / ngừng dùng.
+export const DEFAULT_VAT = 10;
 export function fromVersion(v) {
   const items = (v.lines || []).filter((l) => l.kind === 'ITEM');
   const c = v.client || {}; const q = v.quoter || {};
   return {
-    vatMode: v.vatMode, costVisible: !!v.costVisible, vatPercent: v.vatMode === 'QUOTE' && items[0] ? items[0].vatPercent : null,
+    vatMode: v.vatMode, costVisible: !!v.costVisible, vatPercent: v.vatMode === 'QUOTE' ? (items[0] ? items[0].vatPercent : DEFAULT_VAT) : null,
     quoteDate: v.quoteDate || '', validUntil: v.validUntil || '',
     clientName: c.name || '', clientContact: c.contact || '', clientCompany: c.company || '', clientPhone: c.phone || '', clientEmail: c.email || '', clientAddress: c.address || '',
     projectName: v.projectName || '', quoterName: q.name || '', quoterTitle: q.title || '', quoterPhone: q.phone || '', quoterEmail: q.email || '',

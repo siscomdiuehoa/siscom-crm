@@ -215,21 +215,18 @@ describe('Báo giá Q7 — giao diện', () => {
     assert.match(text(m.container), /Đã lưu/);
     await m.unmount();
   });
-  it('Q7-R1-03: nháp chưa có dòng hàng => ô VAT để trống (không theo loại báo giá hiện tại, không gọi danh sách loại); phải chọn trước khi lưu dòng hàng', async () => {
+  it('Owner 07/12/2026: nháp chưa có dòng hàng => ô VAT mặc định 10 % (không theo loại báo giá hiện tại, không gọi danh sách loại); đổi được sang 8 %', async () => {
     const orig = TPL[0].defaultVat; TPL[0].defaultVat = 8;   // giả lập Quản trị CRM đã đổi loại sau khi lập nháp
     try {
       const f = server(); const m = await mount(f, viewEl);
       assert.equal(f.calls.filter((c) => c.p === '/quotes/templates').length, 0, 'không đọc loại báo giá hiện tại');
       const vatField = findAll(m.container, (e) => e.attributes.class === 'sg-field' && /VAT cho cả báo giá/.test(text(e)))[0];
       assert.ok(vatField, 'có ô VAT cho cả báo giá');
-      assert.doesNotMatch(text(vatField), /VAT (8|10) %/, 'ô VAT trống');
+      assert.match(text(vatField), /VAT 10 %/, 'ô VAT mặc định 10 %');
       await press(m.container, /Thêm dòng hàng/);
       await fillCell(m.container, 'Dòng 1: Nội dung', 'Ống gió vải D400');
       await fillCell(m.container, 'Dòng 1: Số lượng', '2');
       await fillCell(m.container, 'Dòng 1: Đơn giá', '100.000');
-      await press(m.container, /^Lưu nháp$/);
-      assert.equal(f.writes().length, 0, 'chưa chọn VAT => không gọi mạng');
-      assert.match(text(m.container), /Chọn mức VAT cho cả báo giá/);
       await pick(m.container, /VAT cho cả báo giá/, /VAT 8 %/);
       await press(m.container, /^Lưu nháp$/);
       const put = f.writes().find((c) => c.method === 'PUT');

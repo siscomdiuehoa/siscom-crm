@@ -1,19 +1,25 @@
-// Báo giá — hàng mặc định theo loại báo giá (docs/QUOTES_DESIGN.md mục 32). Kiểm thuần: hình dạng (đúng 2 khoá rows + lines; mỗi hàng đúng 5 khoá),
+// Báo giá — hàng mặc định theo loại báo giá (docs/QUOTES_DESIGN.md mục 32). Kiểm thuần: hình dạng (đúng 2 khoá rows + lines; mỗi hàng đúng 6 khoá),
 // giới hạn số hàng, chuẩn hoá chữ, đơn giá là CHUỖI chữ số, hệ số số lượng là CHUỖI thập phân. Nội dung ở đây là chữ và số BỊA để kiểm — không phải hàng hoá hay giá thật.
 import { parseStarter, starterKey, starterOf } from './quotes.starter';
 
-const LINE = { description: 'Phụ kiện mẫu', unit: 'bộ', unitPriceVnd: '12345', vatPercent: 8, quantityFactor: '3.5' };
-const BLANK = { description: 'Vận chuyển mẫu', unit: '', unitPriceVnd: null, vatPercent: null, quantityFactor: null };
+const LINE = { description: 'Phụ kiện mẫu', unit: 'bộ', unitPriceVnd: '12345', vatPercent: 8, quantityFactor: '3.5', quantity: null };
+const BLANK = { description: 'Vận chuyển mẫu', unit: '', unitPriceVnd: null, vatPercent: null, quantityFactor: null, quantity: null };
 const OK = { rows: 15, lines: [LINE, BLANK] };
 const fields = (r: { errs: Array<{ field: string; code: string }> }) => r.errs.map((e) => e.field + ':' + e.code).sort();
 
 describe('parseStarter — hàng mặc định của loại báo giá', () => {
-  it('hợp lệ => trả đúng 2 khoá, mỗi hàng đúng 5 khoá theo thứ tự cố định, không lỗi', () => {
-    const r = parseStarter({ lines: [{ quantityFactor: '3.5', vatPercent: 8, unitPriceVnd: '12345', unit: 'bộ', description: 'Phụ kiện mẫu' }, { ...BLANK }], rows: 15 });
+  it('hợp lệ => trả đúng 2 khoá, mỗi hàng đúng 6 khoá theo thứ tự cố định, không lỗi', () => {
+    const r = parseStarter({ lines: [{ quantity: null, quantityFactor: '3.5', vatPercent: 8, unitPriceVnd: '12345', unit: 'bộ', description: 'Phụ kiện mẫu' }, { ...BLANK }], rows: 15 });
     expect(r.errs).toEqual([]);
     expect(r.starter).toEqual(OK);
     expect(Object.keys(r.starter!)).toEqual(['rows', 'lines']);
-    expect(Object.keys(r.starter!.lines[0]!)).toEqual(['description', 'unit', 'unitPriceVnd', 'vatPercent', 'quantityFactor']);
+    expect(Object.keys(r.starter!.lines[0]!)).toEqual(['description', 'unit', 'unitPriceVnd', 'vatPercent', 'quantityFactor', 'quantity']);
+  });
+  it('số lượng điền sẵn: null hoặc chuỗi như số lượng của dòng hàng (> 0, tối đa 6 chữ số nguyên và 3 chữ số thập phân); sai => INVALID_QUANTITY; có cả hệ số số lượng => STARTER_QUANTITY_CONFLICT', () => {
+    for (const quantity of ['1', '0.5', '999999.999', null]) expect(parseStarter({ rows: 3, lines: [{ ...BLANK, quantity }] }).errs).toEqual([]);
+    expect(parseStarter({ rows: 3, lines: [{ ...BLANK, unit: 'Lô', quantity: '1' }] }).starter!.lines[0]).toMatchObject({ unit: 'Lô', quantity: '1' });
+    for (const quantity of [1, '0', '0.000', '1,5', '', '1234567', '1.0001', '-1', true]) expect({ quantity, f: fields(parseStarter({ rows: 3, lines: [{ ...BLANK, quantity }] })) }).toEqual({ quantity, f: ['starter.lines[0].quantity:INVALID_QUANTITY'] });
+    expect(fields(parseStarter({ rows: 3, lines: [{ ...LINE, quantity: '1' }] }))).toEqual(['starter.lines[0].quantity:STARTER_QUANTITY_CONFLICT']);
   });
   it('giới hạn: rows 1..50, lines 1..10, rows = số hàng điền sẵn được; đơn giá 0 và 12 chữ số được; VAT 8 / 10 / null; hệ số số lượng thập phân > 0 hoặc null', () => {
     expect(parseStarter({ rows: 1, lines: [LINE] }).errs).toEqual([]);

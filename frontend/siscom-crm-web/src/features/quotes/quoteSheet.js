@@ -1,6 +1,6 @@
 // Báo giá — bảng dòng hàng kiểu bảng tính trên trang "Tạo báo giá" (docs/QUOTES_DESIGN.md mục 27 dòng 19). Phần thuần: không React / DOM.
 // Trang mở sẵn SHEET_ROWS hàng trống để gõ ngay như trên Excel; hàng trống KHÔNG được gửi lên máy chủ.
-import { emptyLine, liveVnd, MAX_LINES } from './quotesModel.js';
+import { emptyLine, fmtQty, liveVnd, MAX_LINES } from './quotesModel.js';
 
 export const SHEET_ROWS = 15;
 // Số thứ tự hàng (0, 1, 2…) đọc từ thuộc tính data-r của ô — chỉ là chỉ số mảng, không phải tiền hay số lượng.
@@ -8,8 +8,9 @@ export const rowIndex = (s) => Number(s);
 
 const has = (v) => String(v == null ? '' : v).trim() !== '';
 // Hàng trống = dòng hàng chưa gõ gì (khoảng trắng không tính). Dòng nhóm do người dùng chủ động thêm nên không bao giờ là hàng trống.
-// Hàng điền sẵn của loại báo giá (l.pinned, mục 32) mà chưa nhập số lượng cũng coi là hàng trống: không lưu, không tính tổng.
-export const isBlankLine = (l) => !!l && l.kind === 'ITEM' && l.pinned && !has(l.quantity) ? true : !!l && l.kind === 'ITEM' && !has(l.description) && !has(l.unit) && !has(l.note) && !has(l.quantity) && !has(l.unitPriceVnd)
+// Hàng điền sẵn của loại báo giá (l.pinned, mục 32) mà chưa có số lượng HOẶC chưa có đơn giá cũng coi là hàng trống: không lưu, không tính tổng
+// (dòng "Vận chuyển" điền sẵn SL 1 nhưng chưa ghi giá thì không lên báo giá).
+export const isBlankLine = (l) => !!l && l.kind === 'ITEM' && l.pinned && (!has(l.quantity) || !has(l.unitPriceVnd)) ? true : !!l && l.kind === 'ITEM' && !has(l.description) && !has(l.unit) && !has(l.note) && !has(l.quantity) && !has(l.unitPriceVnd)
   && !has(l.costPriceVnd) && l.vatPercent == null && !Object.values(l.extra || {}).some(has);
 
 // Hàng mặc định của loại báo giá (mục 32): { rows, lines } do máy chủ trả về trên loại báo giá; sai dạng => null (bảng mở như thường).
@@ -19,7 +20,8 @@ export function starterOf(tpl) {
 }
 // Các hàng điền sẵn, đánh dấu pinned (dấu này chỉ ở giao diện, không gửi máy chủ).
 export const starterLines = (s) => (s ? s.lines.map((l) => ({ ...emptyLine(), description: String(l.description || ''), unit: String(l.unit || ''),
-  unitPriceVnd: l.unitPriceVnd == null ? '' : liveVnd(l.unitPriceVnd), vatPercent: l.vatPercent == null ? null : l.vatPercent, pinned: true, ...(l.quantityFactor ? { quantityFactor: String(l.quantityFactor) } : {}) })) : []);
+  unitPriceVnd: l.unitPriceVnd == null ? '' : liveVnd(l.unitPriceVnd), vatPercent: l.vatPercent == null ? null : l.vatPercent, pinned: true,
+  ...(l.quantityFactor ? { quantityFactor: String(l.quantityFactor) } : l.quantity ? { quantity: fmtQty(l.quantity).replace(/\./g, '') } : {}) })) : []);
 // Vị trí bắt đầu của khối hàng ghim ở cuối bảng (không có => cuối bảng).
 const pinnedStart = (lines) => { let i = lines.length; while (i > 0 && lines[i - 1].pinned) i--; return i; };
 // Thêm một hàng: chèn ngay TRÊN khối hàng ghim ở cuối (không có hàng ghim => thêm ở cuối như cũ).

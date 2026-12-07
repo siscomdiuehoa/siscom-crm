@@ -656,7 +656,7 @@ Q5 trong mục 12 được tách làm **hai PR** để dễ review: **Q5a** = t�
 | 4 | **Tạm tính ngay** khi gõ (cùng công thức với máy chủ, A1 / A2 / A5 / A9 khớp), ghi rõ "Tạm tính — máy chủ tính lại khi lưu"; thanh lưu dính đáy có tổng sau VAT. Số chính thức luôn là số máy chủ trả về sau khi lưu | Mục 6: máy chủ bỏ qua tổng của trình duyệt | `quotesModel.test.mjs`, `quotesApiUi.test.mjs` |
 | 5 | "Tạo bản mới" ở tab Báo giá chỉ mở màn hình soạn khi máy chủ trả **thành công**; lỗi (409 / 403 / 500…) hoặc bấm trùng ⇒ ở lại tab và báo lỗi (review Q7-R1-02). Lỗi kiểm dữ liệu hiện ngay dưới ô (khoá `lines[i].field` trùng khoá lỗi của máy chủ); 409 `VERSION_CONFLICT` báo "tải lại" và giữ nguyên nội dung đang gõ | Mục 8.1 | `quotesApiUi.test.mjs` |
 | 6 | Cột "Giá vốn / đv" và khối "Lãi gộp tạm tính" chỉ hiện khi máy chủ báo `costVisible` | Mục 7.3 | `quotesApiUi.test.mjs` |
-| 7 | Loại "một mức VAT": ô "VAT cho cả báo giá" lấy mức của dòng hàng đầu (bản chép trong phiên bản). **Nháp chưa có dòng hàng ⇒ ô để trống, người soạn phải chọn 8 % / 10 % trước khi lưu dòng hàng**; màn hình soạn không đọc VAT mặc định của loại *hiện tại* (loại có thể đã sửa / ngừng dùng sau khi lập — mục 4.3). Loại "theo từng dòng": ô VAT ở mỗi dòng | QB18; review Q7-R1-03 — phiên bản không lưu VAT mặc định, **Owner chốt ngày 26/11/2026** chọn "để trống, bắt buộc chọn" (không thêm cột / migration) | `quotesModel.test.mjs`, `quotesApiUi.test.mjs` (Q7-R1-03) |
+| 7 | Loại "một mức VAT": ô "VAT cho cả báo giá" lấy mức của dòng hàng đầu (bản chép trong phiên bản). **Nháp chưa có dòng hàng ⇒ ô mặc định 10 %, người soạn đổi sang 8 % được; bỏ chọn rồi lưu dòng hàng vẫn bị chặn (Owner chốt 07/12/2026, thay quy tắc "để trống" của 26/11)**; màn hình soạn không đọc VAT mặc định của loại *hiện tại* (loại có thể đã sửa / ngừng dùng sau khi lập — mục 4.3). Loại "theo từng dòng": ô VAT ở mỗi dòng | QB18; review Q7-R1-03 — phiên bản không lưu VAT mặc định, **Owner chốt 26/11/2026** "để trống, bắt buộc chọn", **đổi ngày 07/12/2026 thành mặc định 10 %** (hằng số ở giao diện, không thêm cột / migration) | `quotesModel.test.mjs`, `quotesApiUi.test.mjs` (Q7-R1-03) |
 | 8 | Điện thoại: mỗi dòng một thẻ (không có bảng rộng) | Mục 10 | `quotesApiUi.test.mjs` |
 | 9 | Bài kiểm FE mới (`quotesModel.test.mjs`, `quotesApiUi.test.mjs`) chạy trong CI qua `import` ở hai tệp đã có trong danh sách (`opportunitiesModel.test.mjs`, `opportunitiesDetailApiUi.test.mjs`) — **không đổi `.github/workflows/ci.yml`** | Đổi workflow cần Owner duyệt riêng | CI FE 476 / 476 |
 | 10 | Để sau: xem bản in, trang danh sách Báo giá, quản lý loại báo giá, "Mặc định của tôi" (Q8); tải PDF (Q9), Excel (Q10) | Mục 12 | — |
@@ -872,7 +872,7 @@ Báo giá **chưa phát hành** nên bố cục `siscom-v1` được sửa tại
 | Khoá | Ý nghĩa | Điều kiện |
 |---|---|---|
 | `rows` | Số hàng mở sẵn của bảng, **kể cả** các hàng điền sẵn | số nguyên JSON, 1–50, **không nhỏ hơn** số phần tử của `lines` |
-| `lines` | Các hàng điền sẵn, ghim ở **cuối** bảng theo đúng thứ tự này | mảng 1–10 phần tử; mỗi phần tử là đối tượng có **đúng 5 khoá** dưới đây |
+| `lines` | Các hàng điền sẵn, ghim ở **cuối** bảng theo đúng thứ tự này | mảng 1–10 phần tử; mỗi phần tử là đối tượng có **đúng 6 khoá** dưới đây |
 
 Mỗi hàng điền sẵn:
 
@@ -883,10 +883,11 @@ Mỗi hàng điền sẵn:
 | `unitPriceVnd` | Đơn giá điền sẵn | `null` hoặc chuỗi chữ số `^\d{1,12}$` — cùng mẫu với đơn giá của dòng hàng (mục 6); số JSON ⇒ từ chối |
 | `vatPercent` | Mức VAT điền sẵn | `null` hoặc số `8` / `10` — như VAT của dòng hàng |
 | `quantityFactor` | Hệ số để giao diện tự tính số lượng của hàng này | `null` hoặc chuỗi thập phân `^\d{1,9}(\.\d{1,4})?$` và **> 0** — cùng mẫu với `factor` của cấu hình tính giá (mục 28.1); số JSON ⇒ từ chối |
+| `quantity` | Số lượng điền sẵn (Owner 07/12/2026: dòng "Vận chuyển", 1 Lô) | `null` hoặc chuỗi như số lượng của dòng hàng `^d{1,6}(.d{1,3})?$` và **> 0**; số JSON ⇒ từ chối; **không** đặt cùng `quantityFactor` (`STARTER_QUANTITY_CONFLICT`) |
 
 `quantityFactor` chỉ có nghĩa ở giao diện, máy chủ chỉ lưu: số lượng của hàng này tự tính = **làm tròn LÊN số nguyên** của `quantityFactor` × tổng (chiều dài × số lượng) của các dòng tự tính giá. `null` = không tự tính.
 
-Cả năm khoá của một hàng đều **bắt buộc có mặt** trong thân yêu cầu (giá trị "để trống" là `""` cho `unit` và `null` cho ba khoá còn lại); khoá lạ ở bất kỳ tầng nào ⇒ từ chối. Phản hồi luôn liệt kê đúng các khoá trên theo thứ tự cố định.
+Cả sáu khoá của một hàng đều **bắt buộc có mặt** trong thân yêu cầu (giá trị "để trống" là `""` cho `unit` và `null` cho bốn khoá còn lại); khoá lạ ở bất kỳ tầng nào ⇒ từ chối. Phản hồi luôn liệt kê đúng các khoá trên theo thứ tự cố định.
 
 ### 32.2 Cơ sở dữ liệu (migration `20261204020000_quote_template_starter` — chỉ cộng thêm)
 
@@ -916,9 +917,11 @@ Cả năm khoá của một hàng đều **bắt buộc có mặt** trong thân 
 ### 32.5 Giao diện (Owner yêu cầu 04/12/2026)
 
 - Trang "Tạo báo giá": loại báo giá có `starter` thì bảng mở đúng `rows` hàng (thay cho 15), các hàng `lines` điền sẵn nằm ở **cuối** bảng. Hàng trống đệm và hàng thêm bằng "Thêm dòng hàng / dòng nhóm" được chèn **lên trên** khối hàng điền sẵn. Loại không có `starter` giữ nguyên 15 hàng.
-- Hàng điền sẵn **chưa có số lượng** được coi như hàng trống: không tính vào tổng, không gửi lên máy chủ. Dấu "hàng điền sẵn" chỉ tồn tại ở giao diện.
-- Hàng điền sẵn có `quantityFactor` (và loại có cấu hình tính giá): số lượng = `quantityFactor` × tổng (chiều dài × số lượng) của các dòng tự tính giá, **làm tròn lên số nguyên**; ô số lượng không gõ tay được; chưa có dòng ống nào thì để trống. Chiều dài lấy đúng giá trị nhập, không cộng phần chiều dài thêm của mục 28.
+- Hàng điền sẵn **chưa có số lượng hoặc chưa có đơn giá** được coi như hàng trống (ví dụ dòng "Vận chuyển" điền sẵn SL 1 nhưng chưa ghi giá thì không lên báo giá): không tính vào tổng, không gửi lên máy chủ. Dấu "hàng điền sẵn" chỉ tồn tại ở giao diện.
+- Hàng điền sẵn có `quantityFactor` (và loại có cấu hình tính giá): số lượng = `quantityFactor` × tổng (chiều dài × số lượng) của các dòng tự tính giá, **làm tròn lên số nguyên**; chưa có dòng ống nào thì để trống. Ô số lượng **gõ tay được** (Owner 07/12/2026): gõ số thì giữ số đã gõ, không tự tính đè nữa; xoá trống thì tự tính lại. Dấu "đã sửa tay" chỉ ở giao diện, không gửi máy chủ. Chiều dài lấy đúng giá trị nhập, không cộng phần chiều dài thêm của mục 28.
+- Hàng điền sẵn có `quantity`: ô số lượng hiện sẵn giá trị đó và vẫn sửa tay được.
 - Thành tiền của hàng điền sẵn tính như mọi dòng nhập tay: số lượng × đơn giá.
+- Thành tiền tạm tính của mọi dòng hiện ngay khi có số lượng và đơn giá, kể cả khi chưa chọn VAT (Owner 07/12/2026); dòng chưa có VAT vào tổng trước VAT nhưng không có tiền thuế, và tạm tính vẫn báo "chưa đủ".
 
 ## 33. Ô nhập số tiền: dấu chấm hàng nghìn ngay khi gõ (Owner yêu cầu 04/12/2026 — quy tắc cho mọi ô tiền về sau)
 

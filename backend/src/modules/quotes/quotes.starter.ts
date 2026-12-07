@@ -4,7 +4,7 @@
 // mẫu với đơn giá của dòng hàng (quotes.money.ts); hệ số số lượng là CHUỖI thập phân cùng mẫu với `factor` của cấu hình tính giá (quotes.pricing.ts)
 // — máy chủ chỉ lưu, việc tự tính số lượng là của giao diện. Thông báo lỗi chỉ nêu TÊN TRƯỜNG và vị trí — không bao giờ lặp lại giá trị hay tên khoá lạ do
 // người gọi gửi (mục 7.3).
-import { parseVnd } from './quotes.money';
+import { parseQuantity, parseVnd } from './quotes.money';
 import { PRICING_DECIMAL } from './quotes.pricing';
 
 export const STARTER_MAX_ROWS = 50;
@@ -12,7 +12,7 @@ export const STARTER_MAX_LINES = 10;
 const DESCRIPTION_MAX = 500;
 const UNIT_MAX = 20;
 export const STARTER_FIELDS = ['rows', 'lines'] as const;
-export const STARTER_LINE_FIELDS = ['description', 'unit', 'unitPriceVnd', 'vatPercent', 'quantityFactor'] as const;
+export const STARTER_LINE_FIELDS = ['description', 'unit', 'unitPriceVnd', 'vatPercent', 'quantityFactor', 'quantity'] as const;
 
 export interface StarterLine {
   description: string; // đã bỏ khoảng trắng hai đầu, 1–500 ký tự
@@ -22,6 +22,9 @@ export interface StarterLine {
   // Chuỗi thập phân > 0 (tối đa 9 chữ số nguyên, 4 chữ số thập phân) hoặc null. Giao diện dùng: số lượng của hàng này tự tính = làm tròn LÊN số nguyên
   // của quantityFactor × tổng (chiều dài × số lượng) của các dòng tự tính giá. null = không tự tính.
   quantityFactor: string | null;
+  // Số lượng điền sẵn (Owner 07/12/2026: dòng "Vận chuyển", 1 Lô): chuỗi như số lượng của dòng hàng (> 0, tối đa 6 chữ số nguyên, 3 thập phân)
+  // hoặc null. Không đi cùng quantityFactor (hàng tự tính thì số lượng do giao diện tính).
+  quantity: string | null;
 }
 export interface StarterConfig {
   rows: number; // số hàng mở sẵn của bảng, KỂ CẢ các hàng điền sẵn; 1–50 và ≥ lines.length
@@ -36,7 +39,7 @@ const NOT_OBJECT: StarterErr = { field: 'starter', code: 'INVALID_STARTER', mess
 const required = (field: string, k: string): StarterErr => ({ field, code: 'STARTER_FIELD_REQUIRED', message: 'Thiếu ' + k + ' trong cấu hình hàng mặc định.' });
 const unknownField = (field: string): StarterErr => ({ field, code: 'STARTER_UNKNOWN_FIELD', message: 'Cấu hình hàng mặc định có trường không được hỗ trợ.' });
 
-// Một hàng điền sẵn: đối tượng đúng 5 khoá. Trả hàng đã chuẩn hoá hoặc null (lỗi đã ghi vào errs theo vị trí).
+// Một hàng điền sẵn: đối tượng đúng 6 khoá. Trả hàng đã chuẩn hoá hoặc null (lỗi đã ghi vào errs theo vị trí).
 function parseLine(input: unknown, i: number, errs: StarterErr[]): StarterLine | null {
   const at = 'starter.lines[' + i + ']';
   const nth = 'Hàng điền sẵn thứ ' + (i + 1);
@@ -59,8 +62,11 @@ function parseLine(input: unknown, i: number, errs: StarterErr[]): StarterLine |
     if (typeof factor !== 'string' || !PRICING_DECIMAL.test(factor)) errs.push({ field: at + '.quantityFactor', code: 'INVALID_DECIMAL', message: nth + ': quantityFactor phải là chuỗi số thập phân (tối đa 9 chữ số nguyên và 4 chữ số thập phân) hoặc null.' });
     else if (isZero(factor)) errs.push({ field: at + '.quantityFactor', code: 'DECIMAL_NOT_POSITIVE', message: nth + ': quantityFactor phải lớn hơn 0.' });
   }
+  const qty = input.quantity;
+  if (qty !== null && parseQuantity(qty) === null) errs.push({ field: at + '.quantity', code: 'INVALID_QUANTITY', message: nth + ': quantity phải là chuỗi số lượng lớn hơn 0 (tối đa 6 chữ số nguyên và 3 chữ số thập phân) hoặc null.' });
+  else if (qty !== null && factor !== null) errs.push({ field: at + '.quantity', code: 'STARTER_QUANTITY_CONFLICT', message: nth + ': không đặt cùng lúc quantity và quantityFactor.' });
   if (errs.length > before) return null;
-  return { description, unit: unit as string, unitPriceVnd: price as string | null, vatPercent: vat as 8 | 10 | null, quantityFactor: factor as string | null };
+  return { description, unit: unit as string, unitPriceVnd: price as string | null, vatPercent: vat as 8 | 10 | null, quantityFactor: factor as string | null, quantity: qty as string | null };
 }
 
 // Cấu hình ĐẦY ĐỦ của loại báo giá (POST / PATCH /quotes/templates): đúng 2 khoá; rows nguyên 1–50; lines 1–10 hàng; rows ≥ số hàng điền sẵn.
@@ -95,6 +101,7 @@ export function starterOf(v: unknown): StarterConfig | null {
       description: String(l.description ?? ''), unit: String(l.unit ?? ''),
       unitPriceVnd: typeof l.unitPriceVnd === 'string' ? l.unitPriceVnd : null, vatPercent: isVat(l.vatPercent) ? l.vatPercent : null,
       quantityFactor: typeof l.quantityFactor === 'string' ? l.quantityFactor : null,
+      quantity: typeof l.quantity === 'string' ? l.quantity : null,
     })),
   };
 }

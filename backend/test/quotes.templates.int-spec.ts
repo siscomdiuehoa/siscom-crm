@@ -208,17 +208,17 @@ describe('Cấu hình tính giá của loại báo giá (mục 28) — máy ch�
 describe('Hàng mặc định của loại báo giá (mục 32) — máy chủ chỉ lưu và trả lại, không dùng khi lập báo giá', () => {
   const fieldsOf = (r: { body: { error?: { details?: Array<{ field: string }> } } }) => (r.body.error?.details ?? []).map((d) => d.field).sort();
   // Chữ và số BỊA để kiểm — không phải hàng hoá hay giá thật.
-  const LINE = { description: 'Phụ kiện mẫu', unit: 'bộ', unitPriceVnd: '12345', vatPercent: 8, quantityFactor: '3.5' };
-  const BLANK = { description: 'Vận chuyển mẫu', unit: '', unitPriceVnd: null, vatPercent: null, quantityFactor: null };
+  const LINE = { description: 'Phụ kiện mẫu', unit: 'bộ', unitPriceVnd: '12345', vatPercent: 8, quantityFactor: '3.5', quantity: null };
+  const BLANK = { description: 'Vận chuyển mẫu', unit: 'Lô', unitPriceVnd: null, vatPercent: null, quantityFactor: null, quantity: '1' };
   const STARTER = { rows: 15, lines: [LINE, BLANK] };
-  it('thêm kèm starter: 201, trả đúng { rows, lines } và 5 trường mỗi hàng (đã bỏ khoảng trắng); không gửi / null => starter null; ai đọc được loại cũng thấy; nhật ký không ghi nội dung', async () => {
+  it('thêm kèm starter: 201, trả đúng { rows, lines } và 6 trường mỗi hàng (đã bỏ khoảng trắng); không gửi / null => starter null; ai đọc được loại cũng thấy; nhật ký không ghi nội dung', async () => {
     t.audit.entries.length = 0;
     const b = body({ starter: { lines: [{ ...LINE, description: '  Phụ kiện mẫu ', unit: ' bộ ' }, BLANK], rows: 15 } });
     const r = await a('crmAdmin').post(T, b);
     expect(r.status).toBe(201);
     expect(r.body.data.starter).toEqual(STARTER);
     expect(Object.keys(r.body.data.starter)).toEqual(['rows', 'lines']);
-    expect(Object.keys(r.body.data.starter.lines[0])).toEqual(['description', 'unit', 'unitPriceVnd', 'vatPercent', 'quantityFactor']);
+    expect(Object.keys(r.body.data.starter.lines[0])).toEqual(['description', 'unit', 'unitPriceVnd', 'vatPercent', 'quantityFactor', 'quantity']);
     const listed = ((await a('salesA').get(T)).body.data.items as Array<{ code: string; starter: unknown }>).find((x) => x.code === b.code)!;
     expect(listed.starter).toEqual(STARTER);
     expect(t.audit.entries.map((e) => [e.action, e.changes])).toEqual([['quote.template.create', { vatMode: 'QUOTE', columnCount: 2, isActive: true, hasPricing: false, hasStarter: true }]]);

@@ -109,7 +109,7 @@ describe('Trang Tạo báo giá — bản nháp tại chỗ', () => {
     assert.equal(draftFromTemplate({ ...TPLX, defaultValidDays: 30 }, '2026-12-20').validUntil, '2027-01-19');
     assert.deepEqual([v.status, v.vatMode, v.costVisible, v.columns, v.intro, v.terms, v.lines], ['DRAFT', 'QUOTE', true, TPLX.columns, 'Kính gửi Quý khách', 'Giá chưa gồm vận chuyển', []]);
     const f = fromVersion(v);
-    assert.deepEqual([f.clientName, f.quoterName, f.quoteDate, f.validUntil, f.vatPercent], ['', '', '', '', null]);
+    assert.deepEqual([f.clientName, f.quoterName, f.quoteDate, f.validUntil, f.vatPercent], ['', '', '', '', 10]);   // VAT mặc định 10 % (Owner 07/12/2026)
   });
   it('gộp: ô người dùng để trống lấy giá trị máy chủ điền sẵn; ô đã gõ, dòng hàng và VAT giữ của người dùng', () => {
     const user = { ...fromVersion(draftFromTemplate(TPLX)), clientName: 'Anh Cường', terms: 'Thanh toán 50 %', vatPercent: 8, lines: [itemLine()] };
@@ -269,6 +269,18 @@ describe('Bảng dòng hàng kiểu bảng tính (trang Tạo báo giá)', () =>
     assert.equal(draftFromTemplate({ starter: ST }).starter, ST); assert.equal(draftFromTemplate({}).starter, null);
     assert.ok(!JSON.stringify(toSaveBody({ vatMode: 'QUOTE', vatPercent: 8, lines: [{ ...pin[0], quantity: '3' }] }, 1)).includes('pinned'), 'dấu ghim chỉ ở giao diện, không gửi máy chủ');
   });
+  it('hàng điền sẵn có số lượng sẵn (Owner 07/12: dòng Vận chuyển, Lô, SL 1): hiện số lượng; chưa có đơn giá thì vẫn coi như hàng trống, nhập đơn giá thì được lưu', () => {
+    const ST = { rows: 7, lines: [{ description: 'Phụ kiện mẫu', unit: 'm', unitPriceVnd: '12345', vatPercent: null, quantityFactor: '3.5', quantity: null }, { description: 'Vận chuyển', unit: 'Lô', unitPriceVnd: null, vatPercent: null, quantityFactor: null, quantity: '1' }] };
+    const pin = starterLines(ST);
+    assert.deepEqual(pin[1], { ...emptyLine(), description: 'Vận chuyển', unit: 'Lô', quantity: '1', pinned: true });
+    assert.equal(pin[0].quantity, '', 'hàng tự tính khối lượng không nhận số lượng sẵn');
+    const p = padLines(pin, ST.rows);
+    assert.deepEqual(p.map((l) => l.description).slice(5), ['Phụ kiện mẫu', 'Vận chuyển'], 'Vận chuyển là hàng 7, dưới Phụ kiện');
+    assert.deepEqual(insertAbovePinned(p, L({ description: 'Ống thêm' })).map((l) => l.description).slice(5), ['Ống thêm', 'Phụ kiện mẫu', 'Vận chuyển']);
+    assert.equal(isBlankLine(pin[1]), true, 'có số lượng nhưng chưa có đơn giá => không lưu, không tính');
+    assert.equal(isBlankLine({ ...pin[1], unitPriceVnd: '500.000' }), false);
+    assert.equal(isBlankLine({ ...pin[1], quantity: '' , unitPriceVnd: '500.000' }), true, 'xoá số lượng => lại là hàng trống');
+  });
   it('khi lưu: bỏ hàng trống (cả hàng trống xen giữa), giữ thứ tự; lỗi của máy chủ / kiểm tại chỗ được trả về đúng hàng đang hiện', () => {
     const lines = [L(), L({ description: 'A' }), L(), L({ description: 'B' }), L()];
     const r = stripBlank(lines);
@@ -394,6 +406,19 @@ describe('Dấu chấm hàng nghìn khi gõ số tiền; khối lượng hàng �
     assert.equal(reprice(CF, [{ ...pin, quantity: '9' }])[0].quantity, '', 'hết dòng ống => xoá khối lượng');
     const manual = { ...pin, quantityFactor: undefined, quantity: '5' };
     assert.equal(reprice(CF, [duct, manual])[1].quantity, '5');
+  });
+  it('khối lượng hàng điền sẵn sửa tay được (Owner 07/12/2026): gõ số => giữ số đã gõ, không tự tính đè; xoá trống => tự tính lại', async () => {
+    const { editQty } = await import('../src/features/quotes/quotePricing.js');
+    const pin = SL({ rows: 6, lines: [{ description: 'Phụ kiện mẫu', unit: 'm', unitPriceVnd: '12345', vatPercent: null, quantityFactor: '3.5' }] })[0];
+    const duct = { ...emptyLine(), description: 'Ống', extra: { dk: '1000', dai: '2,5' }, quantity: '3' };
+    const typed = editQty({ ...pin, quantity: '27' }, '50');
+    assert.deepEqual([typed.quantity, typed.qtyManual], ['50', true]);
+    assert.equal(reprice(CF, [duct, typed])[1].quantity, '50', 'đã sửa tay => không tự tính đè');
+    const cleared = editQty(typed, ' ');
+    assert.equal(cleared.qtyManual, false);
+    assert.equal(reprice(CF, [duct, cleared])[1].quantity, '27', 'xoá trống => tự tính lại');
+    assert.deepEqual(editQty({ ...emptyLine(), quantity: '1' }, '2'), { ...emptyLine(), quantity: '2' }, 'dòng thường: chỉ đổi số lượng');
+    assert.ok(!JSON.stringify(toSaveBody({ vatMode: 'QUOTE', vatPercent: 8, lines: [{ ...typed, description: 'x' }] }, 1)).includes('qtyManual'), 'dấu sửa tay chỉ ở giao diện');
   });
 });
 
