@@ -86,3 +86,30 @@ describe('validateEnv — biến xác thực (B1.3.2-A)', () => {
     expect(errorOf({ TRUST_PROXY: '6' })).toContain('TRUST_PROXY');
   });
 });
+
+describe('validateEnv — biến AI (R1-3)', () => {
+  it('mặc định: adapter giả tắt, thời gian chờ 60 giây', () => {
+    const env = run();
+    expect(env.AI_FAKE_PROVIDER_ENABLED).toBe(false);
+    expect(env.AI_PROVIDER_TIMEOUT_MS).toBe(60000);
+  });
+
+  it('nhận giá trị hợp lệ', () => {
+    const env = run({ AI_FAKE_PROVIDER_ENABLED: 'true', AI_PROVIDER_TIMEOUT_MS: '15000' });
+    expect(env.AI_FAKE_PROVIDER_ENABLED).toBe(true);
+    expect(env.AI_PROVIDER_TIMEOUT_MS).toBe(15000);
+  });
+
+  it('production không được bật adapter giả', () => {
+    const prod = { NODE_ENV: 'production', CORS_ORIGINS: 'https://crm.example.test' };
+    expect(errorOf({ ...prod, AI_FAKE_PROVIDER_ENABLED: 'true' })).toContain('AI_FAKE_PROVIDER_ENABLED');
+    expect(run({ ...prod, AI_FAKE_PROVIDER_ENABLED: 'false' }).AI_FAKE_PROVIDER_ENABLED).toBe(false);
+  });
+
+  it('từ chối giá trị sai', () => {
+    expect(errorOf({ AI_FAKE_PROVIDER_ENABLED: 'yes' })).toContain('AI_FAKE_PROVIDER_ENABLED phải là true hoặc false');
+    expect(errorOf({ AI_PROVIDER_TIMEOUT_MS: '500' })).toContain('AI_PROVIDER_TIMEOUT_MS');
+    expect(errorOf({ AI_PROVIDER_TIMEOUT_MS: '999999' })).toContain('AI_PROVIDER_TIMEOUT_MS');
+    expect(errorOf({ AI_PROVIDER_TIMEOUT_MS: 'abc' })).toContain('AI_PROVIDER_TIMEOUT_MS');
+  });
+});
