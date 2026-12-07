@@ -44,6 +44,14 @@ const fromOppErrors = (fe) => { const out = {}; for (const [k, v] of Object.entr
 //   { ok: false, stage: 'opportunity' | 'quote', error, fieldErrors, createdOpportunity }
 // stage 'quote' kèm createdOpportunity != null nghĩa là cơ hội ĐÃ được tạo: người gọi phải chuyển đích sang cơ hội đó trước khi thử lại
 // để không sinh cơ hội thứ hai.
+// Lỗi mà KHÔNG biết máy chủ đã ghi hay chưa (mất kết nối, 5xx, trả lời hỏng) — khác lỗi bị máy chủ từ chối rõ ràng (4xx). PR277-R1-BIZ-02.
+export const unknownOutcome = (e) => !!e && (e.retryable === true || ['network', 'server', 'http', 'malformed'].includes(e.kind));
+// Gộp tiến độ lưu một lần: tiến độ chỉ tăng — kết quả trả về chậm / trùng không bao giờ xoá khách, cơ hội, báo giá đã tạo. PR277-R1-BIZ-01.
+export function mergeProgress(prev, next) {
+  const out = { ...(prev || {}), ...(next || {}) };
+  for (const k of ['createdCustomer', 'createdOpportunity', 'quote', 'contactWarning']) if (prev && prev[k] && !(next && next[k])) out[k] = prev[k];
+  return out;
+}
 export async function runQuickCreate(ctl, form) {
   const meta = ctl.opps.getState().meta.data;
   const fieldErrors = validateQuick(form, meta);
@@ -52,12 +60,12 @@ export async function runQuickCreate(ctl, form) {
   if (form.target === NEW_OPPORTUNITY) {
     const o = await ctl.opps.create(oppForm(form));
     if (o.duplicate) return { ok: false, duplicate: true };
-    if (!o.ok) return { ok: false, stage: 'opportunity', error: o.invalid ? null : o.error || null, fieldErrors: fromOppErrors(o.fieldErrors), createdOpportunity: null };
+    if (!o.ok) return { ok: false, stage: 'opportunity', error: o.invalid ? null : o.error || null, fieldErrors: fromOppErrors(o.fieldErrors), createdOpportunity: null, unknown: unknownOutcome(o.error) };
     created = o.data; oppId = o.data.id;
   }
   const q = await ctl.quotes.create(oppId, { templateId: form.templateId, itemName: t(form.itemName) });
   if (q.duplicate) return created ? { ok: false, stage: 'quote', error: null, fieldErrors: {}, createdOpportunity: created } : { ok: false, duplicate: true };
-  if (!q.ok) return { ok: false, stage: 'quote', error: q.invalid ? null : q.error || null, fieldErrors: q.fieldErrors || {}, createdOpportunity: created };
+  if (!q.ok) return { ok: false, stage: 'quote', error: q.invalid ? null : q.error || null, fieldErrors: q.fieldErrors || {}, createdOpportunity: created, unknown: unknownOutcome(q.error) };
   return { ok: true, data: q.data, createdOpportunity: created };
 }
 
@@ -93,6 +101,8 @@ const sameForm = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export async function runQuickSave(ctl, quick, draft, progress = {}) {
   const meta = ctl.opps.getState().meta.data;
   let prog = { ...progress };
+  // Bước tạo trước đó không rõ kết quả: KHÔNG tự thử lại (có thể đã tạo trùng); chờ người dùng kiểm tra và xác nhận (trang xoá cờ uncertain). PR277-R1-BIZ-02.
+  if (prog.uncertain) return { ok: false, uncertain: prog.uncertain, progress: prog };
   if (!prog.quote) {
     const target = prog.createdOpportunity ? prog.createdOpportunity.id : quick.target;
     const fieldErrors = { ...validateQuick({ ...quick, target }, meta), ...validateDraft(draft) };
@@ -102,14 +112,16 @@ export async function runQuickSave(ctl, quick, draft, progress = {}) {
       const nc = quick.newCustomer;
       const c = await ctl.customers.create({ name: t(nc.name), contactName: t(nc.contactName), phone: t(nc.phone), email: t(nc.email), address: t(nc.address) });
       if (c.duplicate) return { ok: false, duplicate: true, progress: prog };
+      if (!c.ok && unknownOutcome(c.error)) return { ok: false, stage: 'customer', unknown: true, error: c.error || null, fieldErrors: {}, progress: { ...prog, uncertain: 'customer' } };
       if (!c.ok) { const fe = {}; for (const [k, v] of Object.entries(c.fieldErrors || {})) fe[k === 'name' ? 'newCustomerName' : k === 'phone' ? 'newCustomerPhone' : k] = v; return { ok: false, stage: 'customer', error: c.error || null, fieldErrors: fe, progress: prog }; }
       prog = { ...prog, createdCustomer: c.customer };
+      if (c.contactError) prog = { ...prog, contactWarning: (c.contactError && c.contactError.message) || 'Chưa lưu được người liên hệ.' };   // PR277-R1-BIZ-03: khách đã lưu, người liên hệ chưa
     }
     const customerId = prog.createdCustomer ? prog.createdCustomer.id : quick.customerId;
     const r = await runQuickCreate(ctl, { ...quick, newCustomer: null, customerId, target });
     if (r.duplicate) return { ok: false, duplicate: true, progress: prog };
     if (r.createdOpportunity) prog = { ...prog, createdOpportunity: r.createdOpportunity };
-    if (!r.ok) return { ok: false, stage: r.stage, error: r.error, fieldErrors: r.fieldErrors || {}, progress: prog };
+    if (!r.ok) return { ok: false, stage: r.stage, error: r.error, fieldErrors: r.fieldErrors || {}, unknown: r.unknown || undefined, progress: r.unknown ? { ...prog, uncertain: r.stage } : prog };
     prog = { ...prog, quote: r.data };
   } else {
     const fieldErrors = validateDraft(draft);

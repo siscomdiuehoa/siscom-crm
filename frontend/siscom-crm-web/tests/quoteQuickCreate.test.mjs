@@ -90,7 +90,7 @@ describe('Tạo báo giá một bước — điều phối', () => {
 });
 
 // ───── Trang "Tạo báo giá" (#/quotes/new): soạn ngay trên một trang, lưu một lần ─────
-import { draftFromTemplate, mergeDraft, runQuickSave } from '../src/features/quotes/quoteQuickCreate.js';
+import { draftFromTemplate, mergeDraft, runQuickSave, mergeProgress } from '../src/features/quotes/quoteQuickCreate.js';
 import { fromVersion, emptyLine } from '../src/features/quotes/quotesModel.js';
 
 const TPLX = { id: 'tpl1', name: 'Ống gió vải', title: 'BẢNG BÁO GIÁ', intro: 'Kính gửi Quý khách', defaultTerms: 'Giá chưa gồm vận chuyển', defaultValidDays: 15, defaultVat: 8, vatMode: 'QUOTE', columns: [{ key: 'dk', label: 'Đường kính', unit: 'mm' }] };
@@ -273,5 +273,80 @@ describe('Bảng dòng hàng kiểu bảng tính (trang Tạo báo giá)', () =>
     const ex = pasteGrid([L()], 0, keys, [[' Ống ', '300']]);
     assert.deepEqual([ex[0].description, ex[0].extra.dk], ['Ống', '300']);
     assert.equal(lines[0].unit, '', 'không sửa mảng gốc');
+  });
+});
+
+// ───── PR277-R1 (ChatGPT, 07/12/2026) ─────
+describe('PR277-R1 — tạo khách / cơ hội / báo giá: giữ tiến độ, không tự thử lại mù quáng, cảnh báo người liên hệ', () => {
+  const NC = { name: 'Công ty TNHH Mới', contactName: 'Anh Dũng', phone: '0911 222 333' };
+  const quickNew = (over = {}) => ({ ...EMPTY_QUICK, newCustomer: NC, templateId: 'tpl1', itemName: 'Quạt hút', target: NEW_OPPORTUNITY, typeId: 't-supply', ...over });
+  const CUST = { ok: true, customer: { id: 'c-new', code: 'KH-00099', name: 'Công ty TNHH Mới' } };
+  const blank = () => fromVersion(draftFromTemplate(TPLX));
+  const fk = ({ customer = CUST, opp, quote } = {}) => {
+    const f = fakes({ quote: quote || { ok: true, data: { id: 'q1', code: 'BG-0007', version: 1, opportunity: { id: 'o-new' }, versions: [] } } });
+    f.customers = { create: async (nc) => { f.calls.push(['customer', nc]); return customer; } };
+    if (opp) f.opps.create = async (x) => { f.calls.push(['opp', x]); return opp; };
+    return f;
+  };
+  const NET = { ok: false, error: { kind: 'network', title: 'Lỗi kết nối', message: 'x' }, fieldErrors: {} };
+  const DEFINITE = { ok: false, error: { kind: 'validation', title: 'Sai', message: 'x' }, fieldErrors: {} };
+
+  it('BIZ-01: báo trùng (đang lưu dở) ở bước cơ hội KHÔNG làm mất khách vừa tạo — gộp tiến độ không bao giờ bỏ phần đã có', async () => {
+    const f = fk({ opp: { ok: false, duplicate: true } });
+    const r = await runQuickSave(f, quickNew(), blank(), {});
+    assert.equal(r.duplicate, true); assert.equal(r.progress.createdCustomer.id, 'c-new', 'kết quả trùng vẫn mang khách đã tạo');
+    const merged = mergeProgress({}, r.progress); assert.equal(merged.createdCustomer.id, 'c-new');
+    const keep = mergeProgress({ createdCustomer: { id: 'c-new' }, createdOpportunity: { id: 'o-1' } }, { createdCustomer: { id: 'c-new' } });
+    assert.equal(keep.createdOpportunity.id, 'o-1', 'lần trả về cũ hơn không xoá cơ hội đã có');
+    assert.deepEqual(mergeProgress({ a: 1 }, undefined), { a: 1 });
+  });
+
+  it('BIZ-02: mất kết nối khi tạo khách => không rõ máy chủ đã lưu chưa: dừng, đánh dấu uncertain, KHÔNG tự tạo lại', async () => {
+    const f = fk({ customer: NET });
+    const r = await runQuickSave(f, quickNew(), blank(), {});
+    assert.equal(r.stage, 'customer'); assert.equal(r.unknown, true); assert.equal(r.progress.uncertain, 'customer');
+    const g = fk(); const r2 = await runQuickSave(g, quickNew(), blank(), r.progress);
+    assert.deepEqual(g.calls, [], 'chưa xác nhận => không gọi máy chủ'); assert.equal(r2.uncertain, 'customer'); assert.equal(r2.ok, false);
+    const h = fk(); const r3 = await runQuickSave(h, quickNew(), blank(), { ...r.progress, uncertain: null });
+    assert.deepEqual(h.calls.map((c) => c[0]), ['customer', 'opp', 'quote']); assert.equal(r3.ok, true);
+  });
+  it('BIZ-02: mất kết nối khi tạo cơ hội / báo giá => giữ khách + cơ hội đã có, chặn thử lại tới khi người dùng xác nhận', async () => {
+    const f = fk({ opp: NET });
+    const r = await runQuickSave(f, quickNew(), blank(), {});
+    assert.deepEqual([r.stage, r.unknown, r.progress.uncertain, r.progress.createdCustomer.id], ['opportunity', true, 'opportunity', 'c-new']);
+    const g = fk({ quote: NET.ok === false ? { ...NET } : NET }); g.opps.create = async (x) => { g.calls.push(['opp', x]); return { ok: true, data: { id: 'o-9', code: 'CH-0009' } }; };
+    const r2 = await runQuickSave(g, quickNew(), blank(), { createdCustomer: CUST.customer });
+    assert.deepEqual([r2.stage, r2.unknown, r2.progress.uncertain, r2.progress.createdOpportunity.id], ['quote', true, 'quote', 'o-9']);
+    const h = fk(); const r3 = await runQuickSave(h, quickNew(), blank(), r2.progress);
+    assert.deepEqual(h.calls, [], 'cơ hội đã tạo, báo giá chưa rõ: chưa xác nhận thì không gọi');
+    assert.equal(r3.uncertain, 'quote');
+  });
+  it('BIZ-02: lỗi RÕ RÀNG (máy chủ từ chối) không phải mất kết nối => không đánh dấu uncertain, thử lại bình thường', async () => {
+    const f = fk({ customer: DEFINITE }); const r = await runQuickSave(f, quickNew(), blank(), {});
+    assert.equal(r.unknown, undefined); assert.equal(r.progress.uncertain, undefined);
+  });
+
+  it('BIZ-03: người liên hệ lưu lỗi khi khách đã tạo => vẫn đi tiếp, tiến độ mang cảnh báo; không tạo lại khách', async () => {
+    const f = fk({ customer: { ...CUST, contactError: { message: 'Không lưu được người liên hệ' } } });
+    const r = await runQuickSave(f, quickNew(), blank(), {});
+    assert.equal(r.ok, true); assert.equal(r.progress.contactWarning, 'Không lưu được người liên hệ');
+    assert.equal(f.calls.filter((c) => c[0] === 'customer').length, 1);
+  });
+  it('BIZ-03: cảnh báo người liên hệ còn giữ khi bước sau lỗi, và lần bấm lại không tạo khách thứ hai', async () => {
+    const f = fk({ customer: { ...CUST, contactError: { message: 'M' } }, opp: DEFINITE });
+    const r = await runQuickSave(f, quickNew(), blank(), {});
+    assert.equal(r.progress.contactWarning, 'M'); assert.equal(r.stage, 'opportunity');
+    const g = fk(); const r2 = await runQuickSave(g, quickNew(), blank(), r.progress);
+    assert.deepEqual(g.calls.map((c) => c[0]), ['opp', 'quote']); assert.equal(r2.progress.contactWarning, 'M');
+  });
+
+  it('FE-01: dán TSV từ Excel — ô có tab, xuống dòng, dấu ngoặc kép (Excel bọc ô trong "…" và nhân đôi dấu ")', () => {
+    assert.deepEqual(parseGrid('A\t"x\ty"\t3\r\nB\t"dòng 1\ndòng 2"\t4\r\n'), [['A', 'x\ty', '3'], ['B', 'dòng 1\ndòng 2', '4']]);
+    assert.deepEqual(parseGrid('"Ống ""D400"""\tm\r\n"c,d"\tcái'), [['Ống "D400"', 'm'], ['c,d', 'cái']]);
+    assert.deepEqual(parseGrid('a\t\t"b"'), [['a', '', 'b']], 'ô rỗng giữa hai tab vẫn là một ô');
+    assert.deepEqual(parseGrid('"một ô\nhai dòng"'), [['một ô\nhai dòng']], 'một ô bọc ngoặc kép: bỏ ngoặc, giữ xuống dòng');
+    assert.equal(parseGrid('Ống gió'), null); assert.equal(parseGrid('a\r\n'), null);
+    assert.deepEqual(parseGrid('abc"def\tg'), [['abc"def', 'g']], 'dấu " giữa ô không bọc => giữ nguyên');
+    assert.deepEqual(parseGrid('A\tB\n\n'), [['A', 'B']], 'bỏ dòng trống cuối');
   });
 });

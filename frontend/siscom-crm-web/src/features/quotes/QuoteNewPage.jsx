@@ -8,7 +8,7 @@ import { scopeOfUi } from '../opportunities/OpportunityActions.jsx';
 import { QuoteEditor } from './QuoteEditor.jsx';
 import { quoteCan } from './QuotesTab.jsx';
 import { SHEET_ROWS } from './quoteSheet.js';
-import { EMPTY_QUICK, NEW_OPPORTUNITY, clientPrefill, draftFromTemplate, eligibleOpportunities, runQuickSave, takeCustomerPreset } from './quoteQuickCreate.js';
+import { EMPTY_QUICK, NEW_OPPORTUNITY, clientPrefill, draftFromTemplate, eligibleOpportunities, mergeProgress, runQuickSave, takeCustomerPreset } from './quoteQuickCreate.js';
 
 // Báo giá — trang "Tạo báo giá" (#/quotes/new; docs/QUOTES_DESIGN.md mục 27): MỘT trang để lập báo giá từ đầu — chọn khách, loại báo giá, hạng mục,
 // rồi nhập ngay thông tin khách, dòng hàng, điều khoản và lưu một lần. Không có hộp thoại. Báo giá vẫn luôn thuộc một cơ hội: khách đang có cơ hội mở
@@ -95,7 +95,7 @@ export function QuoteNewPage({ ui }) {
     const r = await ui.customerApi.submit({ name: nc.name, phone: nc.phone, email: nc.email, address: nc.address }, nc.contactName);
     if (r.duplicate) return r;
     if (!r.ok) return { ok: false, error: r.error, fieldErrors: r.error && r.error.field ? { [r.error.field]: r.error.message } : {} };
-    return { ok: true, customer: { id: r.customer.id, code: r.customer.code, name: r.customer.name } };
+    return { ok: true, customer: { id: r.customer.id, code: r.customer.code, name: r.customer.name }, contactError: r.contactError || null };
   } };
   const template = tpl.items.find((x) => x.id === f.templateId) || null;
   // Bản nháp tại chỗ theo loại đang chọn (đổi loại => dựng lại vì cột riêng và cách tính VAT khác nhau).
@@ -109,8 +109,12 @@ export function QuoteNewPage({ ui }) {
     // Khách mới: thông tin lấy từ CHÍNH các ô của khối "Khách hàng" (Công ty = tên khách, Khách hàng / Client = người liên hệ chính).
     const nc = newCust ? { name: form.clientCompany, contactName: form.clientName, phone: form.clientPhone, email: form.clientEmail, address: form.clientAddress } : null;
     try { r = await runQuickSave({ opps, quotes, customers }, { ...f, customerId: custId, newCustomer: nc }, form, progress); } finally { setRunning(false); }
+    // PR277-R1-BIZ-01: kể cả khi nhận "đang lưu dở" (duplicate) vẫn phải giữ khách / cơ hội / báo giá đã tạo; tiến độ chỉ tăng.
+    setProgress((p) => mergeProgress(p, r.progress));
     if (r.duplicate) return r;
-    setProgress(r.progress || {});
+    // PR277-R1-BIZ-02: lần lưu trước không rõ kết quả => không gọi máy chủ; người dùng kiểm tra rồi xác nhận ở khung "Tình trạng lưu".
+    if (r.uncertain) return { ...r, error: { title: 'Chưa rõ kết quả lần lưu trước', message: 'Hệ thống không tự lưu lại để tránh tạo trùng. Kiểm tra rồi bấm "Tôi đã kiểm tra, cho phép lưu lại" ở khung Tình trạng lưu.' } };
+    if (r.progress && r.progress.contactWarning && !progress.contactWarning) ui.toast({ tone: 'warning', title: 'Đã lưu khách hàng, chưa lưu người liên hệ', message: r.progress.contactWarning });
     if (r.ok) {
       // Người dùng sửa chức vụ / điện thoại / email người báo giá => ghi lại làm mặc định cá nhân cho các báo giá sau (ô để trống = giữ mặc định cũ).
       // Ghi không được thì báo giá vẫn đã lưu xong: chỉ nhắc, không chặn.
@@ -142,8 +146,18 @@ export function QuoteNewPage({ ui }) {
   const head = (
     <>
       <div><Button variant="ghost" size="sm" icon="arrow-left" onClick={() => ui.navigate('/quotes')}>Danh sách báo giá</Button></div>
-      {progress.quote || made || progress.createdCustomer || tpl.status === 'error' ? (
+      {progress.quote || made || progress.createdCustomer || progress.uncertain || tpl.status === 'error' ? (
       <section className="sg-card sg-glass" style={card(ui)} aria-label="Tình trạng lưu">
+        {progress.uncertain ? (
+          <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--warning-text)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ flex: 1, minWidth: 0 }}>{'Chưa rõ máy chủ đã lưu ' + (progress.uncertain === 'customer' ? 'khách hàng' : progress.uncertain === 'opportunity' ? 'cơ hội' : 'báo giá') + ' hay chưa (mất kết nối). Hệ thống không tự lưu lại để tránh tạo trùng. Hãy mở danh sách để kiểm tra; nếu chưa có thì bấm "Tôi đã kiểm tra, cho phép lưu lại" rồi bấm "Lưu báo giá".'}</span>
+            <a href={progress.uncertain === 'customer' ? '#/customers' : progress.uncertain === 'opportunity' ? '#/pipeline' : '#/quotes'} target="_blank" rel="noopener noreferrer" style={{ font: 'var(--type-sm)' }}>Mở danh sách (tab mới)</a>
+            <Button size="sm" variant="ghost" onClick={() => setProgress((p) => ({ ...p, uncertain: null }))}>Tôi đã kiểm tra, cho phép lưu lại</Button>
+          </div>
+        ) : null}
+        {progress.contactWarning ? (
+          <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--warning-text)' }}>{'Khách hàng ' + (progress.createdCustomer ? progress.createdCustomer.code + ' ' : '') + 'đã lưu nhưng chưa lưu được người liên hệ: ' + progress.contactWarning + ' Báo giá vẫn lưu được; thêm người liên hệ sau ở Quản lý khách hàng — không cần tạo lại khách.'}</div>
+        ) : null}
         {progress.quote ? (
           <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--warning-text)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <span style={{ flex: 1, minWidth: 0 }}>{'Đã tạo báo giá ' + progress.quote.code + ' nhưng chưa lưu được nội dung. Sửa ô được đánh dấu rồi bấm "Lưu báo giá" lần nữa — hệ thống không tạo thêm báo giá.'}</span>
