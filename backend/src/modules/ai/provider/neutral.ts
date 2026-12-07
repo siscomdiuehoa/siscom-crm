@@ -7,11 +7,15 @@ import { randomUUID } from 'node:crypto';
 // Tăng số này khi đổi hình dạng nội dung đã lưu; dữ liệu cũ đọc theo phiên bản ghi kèm.
 export const NEUTRAL_CONTENT_VERSION = 1;
 
+// Giá trị JSON thuần: ghi vào cột jsonb rồi đọc ra phải y nguyên (PR280-R1-DB-01).
+export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+export type JsonObject = { [key: string]: JsonValue };
+
 export type NeutralRole = 'user' | 'assistant' | 'tool';
 
 export type NeutralPart =
   | { type: 'text'; text: string }
-  | { type: 'tool_call'; id: string; name: string; input: Record<string, unknown> }
+  | { type: 'tool_call'; id: string; name: string; input: JsonObject }
   | { type: 'tool_result'; toolCallId: string; output: string; isError?: boolean };
 
 export interface NeutralMessage {
@@ -22,7 +26,7 @@ export interface NeutralMessage {
 export interface NeutralTool {
   name: string;
   description: string;
-  inputSchema: Record<string, unknown>;
+  inputSchema: JsonObject;
 }
 
 export interface NeutralRequest {
@@ -38,7 +42,7 @@ export interface NeutralRequest {
 export interface NeutralToolCall {
   id: string;
   name: string;
-  input: Record<string, unknown>;
+  input: JsonObject;
 }
 
 export type NeutralFinishReason = 'stop' | 'tool_calls' | 'max_tokens' | 'refused';
@@ -52,149 +56,291 @@ export interface NeutralResponse {
   providerRequestId: string | null;
 }
 
+// ───── Hợp đồng lỗi an toàn (PR280-R1-SEC-01) ─────
+// Một lỗi kiểm định dạng chỉ gồm MÃ thuộc danh sách đóng và ĐƯỜNG DẪN ghép từ tên trường cố định của định dạng cùng chỉ số.
+// Không có chuỗi nào lấy từ dữ liệu được kiểm — kể cả tên trường lạ, giá trị sai, hay số lượng trường lạ — vì bất kỳ
+// phần nào trong đó cũng có thể là dữ liệu khách hàng.
+export const NEUTRAL_ISSUE_CODES = [
+  'NOT_OBJECT',
+  'NOT_LIST',
+  'EMPTY',
+  'UNKNOWN_FIELD',
+  'REQUIRED',
+  'BAD_TYPE',
+  'OUT_OF_RANGE',
+  'BAD_ROLE',
+  'BAD_PART_TYPE',
+  'PART_NOT_ALLOWED_FOR_ROLE',
+  'BAD_TOOL_CALL_ID',
+  'BAD_TOOL_NAME',
+  'DUPLICATE',
+  'NOT_JSON',
+  'UNMATCHED_TOOL_RESULT',
+  'TOOL_CALLS_PENDING',
+  'BAD_TURN_ORDER',
+  'TOOL_NOT_OFFERED',
+  'BAD_FINISH_REASON',
+  'FINISH_REASON_MISMATCH',
+  'BAD_PROVIDER_KEY',
+] as const;
+export type NeutralIssueCode = (typeof NEUTRAL_ISSUE_CODES)[number];
+
+export interface NeutralIssue {
+  path: string;
+  code: NeutralIssueCode;
+}
+
+const ISSUE_PATH = /^[a-zA-Z]+(?:\[\d+\]|\.[a-zA-Z]+)*$/;
+const MAX_ISSUES = 50;
+
+// Lọc một danh sách lỗi không rõ nguồn gốc về đúng hợp đồng: dựng đối tượng mới, chỉ giữ mã trong danh sách và đường dẫn đúng mẫu.
+export function sanitizeIssues(raw: unknown): NeutralIssue[] {
+  if (!Array.isArray(raw)) return [];
+  const out: NeutralIssue[] = [];
+  for (const item of raw) {
+    if (out.length >= MAX_ISSUES) break;
+    if (typeof item !== 'object' || item === null) continue;
+    const { path, code } = item as { path?: unknown; code?: unknown };
+    if (typeof path !== 'string' || path.length > 120 || !ISSUE_PATH.test(path)) continue;
+    if (typeof code !== 'string' || !(NEUTRAL_ISSUE_CODES as readonly string[]).includes(code)) continue;
+    out.push({ path, code: code as NeutralIssueCode });
+  }
+  return out;
+}
+
 // Mã lời gọi công cụ do SISCOM sinh. Mã của nhà cung cấp chỉ sống trong adapter, trong một lần gọi.
 const TOOL_CALL_ID = /^tc_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
-const FINISH_REASONS: NeutralFinishReason[] = ['stop', 'tool_calls', 'max_tokens', 'refused'];
 const MAX_OUTPUT_TOKENS_LIMIT = 200_000;
+const MAX_JSON_DEPTH = 64;
 
 export const newToolCallId = (): string => `tc_${randomUUID()}`;
 export const isSiscomToolCallId = (v: unknown): v is string => typeof v === 'string' && TOOL_CALL_ID.test(v);
 
+// Các bảng tra dùng Map / mảng, KHÔNG dùng toán tử `in` hay chỉ số trên đối tượng thường: chuỗi như "constructor",
+// "toString", "__proto__" là thuộc tính kế thừa của mọi đối tượng và sẽ lọt qua phép kiểm đó (PR280-R1-API-01).
+const ROLES: readonly NeutralRole[] = ['user', 'assistant', 'tool'];
+const PART_TYPES: readonly NeutralPart['type'][] = ['text', 'tool_call', 'tool_result'];
+const FINISH_REASONS: readonly NeutralFinishReason[] = ['stop', 'tool_calls', 'max_tokens', 'refused'];
+const PART_KEYS = new Map<NeutralPart['type'], readonly string[]>([
+  ['text', ['type', 'text']],
+  ['tool_call', ['type', 'id', 'name', 'input']],
+  ['tool_result', ['type', 'toolCallId', 'output', 'isError']],
+]);
+const PARTS_OF_ROLE = new Map<NeutralRole, readonly NeutralPart['type'][]>([
+  ['user', ['text']],
+  ['assistant', ['text', 'tool_call']],
+  ['tool', ['tool_result']],
+]);
+
+const asRole = (v: unknown): NeutralRole | null => (typeof v === 'string' && (ROLES as readonly string[]).includes(v) ? (v as NeutralRole) : null);
+const asPartType = (v: unknown): NeutralPart['type'] | null => (typeof v === 'string' && (PART_TYPES as readonly string[]).includes(v) ? (v as NeutralPart['type']) : null);
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNonNegInt = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
-// Chỉ nêu TÊN trường lạ, không bao giờ nêu giá trị (giá trị có thể là dữ liệu khách hàng).
-const unknownKeys = (obj: Record<string, unknown>, allowed: string[], where: string, errors: string[]): void => {
-  for (const k of Object.keys(obj)) if (!allowed.includes(k)) errors.push(`${where}: trường không thuộc định dạng trung lập: ${k}`);
-};
+// JSON thuần, kiểm đệ quy: chỉ null, boolean, số hữu hạn (không phải -0), chuỗi, mảng đặc, đối tượng thường.
+// Từ chối mọi thứ JSON.stringify sẽ làm mất hoặc biến đổi: undefined, hàm, symbol, bigint, NaN, Infinity, Date, Map, Set,
+// Buffer, thực thể của lớp, toJSON, getter, khoá symbol, mảng thưa, vòng lặp tham chiếu, lồng quá sâu.
+export function isJsonValue(value: unknown): value is JsonValue {
+  const seen = new Set<object>();
+  const walk = (v: unknown, depth: number): boolean => {
+    if (v === null || typeof v === 'string' || typeof v === 'boolean') return true;
+    if (typeof v === 'number') return Number.isFinite(v) && !Object.is(v, -0);
+    if (typeof v !== 'object') return false;
+    if (depth >= MAX_JSON_DEPTH || seen.has(v)) return false;
 
-const PART_KEYS: Record<NeutralPart['type'], string[]> = {
-  text: ['type', 'text'],
-  tool_call: ['type', 'id', 'name', 'input'],
-  tool_result: ['type', 'toolCallId', 'output', 'isError'],
-};
-const PARTS_OF_ROLE: Record<NeutralRole, NeutralPart['type'][]> = {
-  user: ['text'],
-  assistant: ['text', 'tool_call'],
-  tool: ['tool_result'],
-};
+    const proto = Object.getPrototypeOf(v) as unknown;
+    const isArray = Array.isArray(v);
+    if (isArray ? proto !== Array.prototype : proto !== Object.prototype && proto !== null) return false;
+    if (Object.getOwnPropertySymbols(v).length > 0) return false;
 
-// Trả về danh sách lỗi (rỗng = hợp lệ). Thông báo không chứa nội dung tin nhắn.
-export function validateNeutralMessages(messages: unknown): string[] {
-  const errors: string[] = [];
-  if (!Array.isArray(messages) || messages.length === 0) return ['messages: phải là danh sách có ít nhất một tin nhắn'];
+    const descriptors = Object.getOwnPropertyDescriptors(v) as Record<string, PropertyDescriptor>;
+    const keys = Object.keys(descriptors).filter((k) => !(isArray && k === 'length'));
+    if (isArray && keys.length !== (v as unknown[]).length) return false;
 
-  const called = new Set<string>();
-  const answered = new Set<string>();
-
-  messages.forEach((m, i) => {
-    const at = `messages[${i}]`;
-    if (!isObject(m)) { errors.push(`${at}: phải là đối tượng`); return; }
-    unknownKeys(m, ['role', 'parts'], at, errors);
-    const role = m.role as NeutralRole;
-    if (!(role in PARTS_OF_ROLE)) { errors.push(`${at}: vai không hợp lệ`); return; }
-    if (!Array.isArray(m.parts) || m.parts.length === 0) { errors.push(`${at}: phải có ít nhất một phần nội dung`); return; }
-
-    m.parts.forEach((p: unknown, j: number) => {
-      const pat = `${at}.parts[${j}]`;
-      if (!isObject(p)) { errors.push(`${pat}: phải là đối tượng`); return; }
-      const type = p.type as NeutralPart['type'];
-      if (!(type in PART_KEYS)) { errors.push(`${pat}: loại phần không hợp lệ`); return; }
-      unknownKeys(p, PART_KEYS[type], pat, errors);
-      if (!PARTS_OF_ROLE[role].includes(type)) { errors.push(`${pat}: loại phần "${type}" không dùng được cho vai "${role}"`); return; }
-
-      if (type === 'text') {
-        if (typeof p.text !== 'string') errors.push(`${pat}: text phải là chuỗi`);
-      } else if (type === 'tool_call') {
-        if (!isSiscomToolCallId(p.id)) errors.push(`${pat}: mã lời gọi công cụ phải do SISCOM sinh`);
-        else if (called.has(p.id)) errors.push(`${pat}: mã lời gọi công cụ bị trùng`);
-        else called.add(p.id);
-        if (typeof p.name !== 'string' || !TOOL_NAME.test(p.name)) errors.push(`${pat}: tên công cụ sai mẫu`);
-        if (!isObject(p.input)) errors.push(`${pat}: input phải là đối tượng`);
-      } else {
-        if (typeof p.toolCallId !== 'string' || !called.has(p.toolCallId)) errors.push(`${pat}: kết quả không ứng với lời gọi công cụ nào trước đó`);
-        else if (answered.has(p.toolCallId)) errors.push(`${pat}: lời gọi công cụ đã có kết quả`);
-        else answered.add(p.toolCallId);
-        if (typeof p.output !== 'string') errors.push(`${pat}: output phải là chuỗi`);
-        if (p.isError !== undefined && typeof p.isError !== 'boolean') errors.push(`${pat}: isError phải là true hoặc false`);
-      }
-    });
-  });
-  return errors;
+    seen.add(v);
+    for (const k of keys) {
+      const d = descriptors[k];
+      if (!d.enumerable || d.get || d.set) return false;
+      if (isArray && String(Number(k)) !== k) return false;
+      if (!isArray && k === 'toJSON') return false;
+      if (!walk(d.value, depth + 1)) return false;
+    }
+    seen.delete(v);
+    return true;
+  };
+  try {
+    return walk(value, 0);
+  } catch {
+    return false;
+  }
 }
 
-export function validateNeutralRequest(req: unknown): string[] {
-  if (!isObject(req)) return ['yêu cầu phải là đối tượng'];
-  const errors: string[] = [];
-  unknownKeys(req, ['model', 'system', 'messages', 'tools', 'maxOutputTokens', 'temperature', 'requestId'], 'yêu cầu', errors);
+const isJsonObject = (v: unknown): v is JsonObject => isObject(v) && isJsonValue(v);
 
-  if (typeof req.model !== 'string' || !req.model.trim()) errors.push('model: bắt buộc');
-  if (typeof req.requestId !== 'string' || !req.requestId.trim()) errors.push('requestId: bắt buộc');
-  if (typeof req.system !== 'string') errors.push('system: phải là chuỗi');
-  const max = req.maxOutputTokens;
-  if (typeof max !== 'number' || !Number.isInteger(max) || max < 1 || max > MAX_OUTPUT_TOKENS_LIMIT) errors.push(`maxOutputTokens: phải là số nguyên từ 1 đến ${MAX_OUTPUT_TOKENS_LIMIT}`);
-  if (req.temperature !== undefined && (typeof req.temperature !== 'number' || !(req.temperature >= 0 && req.temperature <= 2))) errors.push('temperature: phải từ 0 đến 2');
+type Issues = NeutralIssue[];
+const push = (issues: Issues, path: string, code: NeutralIssueCode): void => {
+  if (issues.length < MAX_ISSUES) issues.push({ path, code });
+};
+// Một lỗi cho mỗi đối tượng có trường lạ, bất kể có bao nhiêu trường lạ và tên chúng là gì.
+const checkKeys = (obj: Record<string, unknown>, allowed: readonly string[], path: string, issues: Issues): void => {
+  if (Object.keys(obj).some((k) => !allowed.includes(k)) || Object.getOwnPropertySymbols(obj).length > 0) push(issues, path, 'UNKNOWN_FIELD');
+};
+// Dữ liệu vào có thể là bất cứ thứ gì (kể cả getter ném lỗi): hàm kiểm không bao giờ ném, và không mang thông điệp lỗi gốc ra ngoài.
+const guarded = (path: string, fn: (issues: Issues) => void): Issues => {
+  const issues: Issues = [];
+  try {
+    fn(issues);
+  } catch {
+    return [{ path, code: 'BAD_TYPE' }];
+  }
+  return issues;
+};
 
-  if (!Array.isArray(req.tools)) {
-    errors.push('tools: phải là danh sách');
-  } else {
-    const names = new Set<string>();
-    req.tools.forEach((t: unknown, i: number) => {
-      const at = `tools[${i}]`;
-      if (!isObject(t)) { errors.push(`${at}: phải là đối tượng`); return; }
-      unknownKeys(t, ['name', 'description', 'inputSchema'], at, errors);
-      if (typeof t.name !== 'string' || !TOOL_NAME.test(t.name)) errors.push(`${at}: tên công cụ sai mẫu`);
-      else if (names.has(t.name)) errors.push(`${at}: tên công cụ bị trùng`);
-      else names.add(t.name);
-      if (typeof t.description !== 'string') errors.push(`${at}: description phải là chuỗi`);
-      if (!isObject(t.inputSchema)) errors.push(`${at}: inputSchema phải là đối tượng`);
+function checkMessages(messages: unknown, issues: Issues): NeutralRole | null {
+  if (!Array.isArray(messages)) { push(issues, 'messages', 'NOT_LIST'); return null; }
+  if (messages.length === 0) { push(issues, 'messages', 'EMPTY'); return null; }
+
+  const everCalled = new Set<string>();
+  // Lời gọi công cụ của lượt trợ lý gần nhất còn chờ kết quả (PR280-R1-API-02).
+  let pending = new Set<string>();
+  let prevRole: NeutralRole | null = null;
+
+  messages.forEach((m: unknown, i: number) => {
+    const at = `messages[${i}]`;
+    if (!isObject(m)) { push(issues, at, 'NOT_OBJECT'); return; }
+    checkKeys(m, ['role', 'parts'], at, issues);
+    const role = asRole(m.role);
+    if (!role) { push(issues, `${at}.role`, 'BAD_ROLE'); return; }
+    const parts = m.parts;
+    if (!Array.isArray(parts)) { push(issues, `${at}.parts`, 'NOT_LIST'); return; }
+    if (parts.length === 0) { push(issues, `${at}.parts`, 'EMPTY'); return; }
+
+    // Thứ tự lượt: mở đầu bằng người dùng; còn lời gọi chờ kết quả thì chỉ tin nhắn công cụ được đi tiếp;
+    // tin nhắn công cụ chỉ hợp lệ khi đang có lời gọi chờ; không có hai tin nhắn trợ lý liền nhau.
+    let acceptResults = role === 'tool';
+    if (i === 0 && role !== 'user') {
+      push(issues, at, 'BAD_TURN_ORDER');
+      acceptResults = false;
+    } else if (role === 'tool') {
+      if (pending.size === 0) { push(issues, at, 'BAD_TURN_ORDER'); acceptResults = false; }
+    } else if (pending.size > 0) {
+      push(issues, at, 'TOOL_CALLS_PENDING');
+      pending = new Set();
+    } else if (role === 'assistant' && prevRole === 'assistant') {
+      push(issues, at, 'BAD_TURN_ORDER');
+    }
+
+    const calledHere = new Set<string>();
+    parts.forEach((p: unknown, j: number) => {
+      const pat = `${at}.parts[${j}]`;
+      if (!isObject(p)) { push(issues, pat, 'NOT_OBJECT'); return; }
+      const type = asPartType(p.type);
+      if (!type) { push(issues, `${pat}.type`, 'BAD_PART_TYPE'); return; }
+      checkKeys(p, PART_KEYS.get(type) ?? [], pat, issues);
+      if (!(PARTS_OF_ROLE.get(role) ?? []).includes(type)) { push(issues, pat, 'PART_NOT_ALLOWED_FOR_ROLE'); return; }
+
+      if (type === 'text') {
+        if (typeof p.text !== 'string') push(issues, `${pat}.text`, 'BAD_TYPE');
+      } else if (type === 'tool_call') {
+        if (!isSiscomToolCallId(p.id)) push(issues, `${pat}.id`, 'BAD_TOOL_CALL_ID');
+        else if (everCalled.has(p.id)) push(issues, `${pat}.id`, 'DUPLICATE');
+        else { everCalled.add(p.id); calledHere.add(p.id); }
+        if (typeof p.name !== 'string' || !TOOL_NAME.test(p.name)) push(issues, `${pat}.name`, 'BAD_TOOL_NAME');
+        if (!isJsonObject(p.input)) push(issues, `${pat}.input`, 'NOT_JSON');
+      } else {
+        if (acceptResults) {
+          if (typeof p.toolCallId === 'string' && pending.has(p.toolCallId)) pending.delete(p.toolCallId);
+          else push(issues, `${pat}.toolCallId`, 'UNMATCHED_TOOL_RESULT');
+        }
+        if (typeof p.output !== 'string') push(issues, `${pat}.output`, 'BAD_TYPE');
+        if (p.isError !== undefined && typeof p.isError !== 'boolean') push(issues, `${pat}.isError`, 'BAD_TYPE');
+      }
     });
-  }
 
-  const msgErrors = validateNeutralMessages(req.messages);
-  errors.push(...msgErrors);
-  if (!msgErrors.length) {
-    const last = (req.messages as NeutralMessage[])[(req.messages as NeutralMessage[]).length - 1];
-    if (last.role === 'assistant') errors.push('messages: tin nhắn cuối phải là của người dùng hoặc kết quả công cụ');
-  }
-  return errors;
+    if (role === 'assistant') pending = calledHere;
+    prevRole = role;
+  });
+
+  if (pending.size > 0) push(issues, 'messages', 'TOOL_CALLS_PENDING');
+  return prevRole;
+}
+
+// Kiểm một lịch sử hội thoại đầy đủ. Trả về danh sách lỗi (rỗng = hợp lệ); không bao giờ ném.
+export function validateNeutralMessages(messages: unknown): NeutralIssue[] {
+  return guarded('messages', (issues) => { checkMessages(messages, issues); });
+}
+
+export function validateNeutralRequest(req: unknown): NeutralIssue[] {
+  return guarded('request', (issues) => {
+    if (!isObject(req)) { push(issues, 'request', 'NOT_OBJECT'); return; }
+    checkKeys(req, ['model', 'system', 'messages', 'tools', 'maxOutputTokens', 'temperature', 'requestId'], 'request', issues);
+
+    if (typeof req.model !== 'string' || !req.model.trim()) push(issues, 'model', 'REQUIRED');
+    if (typeof req.requestId !== 'string' || !req.requestId.trim()) push(issues, 'requestId', 'REQUIRED');
+    if (typeof req.system !== 'string') push(issues, 'system', 'BAD_TYPE');
+    const max = req.maxOutputTokens;
+    if (typeof max !== 'number' || !Number.isInteger(max) || max < 1 || max > MAX_OUTPUT_TOKENS_LIMIT) push(issues, 'maxOutputTokens', 'OUT_OF_RANGE');
+    const temp = req.temperature;
+    if (temp !== undefined && (typeof temp !== 'number' || !(temp >= 0 && temp <= 2))) push(issues, 'temperature', 'OUT_OF_RANGE');
+
+    if (!Array.isArray(req.tools)) {
+      push(issues, 'tools', 'NOT_LIST');
+    } else {
+      const names = new Set<string>();
+      req.tools.forEach((t: unknown, i: number) => {
+        const at = `tools[${i}]`;
+        if (!isObject(t)) { push(issues, at, 'NOT_OBJECT'); return; }
+        checkKeys(t, ['name', 'description', 'inputSchema'], at, issues);
+        if (typeof t.name !== 'string' || !TOOL_NAME.test(t.name)) push(issues, `${at}.name`, 'BAD_TOOL_NAME');
+        else if (names.has(t.name)) push(issues, `${at}.name`, 'DUPLICATE');
+        else names.add(t.name);
+        if (typeof t.description !== 'string') push(issues, `${at}.description`, 'BAD_TYPE');
+        if (!isJsonObject(t.inputSchema)) push(issues, `${at}.inputSchema`, 'NOT_JSON');
+      });
+    }
+
+    const before = issues.length;
+    const lastRole = checkMessages(req.messages, issues);
+    // Yêu cầu gửi model phải dừng ở lượt của người dùng hoặc ngay sau khi đủ kết quả công cụ.
+    if (issues.length === before && lastRole === 'assistant') push(issues, 'messages', 'BAD_TURN_ORDER');
+  });
 }
 
 // Kiểm câu trả lời của adapter so với yêu cầu đã gửi: adapter không được trả công cụ ngoài danh sách đã đưa.
-export function validateNeutralResponse(res: unknown, req: NeutralRequest): string[] {
-  if (!isObject(res)) return ['câu trả lời phải là đối tượng'];
-  const errors: string[] = [];
-  unknownKeys(res, ['text', 'toolCalls', 'finishReason', 'usage', 'providerRequestId'], 'câu trả lời', errors);
+export function validateNeutralResponse(res: unknown, req: NeutralRequest): NeutralIssue[] {
+  return guarded('response', (issues) => {
+    if (!isObject(res)) { push(issues, 'response', 'NOT_OBJECT'); return; }
+    checkKeys(res, ['text', 'toolCalls', 'finishReason', 'usage', 'providerRequestId'], 'response', issues);
 
-  if (typeof res.text !== 'string') errors.push('text: phải là chuỗi');
-  if (!FINISH_REASONS.includes(res.finishReason as NeutralFinishReason)) errors.push('finishReason: không hợp lệ');
-  if (res.providerRequestId !== null && typeof res.providerRequestId !== 'string') errors.push('providerRequestId: phải là chuỗi hoặc null');
+    if (typeof res.text !== 'string') push(issues, 'text', 'BAD_TYPE');
+    const finish = typeof res.finishReason === 'string' && (FINISH_REASONS as readonly string[]).includes(res.finishReason) ? res.finishReason : null;
+    if (!finish) push(issues, 'finishReason', 'BAD_FINISH_REASON');
+    if (res.providerRequestId !== null && typeof res.providerRequestId !== 'string') push(issues, 'providerRequestId', 'BAD_TYPE');
 
-  if (!isObject(res.usage) || !isNonNegInt(res.usage.inputTokens) || !isNonNegInt(res.usage.outputTokens)) {
-    errors.push('usage: inputTokens và outputTokens phải là số nguyên không âm');
-  } else {
-    unknownKeys(res.usage, ['inputTokens', 'outputTokens'], 'usage', errors);
-  }
+    if (!isObject(res.usage)) {
+      push(issues, 'usage', 'NOT_OBJECT');
+    } else {
+      checkKeys(res.usage, ['inputTokens', 'outputTokens'], 'usage', issues);
+      if (!isNonNegInt(res.usage.inputTokens)) push(issues, 'usage.inputTokens', 'OUT_OF_RANGE');
+      if (!isNonNegInt(res.usage.outputTokens)) push(issues, 'usage.outputTokens', 'OUT_OF_RANGE');
+    }
 
-  if (!Array.isArray(res.toolCalls)) {
-    errors.push('toolCalls: phải là danh sách');
-    return errors;
-  }
-  const offered = new Set(req.tools.map((t) => t.name));
-  const ids = new Set<string>();
-  res.toolCalls.forEach((c: unknown, i: number) => {
-    const at = `toolCalls[${i}]`;
-    if (!isObject(c)) { errors.push(`${at}: phải là đối tượng`); return; }
-    unknownKeys(c, ['id', 'name', 'input'], at, errors);
-    if (!isSiscomToolCallId(c.id)) errors.push(`${at}: mã lời gọi công cụ phải do SISCOM sinh`);
-    else if (ids.has(c.id)) errors.push(`${at}: mã lời gọi công cụ bị trùng`);
-    else ids.add(c.id);
-    if (typeof c.name !== 'string' || !offered.has(c.name)) errors.push(`${at}: công cụ không nằm trong danh sách đã đưa cho model`);
-    if (!isObject(c.input)) errors.push(`${at}: input phải là đối tượng`);
+    if (!Array.isArray(res.toolCalls)) { push(issues, 'toolCalls', 'NOT_LIST'); return; }
+    const offered = new Set(req.tools.map((t) => t.name));
+    const ids = new Set<string>();
+    res.toolCalls.forEach((c: unknown, i: number) => {
+      const at = `toolCalls[${i}]`;
+      if (!isObject(c)) { push(issues, at, 'NOT_OBJECT'); return; }
+      checkKeys(c, ['id', 'name', 'input'], at, issues);
+      if (!isSiscomToolCallId(c.id)) push(issues, `${at}.id`, 'BAD_TOOL_CALL_ID');
+      else if (ids.has(c.id)) push(issues, `${at}.id`, 'DUPLICATE');
+      else ids.add(c.id);
+      if (typeof c.name !== 'string' || !offered.has(c.name)) push(issues, `${at}.name`, 'TOOL_NOT_OFFERED');
+      if (!isJsonObject(c.input)) push(issues, `${at}.input`, 'NOT_JSON');
+    });
+
+    if (finish && (res.toolCalls.length > 0) !== (finish === 'tool_calls')) push(issues, 'finishReason', 'FINISH_REASON_MISMATCH');
   });
-
-  const hasCalls = res.toolCalls.length > 0;
-  if (hasCalls !== (res.finishReason === 'tool_calls')) errors.push('finishReason: không khớp với việc có hay không có lời gọi công cụ');
-  return errors;
 }

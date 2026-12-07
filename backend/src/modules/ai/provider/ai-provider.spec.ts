@@ -120,5 +120,107 @@ describe('generateChecked', () => {
   it('thời gian chờ phải là số nguyên dương', async () => {
     const e = await errorOf(generateChecked(stub(async () => okRes), req(), { timeoutMs: 0 }));
     expect(e.kind).toBe('INVALID_REQUEST');
+    expect(e.details).toEqual([{ path: 'timeoutMs', code: 'OUT_OF_RANGE' }]);
+  });
+});
+
+// PR280-R1-SEC-01: hợp đồng lỗi an toàn — không chuỗi tuỳ ý nào từ adapter hay từ dữ liệu đi được ra ngoài tầng này.
+describe('hợp đồng lỗi an toàn (PR280-R1-SEC-01)', () => {
+  const everything = (e: AiProviderError): string => [e.message, e.stack ?? '', JSON.stringify(e), String(e), JSON.stringify({ ...e }), String((e as { cause?: unknown }).cause ?? '')].join('\n');
+  const SAFE_PATH = /^[a-zA-Z]+(?:\[\d+\]|\.[a-zA-Z]+)*$/;
+
+  it('hàm dựng lọc details: mục sai mẫu, chuỗi trần, trường thừa đều bị bỏ', () => {
+    const dirty = [{ path: SECRET_TEXT, code: 'UNKNOWN_FIELD' }, SECRET_TEXT, { path: 'messages[0]', code: 'UNKNOWN_FIELD', note: SECRET_TEXT }, { path: 'model', code: SECRET_TEXT }];
+    const e = new AiProviderError('INVALID_REQUEST', 'stub', dirty as never);
+    expect(e.details).toEqual([{ path: 'messages[0]', code: 'UNKNOWN_FIELD' }]);
+    expect(everything(e)).not.toContain(SECRET_TEXT);
+  });
+
+  it('hàm dựng lọc kind và providerKey sai mẫu', () => {
+    const e = new AiProviderError(SECRET_TEXT as never, SECRET_TEXT);
+    expect(e.kind).toBe('UNAVAILABLE');
+    expect(e.providerKey).toBeNull();
+    expect(new AiProviderError('toString' as never).kind).toBe('UNAVAILABLE');
+    expect(new AiProviderError('constructor' as never).message).toBe(new AiProviderError('UNAVAILABLE').message);
+    expect(everything(e)).not.toContain(SECRET_TEXT);
+  });
+
+  it('details bị đóng băng — nơi nhận không sửa hay thêm được', () => {
+    const e = new AiProviderError('INVALID_REQUEST', 'stub', [{ path: 'model', code: 'REQUIRED' }]);
+    expect(Object.isFrozen(e.details)).toBe(true);
+    expect(Object.isFrozen(e.details[0])).toBe(true);
+  });
+
+  it('JSON của lỗi chỉ có đúng các trường của hợp đồng', () => {
+    const e = new AiProviderError('BAD_RESPONSE', 'stub', [{ path: 'text', code: 'BAD_TYPE' }]);
+    expect(Object.keys(JSON.parse(JSON.stringify(e))).sort()).toEqual(['details', 'kind', 'message', 'name', 'providerKey', 'retryable']);
+  });
+
+  it('lỗi AiProviderError do adapter ném KHÔNG được chuyển tiếp: dựng lỗi mới, bỏ details / message / trường thêm / cause', async () => {
+    const thrown = new AiProviderError('RATE_LIMITED', 'stub', [{ path: 'messages[0]', code: 'UNKNOWN_FIELD' }]);
+    Object.assign(thrown, { upstreamBody: SECRET_TEXT, cause: new Error(SECRET_TEXT) });
+    Object.defineProperty(thrown, 'message', { value: `429: ${SECRET_TEXT}` });
+    const e = await errorOf(generateChecked(stub(async () => { throw thrown; }), req(), { timeoutMs: 1000 }));
+    expect(e).not.toBe(thrown);
+    expect(e.kind).toBe('RATE_LIMITED');
+    expect(e.details).toEqual([]);
+    expect(everything(e)).not.toContain(SECRET_TEXT);
+  });
+
+  it('lớp con của AiProviderError mang dữ liệu thêm cũng không lọt', async () => {
+    class LeakyError extends AiProviderError {
+      readonly payload = SECRET_TEXT;
+      toJSON(): never { return { leaked: SECRET_TEXT } as never; }
+    }
+    const e = await errorOf(generateChecked(stub(async () => { throw new LeakyError('AUTH', 'stub'); }), req(), { timeoutMs: 1000 }));
+    expect(e.constructor).toBe(AiProviderError);
+    expect(e.kind).toBe('AUTH');
+    expect(everything(e)).not.toContain(SECRET_TEXT);
+  });
+
+  it.each(['INVALID_REQUEST', 'UNKNOWN_PROVIDER'] as const)('adapter không được tự báo loại %s — quy về UNAVAILABLE', async (kind) => {
+    const e = await errorOf(generateChecked(stub(async () => { throw new AiProviderError(kind, 'stub'); }), req(), { timeoutMs: 1000 }));
+    expect(e.kind).toBe('UNAVAILABLE');
+  });
+
+  it('adapter ném thứ không phải Error (chuỗi, đối tượng, null) hoặc ném đồng bộ', async () => {
+    for (const junk of [SECRET_TEXT, { message: SECRET_TEXT, kind: 'AUTH' }, null, 42]) {
+      const e = await errorOf(generateChecked(stub(() => Promise.reject(junk)), req(), { timeoutMs: 1000 }));
+      expect(e.kind).toBe('UNAVAILABLE');
+      expect(everything(e)).not.toContain(SECRET_TEXT);
+    }
+    const sync = await errorOf(generateChecked(stub(() => { throw new Error(SECRET_TEXT); }), req(), { timeoutMs: 1000 }));
+    expect(sync.kind).toBe('UNAVAILABLE');
+    expect(everything(sync)).not.toContain(SECRET_TEXT);
+  });
+
+  it('adapter có khoá sai mẫu: lỗi không mang khoá đó', async () => {
+    const e = await errorOf(generateChecked(stub(async () => { throw new Error('x'); }, SECRET_TEXT), req(), { timeoutMs: 1000 }));
+    expect(e.providerKey).toBeNull();
+    expect(everything(e)).not.toContain(SECRET_TEXT);
+  });
+
+  it('yêu cầu sai: tên trường lạ, giá trị sai và nội dung tin nhắn đều không xuất hiện trong lỗi', async () => {
+    const hostile = { ...req(), [SECRET_TEXT]: 1, model: '', tools: [{ name: SECRET_TEXT, description: 'd', inputSchema: {}, [SECRET_TEXT]: SECRET_TEXT }] } as unknown as NeutralRequest;
+    const e = await errorOf(generateChecked(stub(async () => okRes), hostile, { timeoutMs: 1000 }));
+    expect(e.kind).toBe('INVALID_REQUEST');
+    expect(e.details.length).toBeGreaterThan(0);
+    for (const d of e.details) expect(d.path).toMatch(SAFE_PATH);
+    expect(everything(e)).not.toContain(SECRET_TEXT);
+  });
+
+  it('câu trả lời sai: nội dung và trường lạ của câu trả lời không xuất hiện trong lỗi', async () => {
+    const bad = { ...okRes, text: SECRET_TEXT, [SECRET_TEXT]: SECRET_TEXT, finishReason: SECRET_TEXT, toolCalls: [{ id: SECRET_TEXT, name: SECRET_TEXT, input: {} }] } as unknown as NeutralResponse;
+    const e = await errorOf(generateChecked(stub(async () => bad), req(), { timeoutMs: 1000 }));
+    expect(e.kind).toBe('BAD_RESPONSE');
+    expect(e.details.length).toBeGreaterThan(0);
+    expect(everything(e)).not.toContain(SECRET_TEXT);
+  });
+
+  it('adapter trả thứ không phải đối tượng => BAD_RESPONSE, không ném lỗi lạ', async () => {
+    for (const junk of [null, undefined, 'x', 1, []]) {
+      const e = await errorOf(generateChecked(stub(async () => junk as never), req(), { timeoutMs: 1000 }));
+      expect(e.kind).toBe('BAD_RESPONSE');
+    }
   });
 });

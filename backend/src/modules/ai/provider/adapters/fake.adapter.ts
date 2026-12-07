@@ -1,5 +1,5 @@
 import { AiProvider, AiProviderError, AiProviderErrorKind } from '../ai-provider';
-import { NeutralFinishReason, NeutralMessage, NeutralPart, NeutralRequest, NeutralResponse, NeutralTool, newToolCallId } from '../neutral';
+import { JsonObject, NeutralFinishReason, NeutralMessage, NeutralPart, NeutralRequest, NeutralResponse, NeutralTool, newToolCallId } from '../neutral';
 
 // Adapter giả: trả lời theo kịch bản, không gọi mạng, không cần khoá, không tốn tiền. Dùng cho kiểm thử tự động và CI.
 // Có hai "định dạng dây" bịa ra, hình dạng khác hẳn nhau, để chứng minh cùng một lịch sử trung lập dùng được với
@@ -9,7 +9,7 @@ export type FakeWire = 'alpha' | 'beta';
 
 export interface FakeStep {
   text?: string;
-  toolCalls?: { name: string; input: Record<string, unknown> }[];
+  toolCalls?: { name: string; input: JsonObject }[];
   finishReason?: NeutralFinishReason;
   delayMs?: number;
   fail?: AiProviderErrorKind;
@@ -24,8 +24,8 @@ export interface FakeOptions {
 type Decoded = { system: string; messages: NeutralMessage[]; tools: NeutralTool[] };
 
 // ── Định dạng alpha: một đối tượng, mỗi lượt là một khối có danh sách "blocks". ──
-type AlphaBlock = { kind: 'txt'; value: string } | { kind: 'use'; ref: string; fn: string; args: Record<string, unknown> } | { kind: 'ret'; ref: string; value: string; failed?: boolean };
-type AlphaWire = { preamble: string; functions: { fn: string; about: string; shape: Record<string, unknown> }[]; turns: { speaker: 'human' | 'model' | 'function'; blocks: AlphaBlock[] }[] };
+type AlphaBlock = { kind: 'txt'; value: string } | { kind: 'use'; ref: string; fn: string; args: JsonObject } | { kind: 'ret'; ref: string; value: string; failed?: boolean };
+type AlphaWire = { preamble: string; functions: { fn: string; about: string; shape: JsonObject }[]; turns: { speaker: 'human' | 'model' | 'function'; blocks: AlphaBlock[] }[] };
 
 const ALPHA_SPEAKER = { user: 'human', assistant: 'model', tool: 'function' } as const;
 const ALPHA_ROLE = { human: 'user', model: 'assistant', function: 'tool' } as const;
@@ -59,7 +59,7 @@ const fromAlpha = (w: AlphaWire): Decoded => ({
 // ── Định dạng beta: một danh sách phẳng các sự kiện; mỗi phần nội dung là một dòng, kèm số thứ tự lượt. ──
 type BetaEvent =
   | { op: 'sys'; body: string }
-  | { op: 'def'; id: string; doc: string; schema: Record<string, unknown> }
+  | { op: 'def'; id: string; doc: string; schema: JsonObject }
   | { op: 'say'; turn: number; by: 'u' | 'a'; body: string }
   | { op: 'call'; turn: number; handle: string; target: string; payload: string }
   | { op: 'done'; turn: number; handle: string; body: string; err?: boolean };
@@ -88,7 +88,7 @@ const fromBeta = (events: BetaEvent[]): Decoded => {
     if (e.op === 'sys') out.system = e.body;
     else if (e.op === 'def') out.tools.push({ name: e.id, description: e.doc, inputSchema: e.schema });
     else if (e.op === 'say') turn(e.turn, e.by === 'u' ? 'user' : 'assistant').parts.push({ type: 'text', text: e.body });
-    else if (e.op === 'call') turn(e.turn, 'assistant').parts.push({ type: 'tool_call', id: e.handle, name: e.target, input: JSON.parse(e.payload) as Record<string, unknown> });
+    else if (e.op === 'call') turn(e.turn, 'assistant').parts.push({ type: 'tool_call', id: e.handle, name: e.target, input: JSON.parse(e.payload) as JsonObject });
     else turn(e.turn, 'tool').parts.push(e.err === undefined ? { type: 'tool_result', toolCallId: e.handle, output: e.body } : { type: 'tool_result', toolCallId: e.handle, output: e.body, isError: e.err });
   }
   return out;
