@@ -195,6 +195,24 @@ flowchart LR
 
 **Quy tắc "mực nước cao nhất":** mỗi lượt chạy ghi lại tập các lớp dữ liệu đã đi vào ngữ cảnh. Mọi thứ sinh ra từ lượt đó (tin nhắn, ký ức nháp, tóm tắt) **thừa hưởng các lớp đó**. Khi lấy ký ức cho một người, chỉ lấy bản ghi mà người đó có quyền với **mọi** lớp của nó. Nhờ vậy nội dung phát sinh trong phiên của người được xem giá vốn không thể rò sang người không có quyền qua bộ nhớ dùng chung.
 
+### 5.3a. Kiểm quyền theo đối tượng nguồn (PR279-R1-SEC-01)
+
+Lớp dữ liệu chỉ trả lời câu hỏi "người này có được xem **loại** dữ liệu này không". Nó **không** trả lời "người này có được xem **khách hàng này** không": hai sale cùng có quyền với lớp `CUSTOMER_DATA` nhưng mỗi người chỉ được thấy khách của mình (phạm vi `OWN`), kỹ thuật chỉ thấy theo phòng (`DEPARTMENT`). Vì vậy mọi nội dung lưu lại phải qua **hai** phép kiểm, và cả hai đều thực hiện **tại thời điểm truy xuất, với Actor của người đang hỏi**:
+
+1. **Kiểm lớp dữ liệu** — như mục 5.3.
+2. **Kiểm đối tượng nguồn** — mỗi bản ghi được lưu (tin nhắn, kết quả công cụ, đề xuất chờ duyệt, ký ức, bản tóm tắt) mang danh sách **đối tượng nguồn** mà nội dung của nó lấy từ đó: loại đối tượng + mã đối tượng (khách hàng, liên hệ, hoạt động, cơ hội, báo giá, tài liệu…). Khi truy xuất, backend hỏi lại **đúng luật truy cập hiện có của module sở hữu đối tượng** (cùng hàm mà API của module đó dùng, ví dụ luật đọc khách hàng theo phạm vi, luật đọc báo giá) cho **từng** đối tượng nguồn.
+
+Quy tắc:
+
+- **Phải qua hết mới được dùng.** Bản ghi chỉ được đưa vào ngữ cảnh, hiện lên màn hình hay dùng làm nguồn trả lời khi người hỏi qua được phép kiểm với **mọi** đối tượng nguồn của nó. Trượt một đối tượng là loại cả bản ghi.
+- **Kiểm lại mỗi lần, không tin kết quả cũ.** Quyền có thể đổi sau khi nội dung được lưu (khách hàng chuyển cho sale khác, nhân viên đổi phòng, vai trò bị gỡ quyền). Vì vậy kể cả lịch sử trò chuyện **của chính người đó** cũng được kiểm lại khi nạp vào ngữ cảnh và khi hiển thị; tin nhắn không còn qua phép kiểm thì bị bỏ khỏi ngữ cảnh và hiện là "nội dung không còn quyền xem".
+- **Nội dung phái sinh thừa hưởng toàn bộ nguồn.** Bản tóm tắt, ký ức nháp, đề xuất sinh ra từ một lượt chạy mang **hợp** các đối tượng nguồn (và hợp các lớp dữ liệu) của mọi thứ đã đi vào ngữ cảnh của lượt đó. Tóm tắt của tóm tắt cũng vậy. Không có đường nào làm "rơi" bớt nguồn.
+- **Không liệt kê được nguồn thì không được tái dùng.** Kết quả gộp trên nhiều đối tượng (ví dụ thống kê theo nhóm khách) nếu không ghi được đủ danh sách nguồn thì bị đánh dấu **không tái dùng**: chỉ trả về trong đúng lượt chạy đó, không vào ngữ cảnh các lượt sau, không thành ký ức, không vào tóm tắt.
+- **Bộ nhớ dùng chung (R2) không có ngoại lệ.** Ký ức gắn với khách hàng hay cơ hội chỉ được tìm ra qua câu truy vấn đã gắn sẵn luật truy cập của đối tượng đó; không có đường tìm kiếm nào (từ khoá hay ngữ nghĩa) trả về bản ghi trước rồi mới lọc ở bước sau.
+- **Chặn ở cơ sở dữ liệu cho trường hợp quên:** bản ghi mang lớp `CUSTOMER_DATA` mà không có đối tượng nguồn và không được đánh dấu "không tái dùng" thì bị ràng buộc từ chối ngay khi ghi.
+
+Phần hiện thực cho các bảng của R1 nằm ở `docs/SISCOM_AI_R1_DB_PLAN.md` mục 3.11; bài kiểm ở mục 14 (bài 13–15).
+
 ### 5.4. Lịch sử hội thoại
 
 Lưu ở **định dạng trung lập của SISCOM**: vai (`user` / `assistant` / `tool`), các phần nội dung (văn bản, lời gọi công cụ, kết quả công cụ), thời điểm. Adapter của từng nhà cung cấp chuyển đổi hai chiều khi gọi. Không lưu mã hội thoại, mã thread hay cấu trúc tin nhắn riêng của nhà cung cấp nào.
@@ -330,6 +348,8 @@ Trong R3 bản đầu: Sales Agent chỉ đi tới mức **báo giá nháp** tro
 
 ### 9.1. Nhóm AI nền (R1)
 
+> **Lưu ý (PR279-R1-DOC-02):** bảng dưới là danh sách ở mức kiến trúc của R0 (12 bảng). Phạm vi **thực tế** của migration R1 là **9 bảng**, chốt trong `docs/SISCOM_AI_R1_DB_PLAN.md` mục 2 và 2.1: `ai_provider` **bỏ** (nhà cung cấp khai báo trong mã và biến môi trường), `ai_feedback` và `ai_job` **hoãn sang R2**. Khi hai tài liệu khác nhau về bảng và cột của R1, kế hoạch R1-1 là bản có hiệu lực.
+
 | Bảng | Mục đích | Cột chính |
 |---|---|---|
 | `ai_provider` | Nhà cung cấp đã khai báo | mã, tên, trạng thái bật / tắt (không chứa khoá) |
@@ -379,18 +399,20 @@ Số tiền theo đúng quy ước hiện có của repo: số nguyên, không d
 
 ### 10.1. Agent, trò chuyện, phê duyệt, chi phí
 
+**Hợp đồng quyền dùng Agent (PR279-R1-DOC-01):** không có mã chung `ai.agent.use`. Mỗi Agent một mã riêng — `ai.sales.use` cho Sales Agent, `ai.knowledge.use` cho Knowledge Agent — khớp với ma trận ở mục 11.1 và `docs/SISCOM_AI_R1_DB_PLAN.md` mục 5.1. Đường dẫn nào gắn với một Agent hay một cuộc trò chuyện thì kiểm đúng mã của Agent đó; `GET /ai/agents` chỉ trả về những Agent mà người gọi có mã tương ứng (không có mã nào thì danh sách rỗng).
+
 | Phương thức và đường dẫn | Mục đích | Quyền |
 |---|---|---|
-| `GET /ai/agents` | Danh sách Agent mà người dùng được dùng, kèm trạng thái | `ai.agent.use` |
+| `GET /ai/agents` | Danh sách Agent mà người dùng được dùng, kèm trạng thái | `ai.sales.use` / `ai.knowledge.use` (đúng Agent của cuộc trò chuyện) |
 | `GET /ai/agents/:code` | Chi tiết + cấu hình hiện hành | `ai.agent.manage` |
 | `PATCH /ai/agents/:code` | Đổi model, lời dẫn, giới hạn (tạo phiên bản cấu hình mới) | `ai.agent.manage` |
 | `POST /ai/agents/:code/enable` · `/disable` | Bật / tắt Agent | `ai.agent.manage` |
 | `GET /ai/models` | Provider và model đã khai báo, có / chưa có khoá | `ai.agent.manage` |
-| `POST /ai/conversations` | Mở cuộc trò chuyện với một Agent | `ai.agent.use` |
-| `GET /ai/conversations` · `GET /ai/conversations/:id` | Cuộc trò chuyện **của chính mình** | `ai.agent.use` |
-| `POST /ai/conversations/:id/messages` | Gửi câu hỏi, nhận câu trả lời + trích dẫn + đề xuất chờ duyệt | `ai.agent.use` |
-| `POST /ai/runs/:id/feedback` | Gửi phản hồi về một câu trả lời | `ai.agent.use` |
-| `GET /ai/approvals` | Danh sách đề xuất (của mình, hoặc tất cả nếu có quyền duyệt) | `ai.agent.use` / `ai.approval.decide` |
+| `POST /ai/conversations` | Mở cuộc trò chuyện với một Agent | `ai.sales.use` / `ai.knowledge.use` (đúng Agent của cuộc trò chuyện) |
+| `GET /ai/conversations` · `GET /ai/conversations/:id` | Cuộc trò chuyện **của chính mình** | `ai.sales.use` / `ai.knowledge.use` (đúng Agent của cuộc trò chuyện) |
+| `POST /ai/conversations/:id/messages` | Gửi câu hỏi, nhận câu trả lời + trích dẫn + đề xuất chờ duyệt | `ai.sales.use` / `ai.knowledge.use` (đúng Agent của cuộc trò chuyện) |
+| `POST /ai/runs/:id/feedback` | Gửi phản hồi về một câu trả lời | `ai.sales.use` / `ai.knowledge.use` (đúng Agent của cuộc trò chuyện) |
+| `GET /ai/approvals` | Danh sách đề xuất (của mình, hoặc tất cả nếu có quyền duyệt) | `ai.sales.use` / `ai.knowledge.use` (đúng Agent của cuộc trò chuyện) / `ai.approval.decide` |
 | `POST /ai/approvals/:id/approve` · `/reject` | Duyệt / từ chối | `ai.approval.decide` + quyền nghiệp vụ của hành động |
 | `GET /ai/usage` | Token và chi phí theo ngày / agent / nhân viên / model | `ai.usage.read` |
 | `GET /ai/budgets` · `PUT /ai/budgets` | Xem / đặt hạn mức | `ai.usage.read` / `ai.agent.manage` |
@@ -429,7 +451,8 @@ Mỗi công cụ khai báo: tên, mô tả cho model, khuôn tham số, **mã qu
 
 | Mã quyền | Ý nghĩa | Quản trị CRM | Sale | Kỹ thuật | Kế toán |
 |---|---|---|---|---|---|
-| `ai.agent.use` (theo từng Agent) | Trò chuyện với Sales Agent / Knowledge Agent | cả hai | cả hai | Knowledge | Knowledge |
+| `ai.sales.use` | Trò chuyện với Sales Agent | Có | Có | — | — |
+| `ai.knowledge.use` | Trò chuyện với Knowledge Agent | Có | Có | Có | Có |
 | `ai.agent.manage` | Cấu hình Agent, model, hạn mức | Có | — | — | — |
 | `ai.approval.decide` | Duyệt đề xuất của Agent | Có | Đề xuất của chính mình | — | — |
 | `ai.audit.read` | Xem nhật ký AI | Có | — | — | — |
@@ -509,7 +532,8 @@ Ràng buộc cứng (kiểm bằng mã, không bằng lời nhắc):
 
 ### 13.2. Chống rò gián tiếp
 
-- Quy tắc "mực nước cao nhất" (5.3) chặn rò qua bộ nhớ dùng chung và lịch sử trò chuyện.
+- Quy tắc "mực nước cao nhất" (5.3) chặn rò **theo loại dữ liệu** qua bộ nhớ dùng chung và lịch sử trò chuyện.
+- Kiểm quyền theo đối tượng nguồn (5.3a) chặn rò **theo phạm vi** `OWN` / `DEPARTMENT`: nội dung về khách của sale A không tới được sale B qua ký ức, tóm tắt hay lịch sử, và cũng không còn tới được chính sale A sau khi khách đó đã chuyển cho người khác.
 - Cuộc trò chuyện là của riêng từng nhân viên.
 - Biên lợi nhuận do **mã backend** tính. Với người không có quyền, Sales Agent không nhận bất kỳ con số nào phụ thuộc giá nhập (kể cả "giá sàn"), nên không thể để lộ qua lời khuyên giảm giá.
 
@@ -570,7 +594,18 @@ Hạn mức ba tầng (mục 6), giới hạn tần suất theo người dùng (
 | 11 | Chi phí được giới hạn | Đặt hạn mức thấp: lượt chạy vượt hạn bị từ chối **trước khi** adapter được gọi; vòng công cụ vượt số lần cho phép bị dừng; chi phí ghi nhận khớp số token adapter giả báo | Đơn vị + tích hợp | R1 |
 | 12 | Hành động nhạy cảm phải chờ phê duyệt | Agent "xin" tạo báo giá: chỉ có dòng đề xuất, không có báo giá nào được tạo; sau khi duyệt mới tạo, đúng nội dung có mã băm đã duyệt; người không có quyền nghiệp vụ không duyệt được | Tích hợp | R1, R3 |
 
-Ngoài 12 bài trên, mỗi PR vẫn chạy bộ kiểm hiện có (`tsc`, `npm run test:unit`, build frontend).
+**Bổ sung sau review PR279-R1** (chi tiết và các bài ở mức cơ sở dữ liệu: `docs/SISCOM_AI_R1_DB_PLAN.md` mục 7):
+
+| # | Vấn đề | Cách kiểm | Loại | Giai đoạn |
+|---|---|---|---|---|
+| 13 | PR279-R1-SEC-01: phạm vi `OWN` qua lịch sử | Sale A hỏi về khách X (của A); chuyển X cho sale B; A hỏi tiếp trong cùng cuộc trò chuyện: ngữ cảnh gửi tới adapter giả không còn chứa nội dung về X, màn hình hiện "nội dung không còn quyền xem" | Tích hợp | R1 (khung), R3 (công cụ CRM) |
+| 14 | PR279-R1-SEC-01: phạm vi qua ký ức và tóm tắt | Ký ức / tóm tắt sinh từ khách của sale A: sale B (cùng lớp dữ liệu, khác phạm vi) tìm không ra; kỹ thuật khác phòng tìm không ra; quản trị CRM (phạm vi `ALL`) tìm ra | Tích hợp | R2 |
+| 15 | PR279-R1-SEC-01: nội dung gộp không liệt kê được nguồn | Kết quả công cụ không có danh sách nguồn: không xuất hiện ở lượt chạy sau, không thành ký ức; bản ghi `CUSTOMER_DATA` thiếu nguồn bị cơ sở dữ liệu từ chối | Đơn vị + tích hợp | R1 |
+| 16 | PR279-R1-DOC-01: hợp đồng quyền nhất quán | Bài kiểm tĩnh: tập mã quyền trong hợp đồng, ma trận, tệp cấp quyền và các điểm kiểm của API trùng nhau; không còn mã `ai.agent.use` ở đâu | Tĩnh | R1 |
+| 17 | PR279-R1-DB-01: lượt chạy treo | Xem kế hoạch R1-1 mục 7 (bài T1–T6) | Tích hợp | R1 |
+| 18 | PR279-R1-DB-02: rollback an toàn | Xem kế hoạch R1-1 mục 7 (bài T7–T9) | SQL | R1 |
+
+Ngoài các bài trên, mỗi PR vẫn chạy bộ kiểm hiện có (`tsc`, `npm run test:unit`, build frontend).
 
 **Luồng giao diện:** nhiệm vụ yêu cầu "Gemini QA trên cùng HEAD theo quy trình dự án". Tài liệu quy trình trên `main` vẫn quy định PR đổi `frontend/` là PR bắt buộc QA; nhưng ngày 05/12/2026 Owner đã quyết bỏ vai trò Gemini, và kênh Gemini hiện chỉ chạy thủ công. Hai chỉ dẫn này mâu thuẫn — cần Owner chốt cách nghiệm thu giao diện cho các PR AI (QĐ-12). Cho tới khi chốt, báo cáo kết luận của PR giao diện sẽ ghi rõ "QA chưa chạy".
 
@@ -668,7 +703,7 @@ Owner trả lời qua bảng duyệt R0 ngày 07/12/2026. Bảng dưới ghi l�
 |---|---|---|
 | QĐ-01 | Theo khuyến nghị | Dựng trang `#/agents` từ 4 thành phần có sẵn; "Văn phòng AI 3D" ngoài phạm vi R1–R3. |
 | QĐ-02 | Duyệt | Bộ mã quyền mới được duyệt về nguyên tắc; danh sách chính xác từng giai đoạn nằm trong kế hoạch cơ sở dữ liệu của giai đoạn đó. |
-| QĐ-03 | Thêm Sale và Kế toán | Sale, Kế toán và Quản trị CRM được xem **giá nhập** và **biên lợi nhuận** qua AI. **Còn mở (hỏi lại ở R2):** ai được xem dữ liệu tài chính và ai được xác minh bảng giá — cho tới khi Owner chốt, hai quyền này chỉ Quản trị CRM giữ. |
+| QĐ-03 | Thêm Sale và Kế toán | Giá nhập và biên lợi nhuận **vẫn là dữ liệu Restricted**: chỉ vai trò được cấp mã quyền riêng mới xem được, và theo QĐ-11 không gửi ra nhà cung cấp AI. Lựa chọn của Owner là **định hướng** cho kế hoạch quyền của R2 (đề xuất cấp mã xem giá nhập và biên lợi nhuận cho Sale, Kế toán, Quản trị CRM). **PR này và R1 không cấp quyền nào trong số đó**; việc cấp chỉ xảy ra khi kế hoạch cơ sở dữ liệu R2 được Owner duyệt riêng. Quyền xem dữ liệu tài chính và quyền xác minh bảng giá: **chưa có quyết định, không tự cấp** — cho tới khi Owner chốt, chỉ Quản trị CRM giữ. |
 | QĐ-04 | A. Tài khoản dịch vụ | Owner chia sẻ từng thư mục cho tài khoản dịch vụ với quyền Người xem. |
 | QĐ-05 | Cho phép | Thêm thư viện đọc PDF và Excel bằng PR riêng ở R2, có báo cáo kiểm toán thư viện. |
 | QĐ-06 | Tự viết | Adapter gọi nhà cung cấp AI tự viết, không thêm dependency. |
@@ -678,20 +713,20 @@ Owner trả lời qua bảng duyệt R0 ngày 07/12/2026. Bảng dưới ghi l�
 | QĐ-10 | Hoãn | Bản đầu chặn giá nhập bằng mã và bài kiểm tĩnh. |
 | QĐ-11 | Theo khuyến nghị | Giá nhập, biên lợi nhuận, dữ liệu tài chính không gửi ra nhà cung cấp AI. |
 | QĐ-12 | Anh tự thử | PR giao diện của phần AI: Owner tự thử, Claude gửi ảnh chụp trong PR. Tài liệu quy trình sẽ được cập nhật bằng PR riêng. |
-| QĐ-13 | Chốt luôn | Số liệu Owner cho: 3 người dùng, 30 câu hỏi, thư mục Drive 5 TB. **Còn mở:** nhà cung cấp, model, trần chi phí tháng; "30 câu hỏi" là mỗi ngày của cả nhóm hay của mỗi người. |
+| QĐ-13 | Chốt luôn | Owner đã cung cấp số liệu quy mô sử dụng (số người dùng, số câu hỏi, dung lượng Drive). Các con số này là thông tin nội bộ nên **không ghi trong repo công khai**; chúng nằm ở tài liệu riêng của Owner. **Còn mở:** nhà cung cấp, model, trần chi phí tháng; đơn vị của số câu hỏi (mỗi ngày của cả nhóm hay của mỗi người). |
 | QĐ-14 | Song song | R1 làm song song với chuỗi PR báo giá. |
 | QĐ-15 | Sẽ gửi sau | Owner gửi danh sách thư mục ngoài repo trước bước nối Drive. |
 | QĐ-16 | Đồng ý | Sales Agent bản đầu dừng ở báo giá nháp. |
 | QĐ-17 | Giữ lâu dài | Lịch sử trò chuyện và nhật ký AI giữ lâu dài. |
 | QĐ-18 | Duyệt, bắt đầu R1 | Bắt đầu R1-1: kế hoạch cơ sở dữ liệu (`docs/SISCOM_AI_R1_DB_PLAN.md`). |
 
-**Hệ quả của con số 5 TB (QĐ-13) — cần xử lý trước R2:**
+**Hệ quả của dung lượng Drive (QĐ-13) — cần xử lý trước R2:**
 
-- 5 TB vượt xa mức có thể chép về máy chủ để "giữ bản gốc" (QĐ-09) và vượt xa mức hợp lý để đưa qua AI trích nội dung. Nhiều khả năng phần lớn dung lượng là ảnh, video, bản vẽ — những loại không trích được thành tri thức dạng chữ (**[CHƯA KIỂM]**, chưa xem Drive).
+- Dung lượng thư mục Drive Owner nêu vượt xa mức có thể chép về máy chủ để "giữ bản gốc" (QĐ-09) và vượt xa mức hợp lý để đưa qua AI trích nội dung. Nhiều khả năng phần lớn dung lượng là ảnh, video, bản vẽ — những loại không trích được thành tri thức dạng chữ (**[CHƯA KIỂM]**, chưa xem Drive).
 - Vì vậy R2 phải bắt đầu bằng một bước **kiểm kê chỉ đọc** (đếm số tệp và dung lượng theo loại, theo thư mục — chỉ đọc metadata, không tải nội dung) rồi trình Owner chọn phạm vi: thư mục nào, loại tệp nào, giới hạn kích thước mỗi tệp.
 - Bản gốc chỉ chép về máy chủ cho các tệp nằm trong phạm vi đã chọn; các tệp khác chỉ lưu metadata và đường dẫn về Drive. **[CHƯA KIỂM]** dung lượng đĩa còn trống của máy chủ.
-- Với 3 người dùng và khoảng 30 câu hỏi, chi phí hỏi đáp nhỏ; chi phí lớn nằm ở bước xử lý tài liệu lần đầu, nên phạm vi tài liệu là thứ quyết định chi phí. Bảng ước tính sẽ lập sau bước kiểm kê.
+- Với quy mô người dùng và số câu hỏi Owner nêu, chi phí hỏi đáp nhỏ; chi phí lớn nằm ở bước xử lý tài liệu lần đầu, nên phạm vi tài liệu là thứ quyết định chi phí. Bảng ước tính sẽ lập sau bước kiểm kê.
 
 ---
 
-**Trạng thái:** R0 đã được Owner duyệt ngày 07/12/2026 (mục 18). Bước tiếp theo: R1-1 — kế hoạch cơ sở dữ liệu nhóm AI nền, trình Owner duyệt trước khi viết migration.
+**Trạng thái:** R0 đã được Owner duyệt ngày 07/12/2026 (mục 18). Kế hoạch cơ sở dữ liệu R1-1 (`docs/SISCOM_AI_R1_DB_PLAN.md`) và tài liệu này đã sửa theo review PR279-R1 (mục 5.3a, 9.1, 10.1, 11.1, 13.2, 14, 18), chờ review vòng R2. Chưa viết migration.
