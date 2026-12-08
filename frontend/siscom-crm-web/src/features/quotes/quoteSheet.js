@@ -50,12 +50,37 @@ export function remapLineErrors(fieldErrors, kept) {
   return out;
 }
 
-// Chữ trong bộ nhớ tạm khi chép từ Excel: các ô cách nhau bằng tab, các hàng bằng xuống dòng. Chỉ một ô => null (để trình duyệt dán như thường).
+// Chữ trong bộ nhớ tạm khi chép từ Excel (PR277-R1-FE-01): các ô cách nhau bằng tab, các hàng bằng xuống dòng; ô chứa tab, xuống dòng hoặc dấu "
+// được Excel bọc trong "…" và nhân đôi dấu " bên trong. Chỉ MỘT ô thường (không bọc ngoặc kép) => null (để trình duyệt dán như thường).
 export function parseGrid(text) {
-  const rows = String(text == null ? '' : text).split(/\r?\n/);
-  while (rows.length && rows[rows.length - 1] === '') rows.pop();
-  if (!rows.length || (rows.length === 1 && !rows[0].includes('\t'))) return null;
-  return rows.map((r) => r.split('\t'));
+  const s = String(text == null ? '' : text);
+  if (s === '') return null;
+  const rows = []; let row = []; let i = 0; let anyQuoted = false;
+  const n = s.length;
+  const endOfCell = (j) => j >= n || s[j] === '\t' || s[j] === '\n' || (s[j] === '\r' && s[j + 1] === '\n');
+  while (i < n) {
+    let cell = '';
+    if (s[i] === '"') {
+      // ô bọc ngoặc kép: đọc tới dấu " không nhân đôi; sau dấu đóng phải là tab / xuống dòng / hết chuỗi, nếu không thì coi dấu " là chữ thường
+      let j = i + 1; let buf = ''; let closed = false;
+      while (j < n) {
+        if (s[j] === '"') { if (s[j + 1] === '"') { buf += '"'; j += 2; continue; } closed = true; j += 1; break; }
+        buf += s[j]; j += 1;
+      }
+      if (closed && endOfCell(j)) { cell = buf; i = j; anyQuoted = true; } else { let k = i; while (!endOfCell(k)) k += 1; cell = s.slice(i, k); i = k; }
+    } else {
+      let k = i; while (!endOfCell(k)) k += 1; cell = s.slice(i, k); i = k;
+    }
+    row.push(cell);
+    if (i >= n) { rows.push(row); row = null; break; }
+    if (s[i] === '\t') { i += 1; if (i >= n) { row.push(''); rows.push(row); row = null; break; } continue; }
+    i += s[i] === '\r' ? 2 : 1; rows.push(row); row = [];
+  }
+  if (row && row.length) rows.push(row);
+  while (rows.length && rows[rows.length - 1].length === 1 && rows[rows.length - 1][0] === '') rows.pop();
+  if (!rows.length) return null;
+  if (rows.length === 1 && rows[0].length === 1 && !anyQuoted) return null;
+  return rows;
 }
 
 // Dán lưới vào bảng từ hàng `row`; keys = khoá các cột tính từ cột đang đứng sang phải (null = cột không nhập được, bỏ qua giá trị).

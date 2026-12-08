@@ -4,6 +4,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import React from 'react';
+import { createHash } from 'node:crypto';
 import { installDom, text, findAll, byTag, buttonByText, inputByLabel, click, type } from './helpers/miniDom.mjs';
 
 const BASE = 'http://127.0.0.1:3000/api/v1';
@@ -313,5 +314,59 @@ describe('Báo giá Q8a — trang danh sách và bản in', () => {
     const f = server({ detail: null }); const m = await mount(f, printEl());
     assert.equal(sheet(m.container), undefined); assert.match(text(m.container), /Không tìm thấy báo giá/);
     await m.unmount();
+  });
+  // ───── REVIEW-R1 của PR 275 ─────
+  it('PR275-R1-BIZ-01: địa chỉ ghi số phiên bản SAI => báo lỗi, KHÔNG gọi máy chủ, KHÔNG hiện tờ in của bản mới nhất', async () => {
+    const d = DETAIL([version(1, 'SENT', { title: 'TIÊU ĐỀ BẢN 1' }), version(2, 'SENT', { title: 'TIÊU ĐỀ BẢN 2' })]);
+    const f = server({ detail: d });
+    const m = await mount(f, (ui) => React.createElement(QuotePrintRoute, { ui, id: QID, no: 'invalid', allowed: true }));
+    assert.equal(sheet(m.container), undefined, 'không có tờ in');
+    assert.match(text(m.container), /Số phiên bản trong địa chỉ không hợp lệ/);
+    assert.ok(!text(m.container).includes('TIÊU ĐỀ BẢN 2'));
+    assert.equal(f.calls.length, 0, 'không gọi máy chủ');
+    await press(m.container, /Quay lại báo giá/); assert.deepEqual(m.nav, ['/quotes/' + QID]);
+    await m.unmount();
+    // Gọi thẳng trang in với một chuỗi lạ (không qua bộ đọc địa chỉ) cũng không rơi về bản mới nhất.
+    const m2 = await mount(f, printEl('x')); assert.equal(sheet(m2.container), undefined); assert.match(text(m2.container), /Không có phiên bản x/); await m2.unmount();
+  });
+  it('PR275-R1-FE-01: đổi sang báo giá khác khi yêu cầu cũ chưa về => phản hồi cũ về SAU bị bỏ qua, tờ in vẫn là của báo giá đang mở', async () => {
+    const IDA = 'aaaaaaaa-0000-4000-8000-0000000000aa'; const IDB = 'aaaaaaaa-0000-4000-8000-0000000000bb';
+    let releaseA; const gateA = new Promise((r) => { releaseA = r; });
+    const f = async (url) => {
+      const u = new URL(url);
+      if (u.pathname.endsWith(IDA)) { await gateA; return res(200, { data: { ...DETAIL([version(1, 'SENT', { title: 'TIÊU ĐỀ CỦA A' })]), id: IDA } }); }
+      return res(200, { data: { ...DETAIL([version(1, 'SENT', { title: 'TIÊU ĐỀ CỦA B' })]), id: IDB } });
+    };
+    const ctl = createCustomerApiUi({ env: ON, fetchImpl: f });
+    const ui = { customerApi: ctl, toast: () => {}, navigate: () => {}, mobile: false, me: { employeeId: 'e-me', permissions: { 'quote.read': 'OWN' } }, can: () => true };
+    const container = doc().createElement('div'); doc().body.appendChild(container); const root = createRoot(container);
+    await act(async () => { root.render(React.createElement(QuotePrint, { ui, id: IDA, no: 'latest' })); }); await flush();
+    assert.match(text(container), /Đang tải báo giá/);
+    await act(async () => { root.render(React.createElement(QuotePrint, { ui, id: IDB, no: 'latest' })); }); await flush(); await flush();
+    assert.ok(text(sheet(container)).includes('TIÊU ĐỀ CỦA B'));
+    await act(async () => { releaseA(); }); await flush(); await flush();
+    const shown = text(sheet(container));
+    assert.ok(shown.includes('TIÊU ĐỀ CỦA B') && !shown.includes('TIÊU ĐỀ CỦA A'), 'phản hồi cũ của A không được ghi đè tờ in của B');
+    await act(async () => root.unmount()); doc().body.removeChild(container);
+  });
+  it('PR275-R1-ARCH-01: "bản in vàng" của bố cục siscom-v1 — chốt KẾT QUẢ dựng (gồm định dạng tiền / số lượng, printLayout) và CSS in; đổi bất kỳ phụ thuộc nào làm đổi tờ in đều bị bắt', async () => {
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { SiscomV1Sheet, SISCOM_V1_CSS } = await vite.ssrLoadModule('/src/features/quotes/print/siscom-v1.jsx');
+    const { printLayout } = await vite.ssrLoadModule('/src/features/quotes/quotesModel.js');
+    const { printCss } = await vite.ssrLoadModule('/src/features/quotes/QuotePrint.jsx');
+    const sha = (s) => createHash('sha256').update(s).digest('hex');
+    // Đường dẫn ảnh do công cụ đóng gói đặt nên thay bằng nhãn cố định; nội dung ảnh được chốt riêng bằng mã băm ở quotesListPrintModel.test.mjs.
+    const html = (v) => renderToStaticMarkup(React.createElement(SiscomV1Sheet, { v, layout: printLayout(v, 'BG-0001') })).replace(/ src="[^"]*"/g, ' src="LOGO"');
+    const A = version(1, 'SENT');   // A4 dọc, VAT theo báo giá, một mức VAT
+    const B = version(2, 'DRAFT', {   // A4 ngang, VAT theo dòng, hai mức VAT, bản nháp, số lớn và số lẻ
+      vatMode: 'LINE', columns: [{ key: 'dk', label: 'Đường kính', unit: 'mm' }, { key: 'dai', label: 'Chiều dài', unit: 'm' }, { key: 'vl', label: 'Vật liệu', unit: '' }, { key: 'mau', label: 'Màu', unit: '' }],
+      subtotalVnd: '1234567890', base8Vnd: '234567890', base10Vnd: '1000000000', vat8Vnd: '18765431', vat10Vnd: '100000000', totalVnd: '1353333321', quoteDate: null, validUntil: null,
+      lines: [line(1, 'SECTION', { description: 'PHẦN A' }), line(2, 'ITEM', { description: 'Ống gió D400', quantity: '1234.5', unitPriceVnd: '1636000', vatPercent: 8, extra: { dk: '400', dai: '12.5', vl: 'Vải', mau: 'Xám' } }), line(3, 'ITEM', { description: 'Quạt', quantity: '3', unitPriceVnd: '250000000', vatPercent: 10, extra: {} }), line(4, 'NOTE', { description: 'Ghi chú giữa bảng' })],
+    });
+    const htmlA = html(A); const htmlB = html(B);
+    assert.ok(htmlA.includes('src="LOGO"') && htmlA.includes('Ống gió D400') && htmlB.includes('BẢN NHÁP'), 'bản in vàng dựng đủ nội dung');
+    // Mã băm chốt lại khi gộp main (PR 275, PR 277) vào PR 278: PR 278 đổi tờ in siscom-v1 có chủ ý theo Owner 04/12/2026 (đầu trang công ty, khối Ghi chú, khoảng cách, chỗ đóng dấu). Báo giá chưa chạy trên máy chủ thật nên chưa có bản in nào đã phát hành theo mã băm cũ.
+    assert.deepEqual({ portrait: sha(htmlA), landscape: sha(htmlB), css: sha(SISCOM_V1_CSS + printCss(false) + printCss(true)) },
+      { portrait: '0700da74008925cd826d5f8eec1624fc6932bd760d8f7729085ea91aeba37d32', landscape: 'ae38ded180812f281cc6147d8626c89e6c0db99a0c26b0586f0f6c3645926249', css: '35d5b87c7c8dfe5b214c8bd3936913e7b5ba5bc9d45cb798acf2e5a8e3b09d1d' });
   });
 });

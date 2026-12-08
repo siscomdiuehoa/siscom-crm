@@ -202,13 +202,16 @@ export function quotesNav(nav, apiOn, allowed) {
   if (!apiOn || allowed || !Array.isArray(nav)) return nav;
   return nav.filter((n) => n.id !== 'quotes');
 }
-// p = các phần của địa chỉ sau '#/'. Số phiên bản không hợp lệ => 'latest' (không báo lỗi; trang in tự lấy bản mới nhất).
+// p = các phần của địa chỉ sau '#/'. Bản in: KHÔNG ghi số phiên bản (hoặc ghi rõ 'latest') => 'latest'; ghi số hợp lệ => đúng số đó;
+// ghi mà sai => 'invalid' — trang in báo lỗi, KHÔNG tự lấy bản mới nhất (PR275-R1-BIZ-01: tránh in nhầm phiên bản).
 export function parseQuotesRoute(p) {
   if (!p[1]) return { page: 'quotes' };
   if (p[1] === 'new' && !p[2]) return { page: 'quotes', create: true };   // trang "Tạo báo giá" (mục 27)
   let id = p[1]; try { id = decodeURIComponent(id); } catch (e) { /* giữ nguyên; máy chủ trả 404 */ }
   if (p[2] !== 'print') return { page: 'quotes', id };
-  return { page: 'quotes', id, print: /^[1-9][0-9]{0,5}$/.test(p[3] || '') ? p[3] : 'latest' };
+  const no = p[3];
+  if (no === undefined || no === '' || no === 'latest') return { page: 'quotes', id, print: 'latest' };
+  return { page: 'quotes', id, print: /^[1-9][0-9]{0,5}$/.test(no) ? no : 'invalid' };
 }
 const nonZero = (s) => s !== null && s !== undefined && String(s) !== '0';
 // Bố cục bản in của MỘT phiên bản (mọi thứ đọc từ chính phiên bản — mục 4.3). quoteCode chỉ dùng khi phiên bản chưa có mã chép.
