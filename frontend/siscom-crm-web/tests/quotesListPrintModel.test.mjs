@@ -36,13 +36,15 @@ describe('Báo giá Q8a — model danh sách và bản in', () => {
     assert.equal(quotesNav(nav, true, true), nav);
     assert.equal(quotesNav(nav, false, false), nav);
   });
-  it('đọc địa chỉ: #/quotes, #/quotes/:id, #/quotes/:id/print, #/quotes/:id/print/:no (số phiên bản sai => bản mới nhất)', () => {
+  it('đọc địa chỉ: #/quotes, #/quotes/:id, #/quotes/:id/print, #/quotes/:id/print/:no (PR275-R1-BIZ-01: số phiên bản được ghi nhưng sai => invalid, KHÔNG tự lấy bản mới nhất)', () => {
     assert.deepEqual(parseQuotesRoute(['quotes']), { page: 'quotes' });
     assert.deepEqual(parseQuotesRoute(['quotes', '']), { page: 'quotes' });
     assert.deepEqual(parseQuotesRoute(['quotes', 'abc']), { page: 'quotes', id: 'abc' });
     assert.deepEqual(parseQuotesRoute(['quotes', 'abc', 'print']), { page: 'quotes', id: 'abc', print: 'latest' });
     assert.deepEqual(parseQuotesRoute(['quotes', 'abc', 'print', '2']), { page: 'quotes', id: 'abc', print: '2' });
-    for (const bad of ['0', '-1', '1.5', 'x', '1e3', '1234567']) assert.deepEqual(parseQuotesRoute(['quotes', 'abc', 'print', bad]), { page: 'quotes', id: 'abc', print: 'latest' }, bad);
+    assert.deepEqual(parseQuotesRoute(['quotes', 'abc', 'print', '']), { page: 'quotes', id: 'abc', print: 'latest' }, 'không ghi số => bản mới nhất');
+    assert.deepEqual(parseQuotesRoute(['quotes', 'abc', 'print', 'latest']), { page: 'quotes', id: 'abc', print: 'latest' }, 'ghi rõ latest');
+    for (const bad of ['0', '-1', '1.5', 'x', '1e3', '1234567', '01', ' 2', '2a', 'LATEST', 'latest2']) assert.deepEqual(parseQuotesRoute(['quotes', 'abc', 'print', bad]), { page: 'quotes', id: 'abc', print: 'invalid' }, bad);
     assert.deepEqual(parseQuotesRoute(['quotes', 'a%2Fb']), { page: 'quotes', id: 'a/b' });
     assert.deepEqual(parseQuotesRoute(['quotes', '%E0%A4%A']), { page: 'quotes', id: '%E0%A4%A' }, 'mã hoá hỏng: giữ nguyên, không sập');
   });
@@ -84,6 +86,10 @@ describe('Báo giá Q8a — model danh sách và bản in', () => {
   it('mục 4.3: bố cục in đã có mã thì không sửa — chốt mã băm của tệp bố cục siscom-v1 (đổi mẫu / logo = thêm bố cục mới với mã mới)', () => {
     const src = readFileSync(new URL('../src/features/quotes/print/siscom-v1.jsx', import.meta.url), 'utf8').split(String.fromCharCode(13)).join('');
     assert.equal(createHash('sha256').update(src).digest('hex'), '91c7f583afbad84b418814557f841aacf23704a2d2254fc8657d741601c71db4');
+  });
+  it('PR275-R1-ARCH-01: logo trên bản in đã phát hành không đổi — chốt mã băm của tệp ảnh (đổi logo = thêm bố cục mới với mã mới)', () => {
+    const png = readFileSync(new URL('../src/assets/logo-siscom.png', import.meta.url));
+    assert.equal(createHash('sha256').update(png).digest('hex'), '2ca050c93ba508852246a2e1b9872156f2f301e6721706ae7c8881f4d7b6f04a');
   });
   it('kiểm tĩnh: màn hình Q8a không dùng Number( / parseFloat( / parseInt(, không ghi bộ nhớ trình duyệt, không chèn HTML thô', () => {
     for (const f of ['QuotesPage.jsx', 'QuotePrint.jsx']) {
