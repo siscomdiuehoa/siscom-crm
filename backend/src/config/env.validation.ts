@@ -63,8 +63,11 @@ export function validateEnv(raw: Record<string, unknown>): Record<string, unknow
   return { ...raw, NODE_ENV: nodeEnv, HOST: host, PORT: port, DATABASE_URL: dbUrl, CORS_ORIGIN_LIST: corsList, LOG_LEVELS: LEVELS[level], ...auth, ...ai };
 }
 
-// SISCOM AI R1-3 (docs/SISCOM_AI_ARCHITECTURE_R0.md mục 6). Chưa có khoá nhà cung cấp nào ở đây: khoá thật thuộc PR adapter thật (R1-4).
+// SISCOM AI R1-3 và R1-4 (docs/SISCOM_AI_ARCHITECTURE_R0.md mục 6). Khoá nhà cung cấp chỉ đọc từ biến môi trường, không lưu ở nơi nào khác.
 // Adapter giả chỉ dành cho phát triển và kiểm thử — cấm bật ở production để không ai nhận câu trả lời giả như thật.
+// Cùng mẫu với adapter: khoá là một chuỗi ký tự in được, không khoảng trắng, không xuống dòng (tránh chèn tiêu đề HTTP).
+const ANTHROPIC_KEY_SHAPE = /^[!-~]{20,300}$/;
+
 function validateAiEnv(str: (k: string) => string, nodeEnv: string, errors: string[]): Record<string, unknown> {
   const fakeRaw = (str('AI_FAKE_PROVIDER_ENABLED') || 'false').toLowerCase();
   if (fakeRaw !== 'true' && fakeRaw !== 'false') errors.push('AI_FAKE_PROVIDER_ENABLED phải là true hoặc false');
@@ -74,7 +77,16 @@ function validateAiEnv(str: (k: string) => string, nodeEnv: string, errors: stri
   const timeout = timeoutRaw ? Number(timeoutRaw) : 60000;
   if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 300000) errors.push('AI_PROVIDER_TIMEOUT_MS phải là số nguyên từ 1000 đến 300000');
 
-  return { AI_FAKE_PROVIDER_ENABLED: fakeRaw === 'true', AI_PROVIDER_TIMEOUT_MS: timeout };
+  // R1-4: adapter thật cho Anthropic. Mặc định tắt. Chưa được phép bật ở production: bật thì backend từ chối khởi động;
+  // gỡ điều kiện này là một PR riêng sau khi Owner duyệt. Thông báo lỗi chỉ nêu TÊN biến, không bao giờ in giá trị khoá.
+  const anthropicRaw = (str('AI_ANTHROPIC_ENABLED') || 'false').toLowerCase();
+  if (anthropicRaw !== 'true' && anthropicRaw !== 'false') errors.push('AI_ANTHROPIC_ENABLED phải là true hoặc false');
+  if (nodeEnv === 'production' && anthropicRaw === 'true') errors.push('Môi trường production chưa được phép đặt AI_ANTHROPIC_ENABLED=true');
+  const anthropicKey = str('ANTHROPIC_API_KEY');
+  if (anthropicKey && (!ANTHROPIC_KEY_SHAPE.test(anthropicKey) || anthropicKey.includes('CHANGE_ME'))) errors.push('ANTHROPIC_API_KEY sai định dạng (20 đến 300 ký tự in được, không có khoảng trắng) hoặc vẫn là giá trị mẫu');
+  if (anthropicRaw === 'true' && !anthropicKey) errors.push('Thiếu ANTHROPIC_API_KEY khi AI_ANTHROPIC_ENABLED=true');
+
+  return { AI_FAKE_PROVIDER_ENABLED: fakeRaw === 'true', AI_PROVIDER_TIMEOUT_MS: timeout, AI_ANTHROPIC_ENABLED: anthropicRaw === 'true', ANTHROPIC_API_KEY: anthropicKey || undefined };
 }
 
 // B1.3.2-A: JWT_ACCESS_SECRET chưa bắt buộc (module auth chưa bật). Gói C đổi thành true khi nhập AuthApiModule.
