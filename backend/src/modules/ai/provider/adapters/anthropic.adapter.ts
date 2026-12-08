@@ -14,6 +14,9 @@ import { JsonObject, NeutralFinishReason, NeutralRequest, NeutralResponse, Neutr
 export const ANTHROPIC_PROVIDER_KEY = 'anthropic';
 export const ANTHROPIC_API_ORIGIN = 'https://api.anthropic.com';
 export const ANTHROPIC_API_VERSION = '2026-10-21';
+// Chuyển dự phòng phía nhà cung cấp (Owner chọn bật ngày 08/12/2026): khi bộ lọc an toàn từ chối, nhà cung cấp tự chạy lại
+// yêu cầu trên model dự phòng do họ chọn, trong cùng một lời gọi. Là tính năng thử nghiệm của họ nên cần tiêu đề riêng.
+export const ANTHROPIC_FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 // Danh sách model Owner đã duyệt. Model khác bị từ chối ngay tại đây, trước khi có lời gọi nào ra mạng.
 export const ANTHROPIC_ALLOWED_MODELS: readonly string[] = ['claude-sonnet-5-5'];
 // Trần token ra của riêng adapter, độc lập với nơi gọi. Lời gọi không dùng luồng (streaming) nên không để câu trả lời quá dài.
@@ -30,6 +33,8 @@ export interface AnthropicOptions {
   // Khoảng chờ trước mỗi lần thử lại (mili giây). Tối đa 2 lần thử lại; danh sách rỗng = không thử lại.
   retryDelaysMs?: readonly number[];
   maxResponseBytes?: number;
+  // Mặc định bật. Tắt thì khi bị từ chối, câu trả lời có finishReason = 'refused'.
+  refusalFallback?: boolean;
 }
 
 const API_KEY = /^[\x21-\x7e]{20,300}$/;
@@ -52,6 +57,7 @@ type WireBody = {
   messages: WireMessage[];
   tools?: { name: string; description: string; input_schema: JsonObject }[];
   output_config: { effort: AnthropicEffort };
+  fallbacks?: 'default';
 };
 
 const fail = (kind: AiProviderErrorKind): AiProviderError => new AiProviderError(kind, ANTHROPIC_PROVIDER_KEY);
@@ -108,12 +114,13 @@ function toWireMessages(req: NeutralRequest): WireMessage[] {
 
 // Danh sách trường được phép, theo đúng thứ tự này. temperature KHÔNG được gửi: phiên bản API này từ chối tham số đó.
 // requestId là mã lượt chạy nội bộ của SISCOM, không gửi. Không gửi metadata, tool_choice, thinking, stream.
-function toWireBody(req: NeutralRequest, effort: AnthropicEffort): WireBody {
+function toWireBody(req: NeutralRequest, effort: AnthropicEffort, refusalFallback: boolean): WireBody {
   const messages = toWireMessages(req);
   if (messages.length === 0) throw fail('BAD_RESPONSE');
   const body: WireBody = { model: req.model, max_tokens: Math.min(req.maxOutputTokens, ANTHROPIC_MAX_TOKENS_CAP), messages, output_config: { effort } };
   if (req.system.trim()) body.system = req.system;
   if (req.tools.length > 0) body.tools = req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema }));
+  if (refusalFallback) body.fallbacks = 'default';
   return body;
 }
 
@@ -127,7 +134,7 @@ const FINISH = new Map<string, NeutralFinishReason>([
 ]);
 
 // Câu trả lời của nhà cung cấp -> định dạng trung lập. Đọc từng khối theo `type`, không theo vị trí: khối suy luận và mọi
-// khối lạ bị bỏ qua. Mỗi lời gọi công cụ nhận một mã MỚI của SISCOM; mã của nhà cung cấp không đi tiếp.
+// khối lạ (kể cả khối đánh dấu chuyển sang model dự phòng) bị bỏ qua. Mỗi lời gọi công cụ nhận một mã MỚI của SISCOM; mã của nhà cung cấp không đi tiếp.
 function fromWire(json: unknown, requestId: string | null): NeutralResponse {
   if (!isObject(json) || !Array.isArray(json.content) || typeof json.stop_reason !== 'string') throw fail('BAD_RESPONSE');
   const finish = FINISH.get(json.stop_reason);
@@ -198,6 +205,7 @@ export class AnthropicAiProvider implements AiProvider {
   readonly #effort: AnthropicEffort;
   readonly #retryDelaysMs: readonly number[];
   readonly #maxResponseBytes: number;
+  readonly #refusalFallback: boolean;
 
   constructor(opts: AnthropicOptions) {
     if (typeof opts?.apiKey !== 'string' || !API_KEY.test(opts.apiKey)) throw fail('AUTH');
@@ -206,6 +214,7 @@ export class AnthropicAiProvider implements AiProvider {
     this.endpoint = resolveEndpoint(opts.baseUrl);
     this.#apiKey = opts.apiKey;
     this.#effort = effort;
+    this.#refusalFallback = opts.refusalFallback !== false;
     this.#retryDelaysMs = (opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS)
       .slice(0, MAX_RETRIES)
       .map((ms) => (Number.isFinite(ms) ? Math.min(Math.max(0, Math.trunc(ms)), MAX_RETRY_DELAY_MS) : 0));
@@ -215,7 +224,7 @@ export class AnthropicAiProvider implements AiProvider {
 
   async generate(req: NeutralRequest, opts: { signal?: AbortSignal } = {}): Promise<NeutralResponse> {
     if (!ANTHROPIC_ALLOWED_MODELS.includes(req.model)) throw fail('AUTH');
-    const body = JSON.stringify(toWireBody(req, this.#effort));
+    const body = JSON.stringify(toWireBody(req, this.#effort, this.#refusalFallback));
 
     for (let attempt = 0; ; attempt += 1) {
       let kind: AiProviderErrorKind;
@@ -236,9 +245,11 @@ export class AnthropicAiProvider implements AiProvider {
   }
 
   async #once(body: string, signal: AbortSignal | undefined): Promise<NeutralResponse> {
+    const headers: Record<string, string> = { 'content-type': 'application/json', 'x-api-key': this.#apiKey, 'anthropic-version': ANTHROPIC_API_VERSION };
+    if (this.#refusalFallback) headers['anthropic-beta'] = ANTHROPIC_FALLBACK_BETA;
     const res = await fetch(this.endpoint, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-api-key': this.#apiKey, 'anthropic-version': ANTHROPIC_API_VERSION },
+      headers,
       body,
       signal,
       // Không đi theo chuyển hướng: fetch sẽ mang theo tiêu đề x-api-key tới địa chỉ mới.

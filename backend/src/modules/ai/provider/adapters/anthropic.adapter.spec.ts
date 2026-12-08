@@ -2,7 +2,7 @@ import { createServer, IncomingHttpHeaders, Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { AiProviderError, generateChecked } from '../ai-provider';
 import { isSiscomToolCallId, NeutralMessage, NeutralRequest, newToolCallId } from '../neutral';
-import { ANTHROPIC_ALLOWED_MODELS, ANTHROPIC_API_VERSION, ANTHROPIC_MAX_TOKENS_CAP, AnthropicAiProvider } from './anthropic.adapter';
+import { ANTHROPIC_ALLOWED_MODELS, ANTHROPIC_API_VERSION, ANTHROPIC_FALLBACK_BETA, ANTHROPIC_MAX_TOKENS_CAP, AnthropicAiProvider } from './anthropic.adapter';
 import { buildProviderRegistry } from './index';
 
 // Mọi bài kiểm ở đây gọi một máy chủ GIẢ chạy tại chỗ (127.0.0.1). Không bài nào ra mạng, không bài nào cần khoá thật.
@@ -62,7 +62,7 @@ const provider = (api: FakeApi, over: Record<string, unknown> = {}): AnthropicAi
 const sent = (api: FakeApi, i = 0): Record<string, unknown> => JSON.parse(api.requests[i].body) as Record<string, unknown>;
 
 describe('AnthropicAiProvider — yêu cầu gửi đi', () => {
-  it('gửi POST /v1/messages với đúng ba tiêu đề của mình, không có tiêu đề thử nghiệm', async () => {
+  it('gửi POST /v1/messages với đúng các tiêu đề của mình', async () => {
     const api = await fakeApi([ok()]);
     await provider(api).generate(req([user('Xin chào')]));
     const r = api.requests[0];
@@ -71,7 +71,7 @@ describe('AnthropicAiProvider — yêu cầu gửi đi', () => {
     expect(r.headers['x-api-key']).toBe(KEY);
     expect(r.headers['anthropic-version']).toBe(ANTHROPIC_API_VERSION);
     expect(r.headers['content-type']).toBe('application/json');
-    expect(r.headers['anthropic-beta']).toBeUndefined();
+    expect(r.headers['anthropic-beta']).toBe(ANTHROPIC_FALLBACK_BETA);
     expect(r.headers.authorization).toBeUndefined();
   });
 
@@ -79,7 +79,8 @@ describe('AnthropicAiProvider — yêu cầu gửi đi', () => {
     const api = await fakeApi([ok()]);
     await provider(api).generate(req([user('Xin chào')], { tools: [LOOKUP], temperature: 0.2 }));
     const body = sent(api);
-    expect(Object.keys(body).sort()).toEqual(['max_tokens', 'messages', 'model', 'output_config', 'system', 'tools']);
+    expect(Object.keys(body).sort()).toEqual(['fallbacks', 'max_tokens', 'messages', 'model', 'output_config', 'system', 'tools']);
+    expect(body.fallbacks).toBe('default');
     expect(body.model).toBe(MODEL);
     expect(body.max_tokens).toBe(300);
     expect(body.system).toBe('Bạn là trợ lý thử nghiệm.');
@@ -92,13 +93,20 @@ describe('AnthropicAiProvider — yêu cầu gửi đi', () => {
     const api = await fakeApi([ok()]);
     await provider(api).generate(req([user('Xin chào')], { temperature: 0.7, requestId: 'run-nhan-vien-42' }));
     const raw = api.requests[0].body;
-    for (const forbidden of ['temperature', 'run-nhan-vien-42', 'requestId', 'metadata', 'user_id', 'tool_choice', 'thinking', 'fallbacks', 'stream']) expect(raw).not.toContain(forbidden);
+    for (const forbidden of ['temperature', 'run-nhan-vien-42', 'requestId', 'metadata', 'user_id', 'tool_choice', 'thinking', 'stream']) expect(raw).not.toContain(forbidden);
   });
 
   it('system rỗng và danh sách công cụ rỗng thì bỏ hẳn trường', async () => {
     const api = await fakeApi([ok()]);
     await provider(api).generate(req([user('Xin chào')], { system: '' }));
-    expect(Object.keys(sent(api)).sort()).toEqual(['max_tokens', 'messages', 'model', 'output_config']);
+    expect(Object.keys(sent(api)).sort()).toEqual(['fallbacks', 'max_tokens', 'messages', 'model', 'output_config']);
+  });
+
+  it('chuyển dự phòng khi bị bộ lọc an toàn từ chối (Owner chọn 08/12/2026): mặc định bật, tắt được khi dựng adapter', async () => {
+    const api = await fakeApi([ok()]);
+    await provider(api, { refusalFallback: false }).generate(req([user('Xin chào')]));
+    expect(api.requests[0].headers['anthropic-beta']).toBeUndefined();
+    expect(Object.keys(sent(api)).sort()).toEqual(['max_tokens', 'messages', 'model', 'output_config', 'system']);
   });
 
   it('mức suy luận đặt được khi dựng adapter', async () => {
@@ -153,6 +161,17 @@ describe('AnthropicAiProvider — câu trả lời', () => {
     })]);
     const r = await generateChecked(provider(api), req([user('Đếm')]), { timeoutMs: 5000 });
     expect(r).toEqual({ text: 'Một. Hai.', toolCalls: [], finishReason: 'stop', usage: { inputTokens: 17, outputTokens: 7 }, providerRequestId: 'req_test_0001' });
+  });
+
+  it('câu trả lời do model dự phòng viết: khối đánh dấu chuyển model bị bỏ qua, nội dung vẫn đọc được', async () => {
+    const api = await fakeApi([ok({
+      model: 'model-du-phong',
+      content: [{ type: 'fallback', from: { model: MODEL }, to: { model: 'model-du-phong' } }, { type: 'text', text: 'Trả lời từ model dự phòng.' }],
+      usage: { input_tokens: 20, output_tokens: 9, iterations: [{ type: 'message' }, { type: 'fallback_message' }] },
+    })]);
+    const r = await generateChecked(provider(api), req([user('x')]), { timeoutMs: 5000 });
+    expect(r).toMatchObject({ text: 'Trả lời từ model dự phòng.', finishReason: 'stop', usage: { inputTokens: 20, outputTokens: 9 } });
+    expect(JSON.stringify(r)).not.toContain('model-du-phong');
   });
 
   it('lời gọi công cụ: nhận mã mới của SISCOM, không mang mã của nhà cung cấp ra ngoài', async () => {
