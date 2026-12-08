@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Actor, Scope } from '../../../common/auth/actor';
 import { newToolCallId } from '../provider/neutral';
 import { DataClass, SourceRef } from './data-policy';
-import { AgentTool, PermissionGate, TOOL_TEXT, ToolRegistry, ToolResult, offerTools, redactJson, runToolCall, toolWireName } from './tool';
+import { AgentTool, PermissionGate, TOOL_TEXT, ToolRegistry, ToolResult, offerTools, runToolCall, safeLogArgs, toolWireName } from './tool';
 
 const actor: Actor = { employeeId: randomUUID(), departmentId: null };
 const gateOf = (perms: Record<string, Scope>, classes: DataClass[]): PermissionGate => ({ scopeFor: (_a, code) => perms[code] ?? null, canSeeClass: (_a, c) => classes.includes(c) });
@@ -41,6 +41,13 @@ describe('đăng ký công cụ', () => {
     expect(() => r.register(tool({ code: `a.${'b'.repeat(70)}` }))).toThrow('TOOL_BAD_CODE');
     expect(() => r.register(tool({ code: 'x.y', permissionCode: 'customer' }))).toThrow('TOOL_BAD_PERMISSION');
     expect(() => r.register(tool({ code: 'x.y', dataClasses: ['SECRET' as DataClass] }))).toThrow('TOOL_BAD_DATA_CLASS');
+    // PR284-R1-SEC-03: công cụ phải khai ít nhất một lớp dữ liệu.
+    expect(() => r.register(tool({ code: 'x.y', dataClasses: [] }))).toThrow('TOOL_BAD_DATA_CLASS');
+    // PR284-R1-SEC-02: danh sách cho phép của nhật ký phải đúng dạng.
+    expect(() => r.register(tool({ code: 'x.y', logArgSchema: { 'ten khach': 'boolean' } }))).toThrow('TOOL_BAD_LOG_SCHEMA');
+    expect(() => r.register(tool({ code: 'x.y', logArgSchema: { q: 'string' as unknown as 'count' } }))).toThrow('TOOL_BAD_LOG_SCHEMA');
+    expect(() => r.register(tool({ code: 'x.y', logArgSchema: { kind: ['có dấu cách'] } }))).toThrow('TOOL_BAD_LOG_SCHEMA');
+    expect(() => r.register(tool({ code: 'x.y', logArgSchema: { argCount: 'count' } }))).toThrow('TOOL_BAD_LOG_SCHEMA');
     expect(() => r.register(tool({ code: 'x.y', inputSchema: { f: (() => 1) as unknown as string } }))).toThrow('TOOL_BAD_SCHEMA');
     expect(r.codes()).toEqual(['crm.customer_search', 'crm.contact_search']);
   });
@@ -80,7 +87,7 @@ describe('chạy một lời gọi công cụ (lần kiểm thứ hai)', () => {
     expect(r.part).toMatchObject({ type: 'tool_result', output: 'Công ty Thử Nghiệm' });
     expect(r.part.isError).toBeUndefined();
     expect(r.log).toMatchObject({ toolCode: 'crm.customer_search', permissionCode: 'customer.read', scope: 'OWN', allowed: true, outcome: 'OK', dataClasses: ['CUSTOMER_DATA'], sourceRefs: [ref], isReusable: true, rowCount: 2 });
-    expect(r.log.argsRedacted).toEqual({ q: '[che:16]' });
+    expect(r.log.argsRedacted).toEqual({ argCount: 1 });
     expect(JSON.stringify(r.log)).not.toContain('Thử Nghiệm');
     expect(r.provenance).toEqual({ dataClasses: ['CUSTOMER_DATA'], sourceRefs: [ref], isReusable: true });
   });
@@ -136,10 +143,12 @@ describe('chạy một lời gọi công cụ (lần kiểm thứ hai)', () => {
     ['khai lớp dữ liệu không tồn tại', { output: 'x', dataClasses: ['SECRET'], sourceRefs: [], rowCount: 0 }],
     ['kết quả không phải chuỗi', { output: 5, dataClasses: [], sourceRefs: [], rowCount: 0 }],
     ['số dòng âm', { output: 'x', dataClasses: [], sourceRefs: [], rowCount: -1 }],
+    ['có nội dung nhưng không khai lớp dữ liệu nào (PR284-R1-SEC-03)', { output: 'nội dung không rõ lớp', dataClasses: [], sourceRefs: [], rowCount: 1 }],
     ['không trả gì', null],
   ])('công cụ viết sai (%s): giữ lại toàn bộ kết quả', async (_name, result) => {
     const r = await run(tool({ execute: async () => result as unknown as ToolResult }));
     expect(r.part).toMatchObject({ output: TOOL_TEXT.WITHHELD, isError: true });
+    expect(JSON.stringify(r)).not.toContain('nội dung không rõ lớp');
     expect(r.log).toMatchObject({ outcome: 'WITHHELD', dataClasses: [], sourceRefs: [] });
     expect(r.provenance).toEqual({ dataClasses: [], sourceRefs: [], isReusable: true });
   });
@@ -167,28 +176,60 @@ describe('chạy một lời gọi công cụ (lần kiểm thứ hai)', () => {
   });
 
   it('kết quả dài bị cắt đúng giới hạn', async () => {
-    const r = await run(tool({ execute: async () => ({ output: 'a'.repeat(500), dataClasses: [], sourceRefs: [], rowCount: 1 }) }), FULL, { maxOutputChars: 100 });
+    const r = await run(tool({ execute: async () => ({ output: 'a'.repeat(500), dataClasses: ['CUSTOMER_DATA'], sourceRefs: [customer()], rowCount: 1 }) }), FULL, { maxOutputChars: 100 });
     expect(r.part.output).toHaveLength(100);
     expect(r.part.output.endsWith(TOOL_TEXT.TRUNCATED)).toBe(true);
   });
 
-  it('công cụ tự khai cách che tham số thì dùng cách đó; khai sai dạng thì che mặc định', async () => {
-    const r = await run(tool({ redactArgs: (a) => ({ qLength: a.q.length }) }));
-    expect(r.log.argsRedacted).toEqual({ qLength: 16 });
-    const r2 = await run(tool({ redactArgs: () => ({ f: (() => 1) as unknown as string }) }));
-    expect(r2.log.argsRedacted).toEqual({ q: '[che:16]' });
+  it('PR284-R1-SEC-02 — nhật ký tham số: mặc định chỉ có số lượng trường; không tên trường, không số, không chuỗi của model', async () => {
+    const r = await run(tool(), FULL, { input: { q: 'Khách Thử Nghiệm', soDienThoai: 900000000, 'Nguyen Van A': 1, giaMua: 123456789 } });
+    expect(r.log.argsRedacted).toEqual({ argCount: 4 });
+    const logged = JSON.stringify(r.log);
+    for (const leak of ['Thử Nghiệm', '900000000', 'Nguyen', '123456789', 'soDienThoai', 'giaMua']) expect(logged).not.toContain(leak);
+    // Các nhánh bị từ chối và tham số sai cũng chỉ ghi số lượng trường.
+    const denied = await run(tool(), gateOf({}, ['CUSTOMER_DATA']), { input: { q: 'bí mật', giaMua: 123456789 } });
+    expect(denied.log.argsRedacted).toEqual({ argCount: 2 });
+    const bad = await run(tool(), FULL, { input: { q: 5, 'Nguyen Van A': 987654321 } });
+    expect(bad.log).toMatchObject({ outcome: 'BAD_ARGS', argsRedacted: { argCount: 2 } });
+  });
+
+  it('PR284-R1-SEC-02 — công cụ khai danh sách cho phép: chỉ trường đã khai, đúng kiểu đóng, mới vào nhật ký', async () => {
+    const schema = { qLength: 'count', exact: 'boolean', kind: ['name', 'phone'] } as const;
+    const r = await run(tool({ logArgSchema: schema, logArgs: (a) => ({ qLength: a.q.length, exact: true, kind: 'name', q: a.q, tenKhach: 'Nguyễn Văn A', gia: 123456789 }) }));
+    expect(r.log.argsRedacted).toEqual({ argCount: 1, qLength: 16, exact: true, kind: 'name' });
+    // Giá trị sai kiểu bị bỏ: chuỗi tự do ở trường liệt kê, số ngoài khoảng (số điện thoại, giá), số thực, chuỗi ở trường đếm.
+    const r2 = await run(tool({ logArgSchema: schema, logArgs: () => ({ qLength: 900000000, exact: 'Khách Thử Nghiệm', kind: 'Khách Thử Nghiệm' }) }));
+    expect(r2.log.argsRedacted).toEqual({ argCount: 1 });
+    const r3 = await run(tool({ logArgSchema: schema, logArgs: () => ({ qLength: 1.5, exact: 1, kind: ['name'] }) }));
+    expect(r3.log.argsRedacted).toEqual({ argCount: 1 });
+    // Có hàm đề nghị giá trị nhưng không khai danh sách cho phép: không trường nào được ghi.
+    const r4 = await run(tool({ logArgs: (a) => ({ q: a.q, n: 5 }) }));
+    expect(r4.log.argsRedacted).toEqual({ argCount: 1 });
+    // Hàm đề nghị giá trị ném lỗi: không chạy công cụ, không lọt thông điệp.
+    const r5 = await run(tool({ logArgSchema: schema, logArgs: () => { throw new Error('Khách Thử Nghiệm'); } }));
+    expect(r5.log).toMatchObject({ outcome: 'BAD_ARGS', argsRedacted: { argCount: 1 } });
+    expect(JSON.stringify([r2, r3, r4, r5].map((x) => x.log))).not.toContain('Thử Nghiệm');
   });
 });
 
-describe('che tham số mặc định', () => {
-  it('giữ cấu trúc, số và đúng-sai; mọi chuỗi chỉ còn độ dài', () => {
-    expect(redactJson({ ten: 'Nguyễn', sl: 3, ok: true, rong: null, ds: ['a', 2], con: { sdt: '0900000000' } })).toEqual({ ten: '[che:6]', sl: 3, ok: true, rong: null, ds: ['[che:1]', 2], con: { sdt: '[che:10]' } });
+describe('PR284-R1-SEC-02 — safeLogArgs', () => {
+  it('không sao chép gì từ tham số gốc ngoài số lượng trường', () => {
+    expect(safeLogArgs(undefined, null, { ten: 'Nguyễn', sl: 3, con: { sdt: '0900000000' } })).toEqual({ argCount: 3 });
+    expect(safeLogArgs(undefined, { ten: 'Nguyễn' }, 'không phải đối tượng')).toEqual({ argCount: 0 });
+    expect(safeLogArgs({ n: 'count' }, ['a'], {})).toEqual({ argCount: 0 });
   });
 
-  it('giới hạn độ sâu và số phần tử', () => {
-    let deep: Record<string, unknown> = { v: 'x' };
-    for (let i = 0; i < 10; i += 1) deep = { d: deep };
-    expect(JSON.stringify(redactJson(deep as never))).toContain('[che]');
-    expect(redactJson(Array.from({ length: 80 }, (_v, i) => i))).toHaveLength(50);
+  it('giới hạn của kiểu đếm và kiểu liệt kê', () => {
+    const schema = { n: 'count', k: ['a', 'b'] } as const;
+    expect(safeLogArgs(schema, { n: 0, k: 'b' }, {})).toEqual({ argCount: 0, n: 0, k: 'b' });
+    expect(safeLogArgs(schema, { n: 10_000 }, {})).toEqual({ argCount: 0, n: 10_000 });
+    expect(safeLogArgs(schema, { n: 10_001, k: 'c' }, {})).toEqual({ argCount: 0 });
+    expect(safeLogArgs(schema, { n: -1 }, {})).toEqual({ argCount: 0 });
+    expect(safeLogArgs(schema, { n: Number.NaN }, {})).toEqual({ argCount: 0 });
+  });
+
+  it('danh sách cho phép sai dạng thì không trường nào được ghi; trường thừa hưởng qua prototype bị bỏ', () => {
+    expect(safeLogArgs({ 'ten khach': 'boolean' } as never, { 'ten khach': true }, {})).toEqual({ argCount: 0 });
+    expect(safeLogArgs({ n: 'count' }, Object.create({ n: 5 }), {})).toEqual({ argCount: 0 });
   });
 });

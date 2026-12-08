@@ -3,8 +3,8 @@ import type { Actor, Scope } from '../../../../common/auth/actor';
 import { AiProvider, AiProviderError, AiProviderErrorKind, AiProviderRegistry } from '../../provider/ai-provider';
 import { JsonObject, NeutralFinishReason, NeutralRequest, NeutralResponse, newToolCallId } from '../../provider/neutral';
 import { BudgetRule, BudgetUsage, RunStatus, chargeableMicroUsd, countsAsRun, decideBudget, periodStart } from '../budget';
-import { DataClass, SourceRef, sourceRefKey } from '../data-policy';
-import { AgentCode, AgentConfig, AgentConfigPort, AgentVersion, BeginRunInput, BeginRunResult, CloseRunInput, ConversationPort, ConversationRef, ModelRef, RunStorePort, RunningRunView, SourceAccessPort, StoredMessage, SweepStorePort } from '../ports';
+import { DataClass, SourceRef, sealProvenance, sourceRefKey } from '../data-policy';
+import { AgentCode, AgentConfig, AgentConfigPort, AgentVersion, BeginRunInput, BeginRunResult, CloseRunInput, ConversationPort, ConversationRef, InputGuardPort, ModelRef, RunStorePort, RunningRunView, SourceAccessPort, StoredMessage, SweepStorePort } from '../ports';
 import { PermissionGate, ToolCallLog } from '../tool';
 
 // CHỈ DÙNG TRONG BÀI KIỂM. Hiện thực trong bộ nhớ của các cổng ở ports.ts, giữ đúng các luật mà lớp lưu trữ thật phải giữ
@@ -18,8 +18,11 @@ export interface MemRun {
   agentVersionId: string;
   employeeId: string;
   providerKey: string;
+  // Model SISCOM đã yêu cầu (lúc tạo lượt là model cấu hình; khi đóng là model của lời gọi cuối).
   modelIdText: string;
   servedModels: string[];
+  servedModelUnknown: boolean;
+  costUncertain: boolean;
   status: RunStatus;
   inputTokens: number;
   outputTokens: number;
@@ -60,6 +63,9 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
   clock = new Date('2026-12-08T03:00:00.000Z');
   failAppendToolCall = false;
 
+  // Cổng kiểm câu hỏi dùng trong bài kiểm: mặc định không nhận diện lớp nào; bài kiểm thay bằng hàm khác khi cần.
+  classifyInput: (text: string) => { dataClasses: DataClass[] } | Promise<{ dataClasses: DataClass[] }> = () => ({ dataClasses: [] });
+  readonly inputGuard: InputGuardPort = { classify: async (_actor, text) => this.classifyInput(text) };
   readonly agentPort: AgentConfigPort = { get: async (code) => this.agents.get(code) ?? null };
   readonly conversationPort: ConversationPort = {
     get: async (id) => this.conversationsById.get(id) ?? null,
@@ -134,6 +140,8 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
       providerKey: input.providerKey,
       modelIdText: input.modelIdText,
       servedModels: [],
+      servedModelUnknown: false,
+      costUncertain: false,
       status,
       inputTokens: 0,
       outputTokens: 0,
@@ -166,7 +174,7 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
       return { ok: false, reason: decision.reason, runId: refused.id };
     }
     const run = this.newRun(input, 'RUNNING');
-    this.messages.push({ conversationId: input.conversationId, seq: this.nextSeq(input.conversationId), runId: run.id, message: clone(input.userMessage), dataClasses: [], sourceRefs: [], isReusable: true });
+    this.messages.push({ conversationId: input.conversationId, seq: this.nextSeq(input.conversationId), runId: run.id, message: clone(input.userMessage), ...sealProvenance({ dataClasses: [...input.userMessageDataClasses], sourceRefs: [], isReusable: true }) });
     return { ok: true, runId: run.id };
   }
 
@@ -177,9 +185,12 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
     return true;
   }
 
-  async appendToolCall(runId: string, seq: number, log: ToolCallLog): Promise<void> {
+  async appendToolCall(runId: string, workerId: string, seq: number, log: ToolCallLog): Promise<boolean> {
     if (this.failAppendToolCall) throw new Error('lỗi lưu trữ giả — chuỗi này không được lọt ra ngoài');
+    const run = this.runsById.get(runId);
+    if (!run || run.status !== 'RUNNING' || run.workerId !== workerId) return false;
     this.toolCalls.push({ ...clone(log), runId, seq });
+    return true;
   }
 
   async close(runId: string, workerId: string, input: CloseRunInput): Promise<boolean> {
@@ -190,8 +201,10 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
       finishedAt: input.finishedAt,
       closedBy: 'WORKER',
       providerKey: input.providerKey,
-      modelIdText: input.modelIdText,
+      modelIdText: input.requestedModelIdText,
       servedModels: [...input.servedModels],
+      servedModelUnknown: input.servedModelUnknown,
+      costUncertain: input.costUncertain,
       inputTokens: input.inputTokens,
       outputTokens: input.outputTokens,
       costMicroUsd: input.costMicroUsd,
@@ -268,7 +281,7 @@ export class ScriptedProvider implements AiProvider {
   readonly requests: NeutralRequest[] = [];
   private readonly script: ScriptStep[];
 
-  constructor(readonly key: string, script: ScriptStep[] = []) {
+  constructor(readonly key: string, script: ScriptStep[] = [], readonly maxAttemptsPerCall?: number) {
     this.script = [...script];
   }
 

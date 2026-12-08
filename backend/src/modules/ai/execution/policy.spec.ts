@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { BudgetRule, applicableBudgets, chargeableMicroUsd, costMicroUsd, countsAsRun, decideBudget, periodStart, reserveMicroUsd } from './budget';
+import { BudgetRule, applicableBudgets, chargeableMicroUsd, costMicroUsd, countsAsRun, decideBudget, maxBillableAttempts, periodStart, reserveMicroUsd } from './budget';
 import { MAX_SOURCE_REFS, Provenance, SourceRef, mergeProvenance, normalizeClasses, normalizeSourceRefs, sealProvenance, unionClasses } from './data-policy';
 
 const ref = (type: SourceRef['type'] = 'customer'): SourceRef => ({ type, id: randomUUID() });
@@ -74,8 +74,17 @@ describe('chi phí ước tính', () => {
     expect(() => reserveMicroUsd([], o)).toThrow(RangeError);
   });
 
+  it('PR284-R1-COST-01 — số lần gửi có thể bị tính tiền gồm cả lần chuyển model dự phòng và các lần adapter tự gửi lại', () => {
+    expect(maxBillableAttempts({ maxToolRounds: 3, hasFallback: false, attemptsPerCall: 1 })).toBe(4);
+    expect(maxBillableAttempts({ maxToolRounds: 3, hasFallback: true, attemptsPerCall: 1 })).toBe(5);
+    expect(maxBillableAttempts({ maxToolRounds: 3, hasFallback: true, attemptsPerCall: 3 })).toBe(15);
+    expect(maxBillableAttempts({ maxToolRounds: 0, hasFallback: false, attemptsPerCall: 3 })).toBe(3);
+    expect(() => maxBillableAttempts({ maxToolRounds: 1, hasFallback: false, attemptsPerCall: 0 })).toThrow(RangeError);
+    expect(() => maxBillableAttempts({ maxToolRounds: -1, hasFallback: false, attemptsPerCall: 1 })).toThrow(RangeError);
+  });
+
   it('số tiền một lượt chiếm trong hạn mức theo trạng thái (mục 3.6a)', () => {
-    const base = { costMicroUsd: 100n, reservedCostMicroUsd: 500n, reconciledCostMicroUsd: null };
+    const base = { costMicroUsd: 100n, reservedCostMicroUsd: 500n, reconciledCostMicroUsd: null, costUncertain: false };
     expect(chargeableMicroUsd({ ...base, status: 'RUNNING' })).toBe(500n);
     expect(chargeableMicroUsd({ ...base, status: 'SUCCEEDED' })).toBe(100n);
     expect(chargeableMicroUsd({ ...base, status: 'FAILED' })).toBe(100n);
@@ -83,6 +92,11 @@ describe('chi phí ước tính', () => {
     expect(chargeableMicroUsd({ ...base, status: 'ABANDONED', costMicroUsd: 900n })).toBe(900n);
     expect(chargeableMicroUsd({ ...base, status: 'REFUSED_BUDGET' })).toBe(0n);
     expect(chargeableMicroUsd({ ...base, status: 'TIMED_OUT', reconciledCostMicroUsd: 0n })).toBe(0n);
+    // PR284-R1-COST-02: chi phí chưa xác định thì phần giữ chỗ không được nhả, dù lượt đã đóng FAILED hay SUCCEEDED.
+    expect(chargeableMicroUsd({ ...base, status: 'FAILED', costUncertain: true })).toBe(500n);
+    expect(chargeableMicroUsd({ ...base, status: 'SUCCEEDED', costUncertain: true })).toBe(500n);
+    expect(chargeableMicroUsd({ ...base, status: 'FAILED', costUncertain: true, costMicroUsd: 700n })).toBe(700n);
+    expect(chargeableMicroUsd({ ...base, status: 'FAILED', costUncertain: true, reconciledCostMicroUsd: 120n })).toBe(120n);
     expect(countsAsRun('REFUSED_BUDGET')).toBe(false);
     expect(countsAsRun('FAILED')).toBe(true);
   });

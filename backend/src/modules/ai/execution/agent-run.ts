@@ -1,15 +1,15 @@
 import type { Actor } from '../../../common/auth/actor';
-import { AiProviderError, AiProviderRegistry, generateChecked } from '../provider/ai-provider';
+import { AiProvider, AiProviderError, AiProviderErrorKind, AiProviderRegistry, generateChecked } from '../provider/ai-provider';
 import { NeutralMessage, NeutralPart, NeutralRequest, NeutralResponse, validateNeutralMessages } from '../provider/neutral';
-import { ModelPrice, costMicroUsd, reserveMicroUsd } from './budget';
-import { DataClass, Provenance, SourceRef, emptyProvenance, isRestricted, mergeProvenance, sourceRefKey } from './data-policy';
-import { AGENT_USE_PERMISSION, AgentCode, AgentConfigPort, AgentVersion, CloseRunInput, ConversationPort, ModelRef, RunStorePort, SourceAccessPort, StoredMessage } from './ports';
+import { ModelPrice, costMicroUsd, maxBillableAttempts, reserveMicroUsd } from './budget';
+import { DataClass, Provenance, SourceRef, emptyProvenance, isRestricted, mergeProvenance, normalizeClasses, sealProvenance, sourceRefKey } from './data-policy';
+import { AGENT_USE_PERMISSION, AgentCode, AgentConfigPort, AgentVersion, CloseRunInput, ConversationPort, InputGuardPort, ModelRef, RunStorePort, SourceAccessPort, StoredMessage } from './ports';
 import { OfferedTool, PermissionGate, ToolRegistry, offerTools, runToolCall } from './tool';
 
 // Agent Execution (docs/SISCOM_AI_ARCHITECTURE_R0.md mục 4.1, 5.3, 5.3a, 13; docs/SISCOM_AI_R1_DB_PLAN.md mục 3.6, 3.6a, 3.11).
 // Một lần gọi runAgentTurn = một lượt chạy (một câu hỏi của nhân viên). Bộ chạy:
 //   - luôn chạy bằng Actor của nhân viên đang hỏi; Agent không phải một tài khoản;
-//   - kiểm quyền dùng Agent và hạn mức TRƯỚC khi gọi nhà cung cấp;
+//   - kiểm quyền dùng Agent, kiểm lớp dữ liệu của câu hỏi và hạn mức TRƯỚC khi gọi nhà cung cấp;
 //   - dựng lại ngữ cảnh từ lịch sử đã lưu của SISCOM ở mỗi lượt, và kiểm lại quyền với từng tin nhắn cũ;
 //   - không gửi ra ngoài nội dung mang lớp Restricted;
 //   - chỉ ghi câu trả lời khi đóng lượt thành công, và không bao giờ ghi đè một lượt đã bị bên khác đóng.
@@ -33,6 +33,8 @@ export interface AgentRunDeps {
   conversations: ConversationPort;
   access: SourceAccessPort;
   permissions: PermissionGate;
+  // Cổng kiểm câu hỏi (bắt buộc): không có cổng thì không câu hỏi nào được gửi đi.
+  inputGuard: InputGuardPort;
   runs: RunStorePort;
   tools: ToolRegistry;
   providers: AiProviderRegistry;
@@ -50,14 +52,14 @@ export interface AgentRunInput {
   requestId: string | null;
 }
 
-export const RUN_REJECT_REASONS = ['EMPTY_INPUT', 'INPUT_TOO_LONG', 'AGENT_UNAVAILABLE', 'FORBIDDEN', 'CONVERSATION_NOT_FOUND', 'CONVERSATION_BUSY', 'PROVIDER_NOT_CONFIGURED'] as const;
+export const RUN_REJECT_REASONS = ['EMPTY_INPUT', 'INPUT_TOO_LONG', 'AGENT_UNAVAILABLE', 'FORBIDDEN', 'CONVERSATION_NOT_FOUND', 'CONVERSATION_BUSY', 'PROVIDER_NOT_CONFIGURED', 'INPUT_RESTRICTED', 'INPUT_CHECK_FAILED'] as const;
 export type RunRejectReason = (typeof RUN_REJECT_REASONS)[number];
 
 export type AgentRunResult =
   // Không tạo lượt chạy nào.
   | { status: 'REJECTED'; reason: RunRejectReason }
   | { status: 'REFUSED_BUDGET'; runId: string | null; reason: 'NO_GLOBAL_BUDGET' | 'BUDGET_EXCEEDED' }
-  | { status: 'SUCCEEDED'; runId: string; text: string; truncated: boolean; dataClasses: DataClass[]; sourceRefs: SourceRef[]; isReusable: boolean; inputTokens: number; outputTokens: number; costMicroUsd: bigint; modelIdText: string }
+  | { status: 'SUCCEEDED'; runId: string; text: string; truncated: boolean; dataClasses: DataClass[]; sourceRefs: SourceRef[]; isReusable: boolean; inputTokens: number; outputTokens: number; costMicroUsd: bigint; costUncertain: boolean; servedModel: string | null }
   | { status: 'FAILED' | 'TIMED_OUT'; runId: string; errorCode: string }
   // Lượt đã bị bên khác đóng (bộ quét) trong lúc đang xử lý: kết quả bị bỏ, không ghi gì thêm.
   | { status: 'CLOSED_EXTERNALLY'; runId: string };
@@ -130,7 +132,24 @@ async function loadHistory(conversationId: string, actor: Actor, deps: AgentRunD
   return { messages: all.map((m) => m.message), provenance: mergeProvenance(all) };
 }
 
-const failKind = (e: unknown): string => (e instanceof AiProviderError ? e.kind : 'UNAVAILABLE');
+const failKind = (e: unknown): AiProviderErrorKind => (e instanceof AiProviderError ? e.kind : 'UNAVAILABLE');
+
+// Lỗi mà yêu cầu CHẮC CHẮN chưa được nhà cung cấp xử lý (bị chặn trước khi gửi, hoặc bị từ chối vì khoá): không phát sinh
+// phí. Mọi loại lỗi khác (hết thời gian, mất kết nối, bị giới hạn tần suất sau các lần gửi lại, câu trả lời sai dạng) đều
+// có thể đã bị tính tiền mà SISCOM không nhận được số token => chi phí của lượt là CHƯA XÁC ĐỊNH (PR284-R1-COST-02).
+const NOT_BILLED_KINDS: readonly AiProviderErrorKind[] = ['INVALID_REQUEST', 'UNKNOWN_PROVIDER', 'AUTH'];
+
+// Số lần adapter có thể gửi yêu cầu cho một lời gọi. Khai báo thiếu = 1; khai báo sai dạng = trần 10 (thà giữ chỗ dư).
+const MAX_DECLARED_ATTEMPTS = 10;
+export function attemptsPerCall(provider: AiProvider): number {
+  const n = provider.maxAttemptsPerCall;
+  if (n === undefined) return 1;
+  return Number.isInteger(n) && n >= 1 && n <= MAX_DECLARED_ATTEMPTS ? n : MAX_DECLARED_ATTEMPTS;
+}
+
+// Model nhà cung cấp báo về có đúng là model đã yêu cầu không. Chấp nhận dạng "tên đã yêu cầu + hậu tố phiên bản"
+// (ví dụ yêu cầu 'model-a', báo về 'model-a-20261201'). Khác đi thì đơn giá áp dụng chưa chắc đúng.
+export const servedMatches = (requested: string, served: string): boolean => served === requested || served.startsWith(requested + '-');
 
 export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Promise<AgentRunResult> {
   const limits: RunLimits = { ...DEFAULT_RUN_LIMITS, ...deps.limits };
@@ -143,6 +162,22 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
 
   const usePermission = AGENT_USE_PERMISSION[input.agentCode];
   if (!usePermission || deps.permissions.scopeFor(actor, usePermission) === null) return { status: 'REJECTED', reason: 'FORBIDDEN' };
+
+  // Câu hỏi của nhân viên cũng là dữ liệu đi ra nhà cung cấp (PR284-R1-SEC-01). Fail-closed: cổng lỗi hoặc trả sai dạng thì
+  // từ chối; có lớp Restricted thì từ chối (kể cả khi người hỏi được xem lớp đó); có lớp người hỏi không được xem thì từ chối.
+  // Bị từ chối ở đây thì câu hỏi KHÔNG được lưu và KHÔNG tạo lượt chạy.
+  let inputClasses: DataClass[] | null;
+  try {
+    const verdict = await deps.inputGuard.classify(actor, input.text);
+    inputClasses = verdict && typeof verdict === 'object' ? normalizeClasses(verdict.dataClasses) : null;
+  } catch {
+    inputClasses = null;
+  }
+  if (inputClasses === null) return { status: 'REJECTED', reason: 'INPUT_CHECK_FAILED' };
+  if (inputClasses.some(isRestricted)) return { status: 'REJECTED', reason: 'INPUT_RESTRICTED' };
+  if (!inputClasses.every((c) => deps.permissions.canSeeClass(actor, c))) return { status: 'REJECTED', reason: 'INPUT_CHECK_FAILED' };
+  // Câu hỏi không gắn với đối tượng nguồn nào: có dữ liệu khách hàng thì lượt này không được tái dùng (mục 3.11).
+  const inputProvenance = sealProvenance({ dataClasses: inputClasses, sourceRefs: [], isReusable: true });
 
   const agent = await deps.agents.get(input.agentCode);
   const version: AgentVersion | null = agent && agent.isEnabled ? agent.currentVersion : null;
@@ -157,8 +192,15 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
   const fallback: ModelRef | null = version.fallbackModel && version.fallbackModel.isEnabled && registered.has(version.fallbackModel.providerKey) ? version.fallbackModel : null;
 
   // ── Giữ chỗ hạn mức và tạo lượt. Bị từ chối ở đây thì nhà cung cấp chưa hề được gọi. ──
+  // Giữ chỗ cho MỌI lần gửi có thể bị tính tiền: các vòng công cụ, câu trả lời cuối, lần chuyển sang model dự phòng, và
+  // các lần adapter tự gửi lại bên trong mỗi lời gọi (PR284-R1-COST-01). Tính theo lời gọi đắt nhất trong các model có thể dùng.
   const prices: ModelPrice[] = [version.model.price, ...(fallback ? [fallback.price] : [])];
-  const reserved = reserveMicroUsd(prices, { maxCalls: version.maxToolRounds + 1, maxInputTokensPerCall: limits.maxContextBytes, maxOutputTokensPerCall: version.maxOutputTokens });
+  const attempts = Math.max(attemptsPerCall(deps.providers.get(version.model.providerKey)), fallback ? attemptsPerCall(deps.providers.get(fallback.providerKey)) : 1);
+  const reserved = reserveMicroUsd(prices, {
+    maxCalls: maxBillableAttempts({ maxToolRounds: version.maxToolRounds, hasFallback: fallback !== null, attemptsPerCall: attempts }),
+    maxInputTokensPerCall: limits.maxContextBytes,
+    maxOutputTokensPerCall: version.maxOutputTokens,
+  });
   const startedAt = now();
   const deadlineMs = startedAt.getTime() + version.timeoutSeconds * 1000;
   const userMessage: NeutralMessage = { role: 'user', parts: [textPart(input.text)] };
@@ -176,6 +218,7 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
     workerId: deps.workerId,
     requestId: input.requestId,
     userMessage,
+    userMessageDataClasses: inputProvenance.dataClasses,
   });
   if (!begun.ok) {
     if (begun.reason === 'CONVERSATION_BUSY') return { status: 'REJECTED', reason: 'CONVERSATION_BUSY' };
@@ -194,7 +237,11 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
   let calls = 0;
   let providerRequestId: string | null = null;
   const servedModels: string[] = [];
+  let lastServed: string | null = null;
+  let servedModelUnknown = false;
+  let costUncertain = false;
   let provenance: Provenance = emptyProvenance();
+  const priciest = (inTok: number, outTok: number): bigint => prices.map((p) => costMicroUsd(p, inTok, outTok)).reduce((a, b) => (a > b ? a : b));
   const produced: NeutralMessage[] = [];
 
   const close = async (status: CloseRunInput['status'], errorCode: string | null, messages: CloseRunInput['messages']): Promise<boolean> =>
@@ -202,8 +249,10 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
       status,
       finishedAt: now(),
       providerKey: model.providerKey,
-      modelIdText: servedModels.length ? servedModels[servedModels.length - 1] : model.modelId,
+      requestedModelIdText: model.modelId,
       servedModels: [...servedModels],
+      servedModelUnknown,
+      costUncertain,
       inputTokens,
       outputTokens,
       costMicroUsd: cost,
@@ -229,7 +278,7 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
 
     const fixedBytes = size({ system: version.systemPrompt, tools, user: userMessage });
     const history = await loadHistory(conversation.id, actor, deps, limits, limits.maxContextBytes - fixedBytes);
-    provenance = history.provenance;
+    provenance = mergeProvenance([history.provenance, inputProvenance]);
 
     for (;;) {
       const remaining = deadlineMs - now().getTime();
@@ -254,6 +303,7 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
       } catch (e) {
         // Model dự phòng của SISCOM: chỉ thử MỘT lần cho cả lượt, chỉ với lỗi tạm thời, và chỉ khi còn thời gian.
         const retryable = e instanceof AiProviderError && e.retryable;
+        if (!NOT_BILLED_KINDS.includes(failKind(e))) costUncertain = true;
         const left = deadlineMs - now().getTime();
         if (!retryable || !fallback || switchedToFallback || left < 1 || (!fallback.supportsTools && (offered.length > 0 || produced.length > 0))) {
           return await stop(left < 1 ? 'TIMED_OUT' : 'FAILED', left < 1 ? 'DEADLINE' : `PROVIDER_${failKind(e)}`);
@@ -263,6 +313,7 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
         try {
           res = await generateChecked(deps.providers.get(model.providerKey), { ...req, model: model.modelId, tools: model.supportsTools ? tools : [] }, { timeoutMs: Math.min(left, MAX_PROVIDER_TIMEOUT_MS) });
         } catch (e2) {
+          if (!NOT_BILLED_KINDS.includes(failKind(e2))) costUncertain = true;
           const left2 = deadlineMs - now().getTime();
           return await stop(left2 < 1 ? 'TIMED_OUT' : 'FAILED', left2 < 1 ? 'DEADLINE' : `PROVIDER_${failKind(e2)}`);
         }
@@ -270,10 +321,19 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
 
       inputTokens += res.usage.inputTokens;
       outputTokens += res.usage.outputTokens;
-      cost += costMicroUsd(model.price, res.usage.inputTokens, res.usage.outputTokens);
       providerRequestId = res.providerRequestId;
-      const served = res.servedModel ?? model.modelId;
-      if (!servedModels.includes(served)) servedModels.push(served);
+      // Model thực tế: chỉ ghi điều nhà cung cấp báo. Không báo thì là CHƯA BIẾT, không lấy model đã yêu cầu thế vào
+      // (PR284-R1-AUDIT-01). Model trả lời không khớp model đã yêu cầu (nhà cung cấp tự chuyển model), hoặc không rõ, thì
+      // đơn giá chưa chắc đúng: tính theo đơn giá CAO NHẤT trong các model của cấu hình và đánh dấu chi phí chưa xác định.
+      lastServed = res.servedModel;
+      if (res.servedModel === null) servedModelUnknown = true;
+      else if (!servedModels.includes(res.servedModel)) servedModels.push(res.servedModel);
+      if (res.servedModel !== null && servedMatches(model.modelId, res.servedModel)) {
+        cost += costMicroUsd(model.price, res.usage.inputTokens, res.usage.outputTokens);
+      } else {
+        cost += priciest(res.usage.inputTokens, res.usage.outputTokens);
+        costUncertain = true;
+      }
 
       if (res.finishReason === 'refused') return await stop('FAILED', 'PROVIDER_REFUSED');
 
@@ -288,7 +348,8 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
           const left = deadlineMs - now().getTime();
           const outcome = await runToolCall({ offered, call, actor, gate: deps.permissions, timeoutMs: Math.max(0, Math.floor(left)), maxOutputChars: limits.maxToolOutputChars });
           toolSeq += 1;
-          await deps.runs.appendToolCall(runId, toolSeq, outcome.log, now());
+          // Lượt đã bị bên khác đóng (bộ quét) trong lúc công cụ chạy: không ghi nhật ký, không gọi nhà cung cấp nữa (PR284-R1-STATE-01).
+          if (!(await deps.runs.appendToolCall(runId, deps.workerId, toolSeq, outcome.log, now()))) return { status: 'CLOSED_EXTERNALLY', runId };
           provenance = mergeProvenance([provenance, outcome.provenance]);
           results.push(outcome.part);
         }
@@ -317,7 +378,8 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
         inputTokens,
         outputTokens,
         costMicroUsd: cost,
-        modelIdText: servedModels[servedModels.length - 1],
+        costUncertain,
+        servedModel: lastServed,
       };
     }
   } catch {

@@ -70,6 +70,18 @@ export interface SourceAccessPort {
   canRead(actor: Actor, ref: SourceRef): Promise<boolean>;
 }
 
+// Cổng kiểm câu hỏi của nhân viên TRƯỚC khi nó được lưu hay gửi ra nhà cung cấp AI (PR284-R1-SEC-01).
+// Hiện thực thật (luật nhận diện giá mua, biên lợi nhuận, số liệu tài chính…) thuộc PR sau; ở đây chỉ có hợp đồng.
+// Bộ chạy xử lý theo hướng fail-closed: cổng ném lỗi, trả sai dạng, trả lớp Restricted hoặc lớp người hỏi không được xem
+// thì câu hỏi bị từ chối và không đi đâu cả.
+export interface InputVerdict {
+  // Mọi lớp dữ liệu nhận diện được trong câu hỏi. Rỗng = không nhận diện được lớp nào.
+  dataClasses: DataClass[];
+}
+export interface InputGuardPort {
+  classify(actor: Actor, text: string): Promise<InputVerdict>;
+}
+
 export interface BeginRunInput {
   conversationId: string;
   agentCode: AgentCode;
@@ -83,6 +95,8 @@ export interface BeginRunInput {
   workerId: string;
   requestId: string | null;
   userMessage: NeutralMessage;
+  // Lớp dữ liệu của câu hỏi, do cổng kiểm đầu vào xác định (không bao giờ có lớp Restricted: câu hỏi đó đã bị từ chối).
+  userMessageDataClasses: DataClass[];
 }
 
 export type BeginRunResult =
@@ -95,12 +109,16 @@ export type BeginRunResult =
 export interface CloseRunInput {
   status: Exclude<RunStatus, 'RUNNING' | 'REFUSED_BUDGET' | 'ABANDONED'>;
   finishedAt: Date;
-  // Nhà cung cấp và model THỰC TẾ của lời gọi cuối (PR283-R1-AUDIT-01): khác cấu hình khi đã rơi về model dự phòng của
-  // SISCOM hoặc khi nhà cung cấp tự chuyển model.
+  // Nhà cung cấp và model SISCOM ĐÃ YÊU CẦU ở lời gọi cuối (khác cấu hình chính khi đã rơi về model dự phòng của SISCOM).
   providerKey: string;
-  modelIdText: string;
-  // Mọi model đã trả lời trong lượt, theo thứ tự xuất hiện, không trùng.
+  requestedModelIdText: string;
+  // Model THỰC TẾ do nhà cung cấp báo về (PR283-R1-AUDIT-01, PR284-R1-AUDIT-01), theo thứ tự xuất hiện, không trùng.
+  // Chỉ chứa giá trị nhà cung cấp thật sự báo; KHÔNG BAO GIỜ điền model đã yêu cầu vào đây để thay cho giá trị thiếu.
   servedModels: string[];
+  // true = có ít nhất một lời gọi mà nhà cung cấp không báo (hoặc báo sai dạng) model đã trả lời.
+  servedModelUnknown: boolean;
+  // true = chi phí ghi ở costMicroUsd chưa chắc đủ: phần giữ chỗ phải được giữ tới khi đối soát (PR284-R1-COST-02).
+  costUncertain: boolean;
   inputTokens: number;
   outputTokens: number;
   costMicroUsd: bigint;
@@ -118,7 +136,9 @@ export interface RunStorePort {
   begin(input: BeginRunInput): Promise<BeginRunResult>;
   // false = lượt không còn RUNNING hoặc không còn do tiến trình này giữ.
   heartbeat(runId: string, workerId: string, at: Date): Promise<boolean>;
-  appendToolCall(runId: string, seq: number, log: ToolCallLog, occurredAt: Date): Promise<void>;
+  // Chỉ ghi khi lượt còn RUNNING và do đúng tiến trình này giữ (cùng điều kiện với close). false = lượt đã bị bên khác
+  // đóng: KHÔNG ghi dòng nào (PR284-R1-STATE-01).
+  appendToolCall(runId: string, workerId: string, seq: number, log: ToolCallLog, occurredAt: Date): Promise<boolean>;
   // Cập nhật có điều kiện `status = RUNNING` và đúng tiến trình giữ lượt. false = đã có bên khác đóng trước (bộ quét):
   // KHÔNG được ghi đè và KHÔNG ghi tin nhắn nào.
   close(runId: string, workerId: string, input: CloseRunInput): Promise<boolean>;

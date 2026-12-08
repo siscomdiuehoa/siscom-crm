@@ -40,7 +40,7 @@ describe('T17 — đổi nhà cung cấp giữa cuộc trò chuyện', () => {
     const providers = new AiProviderRegistry();
     providers.register(alpha);
     providers.register(beta);
-    const deps: AgentRunDeps = { agents: w.agentPort, conversations: w.conversationPort, access: w, permissions: w, runs: w, tools, providers, workerId: 'w-1', now: w.now };
+    const deps: AgentRunDeps = { agents: w.agentPort, conversations: w.conversationPort, access: w, permissions: w, inputGuard: w.inputGuard, runs: w, tools, providers, workerId: 'w-1', now: w.now };
     const ask = (text: string): Promise<AgentRunResult> => runAgentTurn(deps, { actor, agentCode: 'sales', conversationId: conv.id, text, requestId: null });
 
     // Lượt một với nhà cung cấp A.
@@ -53,7 +53,7 @@ describe('T17 — đổi nhà cung cấp giữa cuộc trò chuyện', () => {
     // Owner đổi sang nhà cung cấp B bằng một phiên bản cấu hình mới — không chạm vào lịch sử.
     w.agents.set('sales', { code: 'sales', isEnabled: true, currentVersion: agentVersion({ versionNo: 2, toolCodes: ['crm.customer_search'], model: modelRef({ providerKey: 'nha-b', modelId: 'model-b' }) }) });
     const second = await ask('Khách đó còn hoạt động không?');
-    expect(second).toMatchObject({ status: 'SUCCEEDED', text: 'Vâng, vẫn là khách đó.', modelIdText: 'model-b', dataClasses: ['CUSTOMER_DATA'], sourceRefs: [ref] });
+    expect(second).toMatchObject({ status: 'SUCCEEDED', text: 'Vâng, vẫn là khách đó.', servedModel: 'model-b', costUncertain: false, dataClasses: ['CUSTOMER_DATA'], sourceRefs: [ref] });
 
     // Nhà cung cấp B nhận đúng lịch sử trung lập của lượt một, kể cả lời gọi công cụ và kết quả.
     const sent = beta.requests[0].messages;

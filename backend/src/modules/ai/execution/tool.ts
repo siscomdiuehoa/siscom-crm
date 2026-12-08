@@ -1,5 +1,5 @@
 import type { Actor, Scope } from '../../../common/auth/actor';
-import { JsonObject, JsonValue, NeutralPart, NeutralTool, NeutralToolCall, isJsonValue } from '../provider/neutral';
+import { JsonObject, NeutralPart, NeutralTool, NeutralToolCall, isJsonValue } from '../provider/neutral';
 import { DataClass, Provenance, SourceRef, emptyProvenance, isDataClass, isRestricted, normalizeClasses, normalizeSourceRefs, sealProvenance } from './data-policy';
 
 // Khung Agent Tools (docs/SISCOM_AI_ARCHITECTURE_R0.md mục 10.3, 13.1; docs/SISCOM_AI_R1_DB_PLAN.md mục 3.7, 3.11).
@@ -8,7 +8,8 @@ import { DataClass, Provenance, SourceRef, emptyProvenance, isDataClass, isRestr
 //   2. Khi công cụ chạy, quyền được kiểm LẠI (không tin model, không tin lần kiểm trước).
 //   3. Công cụ phải khai báo lớp dữ liệu và đối tượng nguồn của kết quả; không liệt kê được nguồn thì kết quả không tái dùng.
 //   4. Kết quả mang lớp Restricted không được gửi ra nhà cung cấp AI: model chỉ nhận một nhãn thay thế.
-//   5. PR này chỉ nhận công cụ KHÔNG có tác dụng phụ. Việc làm thay đổi dữ liệu đi qua Trung tâm duyệt (R1-6).
+//   5. Nhật ký công cụ chỉ ghi những trường nằm trong danh sách cho phép do công cụ khai báo, với kiểu giá trị đóng.
+//   6. PR này chỉ nhận công cụ KHÔNG có tác dụng phụ. Việc làm thay đổi dữ liệu đi qua Trung tâm duyệt (R1-6).
 
 // Cổng quyền: mã quyền là chuỗi vì các mã `ai.*` và `knowledge.*` chỉ vào hợp đồng quyền ở PR migration (R1-2, R2).
 export interface PermissionGate {
@@ -39,14 +40,61 @@ export interface AgentTool<A = unknown> {
   readonly description: string;
   readonly inputSchema: JsonObject;
   readonly permissionCode: string;
-  // Tập lớp dữ liệu tối đa công cụ có thể trả về.
+  // Tập lớp dữ liệu tối đa công cụ có thể trả về. Bắt buộc có ít nhất một lớp: không có kết quả nào "không thuộc lớp nào".
   readonly dataClasses: readonly DataClass[];
   readonly hasSideEffects: false;
   // Kiểm và chuẩn hoá tham số model gửi. null = tham số không hợp lệ.
   parseArgs(input: JsonObject): A | null;
-  // Tham số ghi vào nhật ký. Không khai báo thì mọi chuỗi bị che.
-  redactArgs?(args: A): JsonObject;
+  // Danh sách cho phép của nhật ký tham số (PR284-R1-SEC-02): tên trường => kiểu giá trị được ghi. Không khai báo thì nhật
+  // ký chỉ có số lượng tham số. Trường không có trong danh sách, hoặc giá trị sai kiểu, bị bỏ.
+  readonly logArgSchema?: LogArgSchema;
+  // Giá trị đề nghị ghi cho các trường trong logArgSchema. Kết quả LUÔN được lọc lại qua logArgSchema.
+  logArgs?(args: A): Record<string, unknown>;
   execute(args: A, ctx: ToolContext): Promise<ToolResult>;
+}
+
+// Kiểu giá trị được phép xuất hiện trong nhật ký tham số:
+//   'boolean' — đúng / sai;
+//   'count'   — số nguyên từ 0 tới 10.000 (số lượng, số trang, độ dài chuỗi); không đủ chỗ cho số điện thoại, mã số thuế hay giá;
+//   danh sách chuỗi — giá trị phải là MỘT trong các chuỗi cố định đã khai báo (ví dụ loại tìm kiếm).
+// Không có kiểu nào cho chuỗi tự do hay số bất kỳ: tên khách, số điện thoại, giá không thể vào nhật ký qua đường này.
+export type LogArgKind = 'boolean' | 'count' | readonly string[];
+export type LogArgSchema = Readonly<Record<string, LogArgKind>>;
+export const LOG_COUNT_MAX = 10_000;
+const LOG_KEY = /^[a-z][A-Za-z0-9]{0,39}$/;
+const LOG_ENUM_VALUE = /^[A-Za-z][A-Za-z0-9_.-]{0,39}$/;
+const MAX_LOG_KEYS = 20;
+const MAX_LOG_ENUM = 30;
+const RESERVED_LOG_KEY = 'argCount';
+
+function validLogSchema(schema: unknown): schema is LogArgSchema {
+  if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) return false;
+  const keys = Object.keys(schema);
+  if (keys.length > MAX_LOG_KEYS) return false;
+  for (const k of keys) {
+    if (!LOG_KEY.test(k) || k === RESERVED_LOG_KEY) return false;
+    const kind = (schema as Record<string, unknown>)[k];
+    if (kind === 'boolean' || kind === 'count') continue;
+    if (!Array.isArray(kind) || kind.length < 1 || kind.length > MAX_LOG_ENUM || !kind.every((v) => typeof v === 'string' && LOG_ENUM_VALUE.test(v))) return false;
+  }
+  return true;
+}
+
+// Dựng bản ghi tham số cho nhật ký. Không sao chép gì từ tham số gốc ngoài SỐ LƯỢNG trường; mọi thứ khác phải đi qua danh
+// sách cho phép. Tên trường trong nhật ký là tên do mã của SISCOM khai báo, không phải tên do model gửi.
+export function safeLogArgs(schema: LogArgSchema | undefined, candidate: unknown, rawInput: unknown): JsonObject {
+  const raw = rawInput !== null && typeof rawInput === 'object' && !Array.isArray(rawInput) ? Object.keys(rawInput).length : 0;
+  const out: JsonObject = { [RESERVED_LOG_KEY]: Math.min(raw, LOG_COUNT_MAX) };
+  if (!schema || !validLogSchema(schema) || candidate === null || typeof candidate !== 'object' || Array.isArray(candidate)) return out;
+  for (const k of Object.keys(schema)) {
+    if (!Object.prototype.hasOwnProperty.call(candidate, k)) continue;
+    const v = (candidate as Record<string, unknown>)[k];
+    const kind = schema[k];
+    if (kind === 'boolean') { if (typeof v === 'boolean') out[k] = v; }
+    else if (kind === 'count') { if (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= LOG_COUNT_MAX) out[k] = v; }
+    else if (typeof v === 'string' && kind.includes(v)) out[k] = v;
+  }
+  return out;
 }
 
 const TOOL_CODE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/;
@@ -64,7 +112,8 @@ export class ToolRegistry {
     if (typeof tool.code !== 'string' || !TOOL_CODE.test(tool.code) || !WIRE_NAME.test(wire)) throw new Error('TOOL_BAD_CODE');
     if (this.byCode.has(tool.code) || this.byWire.has(wire)) throw new Error('TOOL_DUPLICATE');
     if (typeof tool.permissionCode !== 'string' || !PERMISSION_CODE.test(tool.permissionCode)) throw new Error('TOOL_BAD_PERMISSION');
-    if (!Array.isArray(tool.dataClasses) || !tool.dataClasses.every(isDataClass)) throw new Error('TOOL_BAD_DATA_CLASS');
+    if (!Array.isArray(tool.dataClasses) || tool.dataClasses.length === 0 || !tool.dataClasses.every(isDataClass)) throw new Error('TOOL_BAD_DATA_CLASS');
+    if (tool.logArgSchema !== undefined && !validLogSchema(tool.logArgSchema)) throw new Error('TOOL_BAD_LOG_SCHEMA');
     if ((tool.hasSideEffects as boolean) !== false) throw new Error('TOOL_SIDE_EFFECTS_NOT_ALLOWED');
     if (typeof tool.description !== 'string' || !isJsonValue(tool.inputSchema)) throw new Error('TOOL_BAD_SCHEMA');
     this.byCode.set(tool.code, tool as AgentTool);
@@ -133,18 +182,6 @@ export const TOOL_TEXT = {
   TRUNCATED: '\n[đã cắt bớt]',
 } as const;
 
-const MAX_REDACT_ITEMS = 50;
-// Che mặc định: giữ cấu trúc và số / đúng-sai, mọi chuỗi chỉ còn độ dài (chuỗi có thể là tên khách, số điện thoại, giá).
-export function redactJson(value: JsonValue, depth = 0): JsonValue {
-  if (typeof value === 'string') return `[che:${value.length}]`;
-  if (value === null || typeof value !== 'object') return value;
-  if (depth >= 6) return '[che]';
-  if (Array.isArray(value)) return value.slice(0, MAX_REDACT_ITEMS).map((v) => redactJson(v, depth + 1));
-  const out: JsonObject = {};
-  for (const k of Object.keys(value).slice(0, MAX_REDACT_ITEMS)) out[k] = redactJson(value[k], depth + 1);
-  return out;
-}
-
 export interface ToolCallOutcome {
   part: Extract<NeutralPart, { type: 'tool_result' }>;
   log: ToolCallLog;
@@ -209,17 +246,17 @@ export async function runToolCall(o: {
 
   // Lần kiểm thứ hai: quyền và lớp dữ liệu, tại đúng lúc chạy.
   const scope = o.gate.scopeFor(o.actor, tool.permissionCode);
-  if (scope === null || !tool.dataClasses.every((c) => o.gate.canSeeClass(o.actor, c))) return base('DENIED', scope, redactJson(o.call.input) as JsonObject);
+  const bareLog = safeLogArgs(undefined, null, o.call.input);
+  if (scope === null || !tool.dataClasses.every((c) => o.gate.canSeeClass(o.actor, c))) return base('DENIED', scope, bareLog);
 
   let args: unknown;
   let argsRedacted: JsonObject;
   try {
     args = tool.parseArgs(o.call.input);
-    if (args === null || args === undefined) return base('BAD_ARGS', scope, redactJson(o.call.input) as JsonObject);
-    const custom = tool.redactArgs ? tool.redactArgs(args) : null;
-    argsRedacted = custom !== null && isJsonValue(custom) ? custom : (redactJson(o.call.input) as JsonObject);
+    if (args === null || args === undefined) return base('BAD_ARGS', scope, bareLog);
+    argsRedacted = safeLogArgs(tool.logArgSchema, tool.logArgs ? tool.logArgs(args) : null, o.call.input);
   } catch {
-    return base('BAD_ARGS', scope, redactJson(o.call.input) as JsonObject);
+    return base('BAD_ARGS', scope, bareLog);
   }
 
   if (!Number.isInteger(o.timeoutMs) || o.timeoutMs < 1) return base('TIMEOUT', scope, argsRedacted);
@@ -230,11 +267,12 @@ export async function runToolCall(o: {
     return base(e instanceof ToolTimeout ? 'TIMEOUT' : 'ERROR', scope, argsRedacted);
   }
 
-  // Không tin kết quả của công cụ: sai hình dạng, khai lớp dữ liệu ngoài phần đã đăng ký, hay lớp người hỏi không được xem
-  // thì giữ lại toàn bộ kết quả (fail-closed) — một công cụ viết sai không được thành đường rò.
+  // Không tin kết quả của công cụ: sai hình dạng, KHÔNG khai lớp dữ liệu nào (PR284-R1-SEC-03: nội dung không rõ lớp thì
+  // không biết có phải Restricted hay không), khai lớp ngoài phần đã đăng ký, hay lớp người hỏi không được xem thì giữ lại
+  // toàn bộ kết quả (fail-closed) — một công cụ viết sai không được thành đường rò.
   const classes = result && typeof result === 'object' ? normalizeClasses(result.dataClasses) : null;
   const valid = classes !== null && typeof result.output === 'string' && Number.isInteger(result.rowCount) && result.rowCount >= 0;
-  if (!valid || !classes.every((c) => tool.dataClasses.includes(c) && o.gate.canSeeClass(o.actor, c))) return base('WITHHELD', scope, argsRedacted);
+  if (!valid || classes.length === 0 || !classes.every((c) => tool.dataClasses.includes(c) && o.gate.canSeeClass(o.actor, c))) return base('WITHHELD', scope, argsRedacted);
 
   const refs = result.sourceRefs === null ? null : normalizeSourceRefs(result.sourceRefs);
   const provenance = sealProvenance({ dataClasses: classes, sourceRefs: refs ?? [], isReusable: refs !== null });

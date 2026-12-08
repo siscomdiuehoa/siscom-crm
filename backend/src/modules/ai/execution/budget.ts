@@ -31,6 +31,14 @@ export function reserveMicroUsd(prices: readonly ModelPrice[], o: { maxCalls: nu
   return perCall * BigInt(o.maxCalls);
 }
 
+// Số lần gửi yêu cầu tới nhà cung cấp tối đa của một lượt — mỗi lần đều có thể bị tính tiền (PR284-R1-COST-01):
+//   (số vòng công cụ tối đa + 1 câu trả lời cuối + 1 lần chuyển sang model dự phòng của SISCOM nếu có)
+//   × số lần adapter tự gửi lại cho một lời gọi (tính cả lần đầu).
+export function maxBillableAttempts(o: { maxToolRounds: number; hasFallback: boolean; attemptsPerCall: number }): number {
+  if (!Number.isInteger(o.maxToolRounds) || o.maxToolRounds < 0 || !Number.isInteger(o.attemptsPerCall) || o.attemptsPerCall < 1) throw new RangeError('attempts');
+  return (o.maxToolRounds + 1 + (o.hasFallback ? 1 : 0)) * o.attemptsPerCall;
+}
+
 export const RUN_STATUSES = ['RUNNING', 'SUCCEEDED', 'FAILED', 'REFUSED_BUDGET', 'CANCELLED', 'TIMED_OUT', 'ABANDONED'] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
@@ -39,19 +47,23 @@ export interface RunCostView {
   costMicroUsd: bigint;
   reservedCostMicroUsd: bigint;
   reconciledCostMicroUsd: bigint | null;
+  // Chi phí thật CHƯA XÁC ĐỊNH: có lời gọi mà nhà cung cấp có thể đã tính tiền nhưng SISCOM không nhận được số token,
+  // hoặc model trả lời không phải model đã yêu cầu nên đơn giá áp dụng chưa chắc đúng (PR284-R1-COST-02, AUDIT-01).
+  costUncertain: boolean;
 }
 
 // Số tiền một lượt chiếm trong hạn mức (mục 3.6a):
 //   - đã đối soát: dùng số đối soát;
 //   - đang chạy: toàn bộ phần giữ chỗ (nhiều lượt treo không lách được trần);
-//   - hết thời gian / bị bỏ dở mà chưa đối soát: số lớn hơn giữa chi phí đã biết và phần giữ chỗ (thà tính dư);
+//   - hết thời gian / bị bỏ dở, hoặc lượt đã đóng mà chi phí chưa xác định, khi chưa đối soát: số lớn hơn giữa chi phí
+//     đã biết và phần giữ chỗ (thà tính dư) — phần giữ chỗ KHÔNG được nhả cho tới khi đối soát;
 //   - bị từ chối vì hạn mức: 0 (chưa gọi nhà cung cấp);
 //   - còn lại: chi phí đã ghi.
 export function chargeableMicroUsd(run: RunCostView): bigint {
   if (run.reconciledCostMicroUsd !== null) return run.reconciledCostMicroUsd;
   if (run.status === 'RUNNING') return run.reservedCostMicroUsd;
   if (run.status === 'REFUSED_BUDGET') return 0n;
-  if (run.status === 'TIMED_OUT' || run.status === 'ABANDONED') return run.costMicroUsd > run.reservedCostMicroUsd ? run.costMicroUsd : run.reservedCostMicroUsd;
+  if (run.status === 'TIMED_OUT' || run.status === 'ABANDONED' || run.costUncertain) return run.costMicroUsd > run.reservedCostMicroUsd ? run.costMicroUsd : run.reservedCostMicroUsd;
   return run.costMicroUsd;
 }
 

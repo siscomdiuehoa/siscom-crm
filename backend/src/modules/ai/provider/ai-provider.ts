@@ -4,6 +4,9 @@ import { NeutralIssue, NeutralRequest, NeutralResponse, sanitizeIssues, validate
 // generateChecked(), không gọi thẳng adapter, để mọi lượt đều được kiểm định dạng và có hạn thời gian.
 export interface AiProvider {
   readonly key: string;
+  // Số lần adapter có thể gửi yêu cầu tới nhà cung cấp cho MỘT lời gọi generate (tính cả lần đầu). Không khai báo = 1.
+  // Bộ chạy Agent dùng số này để giữ chỗ hạn mức cho cả các lần adapter tự gửi lại (PR284-R1-COST-01).
+  readonly maxAttemptsPerCall?: number;
   generate(req: NeutralRequest, opts?: { signal?: AbortSignal }): Promise<NeutralResponse>;
 }
 

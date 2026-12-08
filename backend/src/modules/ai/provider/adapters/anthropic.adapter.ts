@@ -206,6 +206,8 @@ export class AnthropicAiProvider implements AiProvider {
   readonly #apiKey: string;
   readonly #effort: AnthropicEffort;
   readonly #retryDelaysMs: readonly number[];
+  // Lần đầu + số lần tự gửi lại tối đa. Khai báo theo trần cứng, không theo cấu hình độ trễ, để việc giữ chỗ hạn mức không thiếu.
+  readonly maxAttemptsPerCall = MAX_RETRIES + 1;
   readonly #maxResponseBytes: number;
   readonly #refusalFallback: boolean;
 

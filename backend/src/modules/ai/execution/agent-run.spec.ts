@@ -51,7 +51,7 @@ function setup(o: { script?: ScriptStep[]; version?: Partial<AgentVersion>; tool
   const provider = new ScriptedProvider('script', o.script ?? []);
   const tools = new ToolRegistry();
   for (const t of o.tools ?? []) tools.register(t);
-  const deps: AgentRunDeps = { agents: w.agentPort, conversations: w.conversationPort, access: w, permissions: w, runs: w, tools, providers: registryOf(provider, ...(o.extraProviders ?? [])), workerId: 'w-1', now: w.now, limits: o.limits };
+  const deps: AgentRunDeps = { agents: w.agentPort, conversations: w.conversationPort, access: w, permissions: w, inputGuard: w.inputGuard, runs: w, tools, providers: registryOf(provider, ...(o.extraProviders ?? [])), workerId: 'w-1', now: w.now, limits: o.limits };
   const ask: Setup['ask'] = (text = 'Xin chào', over = {}) => runAgentTurn(deps, { actor: over.actor ?? actor, agentCode: over.agentCode ?? 'sales', conversationId: over.conversationId ?? conv.id, text, requestId: 'req-test' });
   return { w, actor, conv, provider, version, deps, ask };
 }
@@ -166,7 +166,8 @@ describe('hạn mức', () => {
     let reserved = 0n;
     s.provider['script'].push({ text: 'xong', before: () => { reserved = s.w.onlyRun().reservedCostMicroUsd; } });
     await s.ask();
-    expect(reserved).toBe(reserveMicroUsd([pricey], { maxCalls: 4, maxInputTokensPerCall: 64_000, maxOutputTokensPerCall: 500 }));
+    // 3 vòng công cụ + 1 câu trả lời cuối + 1 lần chuyển model dự phòng.
+    expect(reserved).toBe(reserveMicroUsd([pricey], { maxCalls: 5, maxInputTokensPerCall: 64_000, maxOutputTokensPerCall: 500 }));
   });
 });
 
@@ -174,26 +175,40 @@ describe('lượt chạy thành công', () => {
   it('ghi câu hỏi và câu trả lời; chi phí và token khớp số nhà cung cấp báo; lưu model thực tế đã trả lời', async () => {
     const s = setup({ script: [{ text: 'Chào anh.', usage: { inputTokens: 1_253, outputTokens: 292 } }] });
     const r = await s.ask('Xin chào');
-    expect(r).toMatchObject({ status: 'SUCCEEDED', text: 'Chào anh.', truncated: false, inputTokens: 1_253, outputTokens: 292, costMicroUsd: costMicroUsd(PRICE, 1_253, 292), modelIdText: 'model-a', dataClasses: [], sourceRefs: [], isReusable: true });
+    expect(r).toMatchObject({ status: 'SUCCEEDED', text: 'Chào anh.', truncated: false, inputTokens: 1_253, outputTokens: 292, costMicroUsd: costMicroUsd(PRICE, 1_253, 292), costUncertain: false, servedModel: 'model-a', dataClasses: [], sourceRefs: [], isReusable: true });
     const run = s.w.onlyRun();
-    expect(run).toMatchObject({ status: 'SUCCEEDED', closedBy: 'WORKER', inputTokens: 1_253, outputTokens: 292, costMicroUsd: 5_426n, providerKey: 'script', modelIdText: 'model-a', servedModels: ['model-a'], toolRounds: 0, errorCode: null, providerRequestId: 'req-1', requestId: 'req-test', agentVersionId: s.version.id, employeeId: s.actor.employeeId });
+    expect(run).toMatchObject({ status: 'SUCCEEDED', closedBy: 'WORKER', inputTokens: 1_253, outputTokens: 292, costMicroUsd: 5_426n, providerKey: 'script', modelIdText: 'model-a', servedModels: ['model-a'], servedModelUnknown: false, costUncertain: false, toolRounds: 0, errorCode: null, providerRequestId: 'req-1', requestId: 'req-test', agentVersionId: s.version.id, employeeId: s.actor.employeeId });
     expect(s.w.messages.map((m) => [m.seq, m.message.role, m.runId === run.id])).toEqual([[1, 'user', true], [2, 'assistant', true]]);
     const req = s.provider.requests[0];
     expect(req).toMatchObject({ model: 'model-a', system: s.version.systemPrompt, maxOutputTokens: 500, tools: [], requestId: `${run.id}:1` });
     expect(req.messages).toEqual([{ role: 'user', parts: [{ type: 'text', text: 'Xin chào' }] }]);
   });
 
-  it('PR283-R1-AUDIT-01 — nhà cung cấp tự trả lời bằng model khác: lượt ghi đúng model thực tế', async () => {
+  it('PR283-R1-AUDIT-01 — nhà cung cấp báo tên có hậu tố phiên bản của model đã yêu cầu: ghi đúng tên thực tế, chi phí vẫn xác định', async () => {
     const s = setup({ script: [{ text: 'ok', servedModel: 'model-a-20261201' }] });
     const r = await s.ask();
-    expect(r).toMatchObject({ status: 'SUCCEEDED', modelIdText: 'model-a-20261201' });
-    expect(s.w.onlyRun()).toMatchObject({ modelIdText: 'model-a-20261201', servedModels: ['model-a-20261201'] });
+    expect(r).toMatchObject({ status: 'SUCCEEDED', servedModel: 'model-a-20261201', costUncertain: false });
+    expect(s.w.onlyRun()).toMatchObject({ modelIdText: 'model-a', servedModels: ['model-a-20261201'], servedModelUnknown: false, costUncertain: false });
   });
 
-  it('nhà cung cấp không báo model: ghi model đã yêu cầu', async () => {
-    const s = setup({ script: [{ text: 'ok', servedModel: null }] });
-    await s.ask();
-    expect(s.w.onlyRun()).toMatchObject({ modelIdText: 'model-a', servedModels: ['model-a'] });
+  it('PR284-R1-AUDIT-01 — nhà cung cấp không báo model: KHÔNG coi model đã yêu cầu là model thực tế; chi phí chưa xác định', async () => {
+    const pricey = { inputMicroUsdPerMtok: 20_000_000n, outputMicroUsdPerMtok: 100_000_000n };
+    const s = setup({ script: [{ text: 'ok', servedModel: null }], version: { fallbackModel: modelRef({ modelId: 'model-b', price: pricey }) } });
+    const r = await s.ask();
+    expect(r).toMatchObject({ status: 'SUCCEEDED', servedModel: null, costUncertain: true, costMicroUsd: costMicroUsd(pricey, 100, 20) });
+    expect(s.w.onlyRun()).toMatchObject({ modelIdText: 'model-a', servedModels: [], servedModelUnknown: true, costUncertain: true });
+  });
+
+  it('PR284-R1-AUDIT-01 — nhà cung cấp tự chuyển sang model khác: ghi model thực tế, tính theo đơn giá cao nhất của cấu hình, giữ phần giữ chỗ', async () => {
+    const pricey = { inputMicroUsdPerMtok: 20_000_000n, outputMicroUsdPerMtok: 100_000_000n };
+    const s = setup({ script: [{ text: 'ok', servedModel: 'model-du-phong-cua-nha-cung-cap' }], version: { fallbackModel: modelRef({ modelId: 'model-b', price: pricey }) } });
+    const r = await s.ask();
+    expect(r).toMatchObject({ status: 'SUCCEEDED', servedModel: 'model-du-phong-cua-nha-cung-cap', costUncertain: true, costMicroUsd: costMicroUsd(pricey, 100, 20) });
+    const run = s.w.onlyRun();
+    expect(run).toMatchObject({ modelIdText: 'model-a', servedModels: ['model-du-phong-cua-nha-cung-cap'], servedModelUnknown: false, costUncertain: true });
+    // Tên chỉ giống phần đầu mà không có dấu nối phiên bản thì không coi là khớp.
+    const s2 = setup({ script: [{ text: 'ok', servedModel: 'model-ab' }] });
+    expect(await s2.ask()).toMatchObject({ status: 'SUCCEEDED', costUncertain: true });
   });
 
   it('câu trả lời bị cắt vì hết token vẫn được lưu và đánh dấu', async () => {
@@ -248,7 +263,7 @@ describe('công cụ trong lượt chạy', () => {
     const run = s.w.onlyRun();
     expect(run).toMatchObject({ toolRounds: 1, dataClasses: ['CUSTOMER_DATA'], inputTokens: 200, outputTokens: 40 });
     expect(s.w.toolCalls).toHaveLength(1);
-    expect(s.w.toolCalls[0]).toMatchObject({ runId: run.id, seq: 1, toolCode: 'crm.customer_search', scope: 'OWN', allowed: true, outcome: 'OK', rowCount: 1, argsRedacted: { q: '[che:10]' } });
+    expect(s.w.toolCalls[0]).toMatchObject({ runId: run.id, seq: 1, toolCode: 'crm.customer_search', scope: 'OWN', allowed: true, outcome: 'OK', rowCount: 1, argsRedacted: { argCount: 1 } });
     // Mọi tin nhắn sinh ra trong lượt (lời gọi công cụ, kết quả, câu trả lời) mang cùng nguồn; câu hỏi của người dùng thì không.
     expect(s.w.messages.map((m) => [m.message.role, m.dataClasses, m.sourceRefs.length])).toEqual([['user', [], 0], ['assistant', ['CUSTOMER_DATA'], 1], ['tool', ['CUSTOMER_DATA'], 1], ['assistant', ['CUSTOMER_DATA'], 1]]);
   });
@@ -383,7 +398,7 @@ describe('lỗi nhà cung cấp, model dự phòng, hạn thời gian', () => {
     const s = setup({ script: [{ fail: 'AUTH' }], version: { fallbackModel: modelRef({ modelId: 'model-b' }) } });
     expect(await s.ask()).toMatchObject({ status: 'FAILED', errorCode: 'PROVIDER_AUTH' });
     expect(s.provider.requests).toHaveLength(1);
-    expect(s.w.onlyRun()).toMatchObject({ status: 'FAILED', errorCode: 'PROVIDER_AUTH', costMicroUsd: 0n, modelIdText: 'model-a', servedModels: [] });
+    expect(s.w.onlyRun()).toMatchObject({ status: 'FAILED', errorCode: 'PROVIDER_AUTH', costMicroUsd: 0n, modelIdText: 'model-a', servedModels: [], costUncertain: false });
     expect(s.w.messages.map((m) => m.message.role)).toEqual(['user']);
   });
 
@@ -397,10 +412,11 @@ describe('lỗi nhà cung cấp, model dự phòng, hạn thời gian', () => {
     const backup = new ScriptedProvider('backup', [{ text: 'Trả lời từ model dự phòng.', usage: { inputTokens: 1_000, outputTokens: 1_000 } }]);
     const s = setup({ script: [{ fail: 'UNAVAILABLE' }], extraProviders: [backup], version: { fallbackModel: modelRef({ providerKey: 'backup', modelId: 'model-b', price: cheap }) } });
     const r = await s.ask();
-    expect(r).toMatchObject({ status: 'SUCCEEDED', modelIdText: 'model-b', costMicroUsd: 2_000n });
+    // Lời gọi tới model chính hỏng vì mất kết nối: có thể đã bị tính tiền => chi phí của cả lượt chưa xác định.
+    expect(r).toMatchObject({ status: 'SUCCEEDED', servedModel: 'model-b', costMicroUsd: 2_000n, costUncertain: true });
     expect(backup.requests).toHaveLength(1);
     expect(backup.requests[0].model).toBe('model-b');
-    expect(s.w.onlyRun()).toMatchObject({ providerKey: 'backup', modelIdText: 'model-b', servedModels: ['model-b'], costMicroUsd: 2_000n });
+    expect(s.w.onlyRun()).toMatchObject({ providerKey: 'backup', modelIdText: 'model-b', servedModels: ['model-b'], costMicroUsd: 2_000n, costUncertain: true });
   });
 
   it('model dự phòng cũng lỗi: không thử lần ba', async () => {
@@ -476,5 +492,173 @@ describe('lượt bị bộ quét đóng trong lúc đang xử lý (T3)', () => 
     s.provider['script'].push({ text: 'muộn', before: async () => { s.w.advance(31_000); await sweepOnce(s.w, s.w.now()); } }, { text: 'Lượt mới.' });
     await s.ask('một');
     expect(await s.ask('hai')).toMatchObject({ status: 'SUCCEEDED', text: 'Lượt mới.' });
+  });
+});
+
+describe('PR284-R1-COST-01 — giữ chỗ hạn mức cho mọi lần gửi có thể bị tính tiền', () => {
+  const reservedOf = async (s: Setup): Promise<bigint> => {
+    let reserved = 0n;
+    s.provider['script'].push({ text: 'xong', before: () => { reserved = s.w.onlyRun().reservedCostMicroUsd; } });
+    await s.ask();
+    return reserved;
+  };
+  const size = { maxInputTokensPerCall: 64_000, maxOutputTokensPerCall: 500 };
+
+  it('adapter tự gửi lại tối đa 3 lần mỗi lời gọi: giữ chỗ gấp 3', async () => {
+    const s = setup();
+    (s.provider as { maxAttemptsPerCall?: number }).maxAttemptsPerCall = 3;
+    expect(await reservedOf(s)).toBe(reserveMicroUsd([PRICE], { maxCalls: 12, ...size }));
+  });
+
+  it('có model dự phòng ở nhà cung cấp khác, adapter của nó gửi lại nhiều hơn: lấy số lớn hơn và giá cao hơn', async () => {
+    const pricey = { inputMicroUsdPerMtok: 20_000_000n, outputMicroUsdPerMtok: 100_000_000n };
+    const backup = new ScriptedProvider('backup', [], 3);
+    const s = setup({ extraProviders: [backup], version: { maxToolRounds: 2, fallbackModel: modelRef({ providerKey: 'backup', modelId: 'model-b', price: pricey }) } });
+    // (2 vòng công cụ + 1 câu trả lời + 1 lần chuyển model) × 3 lần gửi.
+    expect(await reservedOf(s)).toBe(reserveMicroUsd([pricey], { maxCalls: 12, ...size }));
+  });
+
+  it('adapter khai số lần gửi sai dạng: giữ chỗ theo trần 10 lần (thà giữ dư)', async () => {
+    const s = setup({ version: { maxToolRounds: 0 } });
+    (s.provider as { maxAttemptsPerCall?: number }).maxAttemptsPerCall = 0;
+    expect(await reservedOf(s)).toBe(reserveMicroUsd([PRICE], { maxCalls: 10, ...size }));
+  });
+
+  it('hạn mức đủ cho cách tính cũ nhưng không đủ cho số lần gửi thật: từ chối trước khi gọi nhà cung cấp', async () => {
+    const s = setup();
+    (s.provider as { maxAttemptsPerCall?: number }).maxAttemptsPerCall = 3;
+    s.w.budgets = [{ ...GLOBAL, maxCostMicroUsd: reserveMicroUsd([PRICE], { maxCalls: 4, ...size }) }];
+    expect(await s.ask()).toMatchObject({ status: 'REFUSED_BUDGET', reason: 'BUDGET_EXCEEDED' });
+    expect(s.provider.requests).toHaveLength(0);
+  });
+});
+
+describe('PR284-R1-COST-02 — lượt hỏng mà chi phí chưa xác định không nhả phần giữ chỗ', () => {
+  const size = { maxCalls: 4, maxInputTokensPerCall: 64_000, maxOutputTokensPerCall: 500 };
+  const reserve = reserveMicroUsd([PRICE], size);
+
+  it.each(['TIMEOUT', 'UNAVAILABLE', 'RATE_LIMITED', 'BAD_RESPONSE'] as const)('lỗi %s: có thể đã bị tính tiền => giữ nguyên phần giữ chỗ, lượt sau bị chặn', async (kind) => {
+    const s = setup({ script: [{ fail: kind }, { text: 'không được tới đây' }] });
+    s.w.budgets = [{ ...GLOBAL, maxCostMicroUsd: reserve + reserve / 2n }];
+    expect(await s.ask('một')).toMatchObject({ status: 'FAILED', errorCode: `PROVIDER_${kind}` });
+    expect(s.w.onlyRun()).toMatchObject({ status: 'FAILED', costMicroUsd: 0n, costUncertain: true, reservedCostMicroUsd: reserve });
+    expect(await s.ask('hai')).toMatchObject({ status: 'REFUSED_BUDGET', reason: 'BUDGET_EXCEEDED' });
+    expect(s.provider.requests).toHaveLength(1);
+  });
+
+  it('lỗi AUTH: yêu cầu chắc chắn chưa được xử lý => nhả phần giữ chỗ, lượt sau chạy được', async () => {
+    const s = setup({ script: [{ fail: 'AUTH' }, { text: 'ổn' }] });
+    s.w.budgets = [{ ...GLOBAL, maxCostMicroUsd: reserve + reserve / 2n }];
+    expect(await s.ask('một')).toMatchObject({ status: 'FAILED', errorCode: 'PROVIDER_AUTH' });
+    expect(await s.ask('hai')).toMatchObject({ status: 'SUCCEEDED', costUncertain: false });
+  });
+
+  it('lượt hỏng vì lý do của SISCOM sau khi mọi lời gọi đã có số token (quá số vòng công cụ): chi phí xác định', async () => {
+    const loop: ScriptStep = { toolCalls: [{ name: 'crm_customer_search', input: { q: 'x' } }] };
+    const s = setup({ tools: [searchTool(async () => ({ output: 'x', dataClasses: ['CUSTOMER_DATA'], sourceRefs: null, rowCount: 0 }))], version: { toolCodes: ['crm.customer_search'], maxToolRounds: 1 }, script: [loop, loop] });
+    expect(await s.ask()).toMatchObject({ status: 'FAILED', errorCode: 'TOOL_ROUNDS_EXCEEDED' });
+    expect(s.w.onlyRun()).toMatchObject({ costUncertain: false, costMicroUsd: costMicroUsd(PRICE, 100, 20) * 2n });
+  });
+
+  it('model chính hỏng không rõ chi phí rồi model dự phòng cũng hỏng: vẫn đánh dấu chưa xác định', async () => {
+    const backup = new ScriptedProvider('backup', [{ fail: 'AUTH' }]);
+    const s = setup({ script: [{ fail: 'TIMEOUT' }], extraProviders: [backup], version: { fallbackModel: modelRef({ providerKey: 'backup', modelId: 'model-b' }) } });
+    expect(await s.ask()).toMatchObject({ status: 'FAILED', errorCode: 'PROVIDER_AUTH' });
+    expect(s.w.onlyRun()).toMatchObject({ costUncertain: true });
+  });
+});
+
+describe('PR284-R1-SEC-01 — kiểm lớp dữ liệu của câu hỏi trước khi lưu và gửi', () => {
+  const nothingHappened = (s: Setup): void => {
+    expect(s.provider.requests).toHaveLength(0);
+    expect(s.w.runsById.size).toBe(0);
+    expect(s.w.messages).toHaveLength(0);
+  };
+
+  it.each(['PURCHASE_PRICE', 'GROSS_MARGIN', 'FINANCIAL_DATA'] as const)('câu hỏi có lớp Restricted %s: từ chối, kể cả khi người hỏi được xem lớp đó', async (cls) => {
+    const s = setup({ classes: ['CUSTOMER_DATA', cls] });
+    s.w.classifyInput = () => ({ dataClasses: ['CUSTOMER_DATA', cls] });
+    expect(await s.ask('Giá mua lô này là 987654321, tính giúp biên lợi nhuận')).toEqual({ status: 'REJECTED', reason: 'INPUT_RESTRICTED' });
+    nothingHappened(s);
+  });
+
+  it.each([
+    ['cổng ném lỗi', (): never => { throw new Error('lỗi của cổng — không được lọt ra'); }],
+    ['cổng trả sai dạng', () => null as never],
+    ['cổng trả lớp không tồn tại', () => ({ dataClasses: ['SECRET'] }) as never],
+    ['cổng không trả danh sách lớp', () => ({}) as never],
+  ])('%s: từ chối (fail-closed)', async (_n, classify) => {
+    const s = setup();
+    s.w.classifyInput = classify;
+    const r = await s.ask('câu hỏi bất kỳ');
+    expect(r).toEqual({ status: 'REJECTED', reason: 'INPUT_CHECK_FAILED' });
+    expect(JSON.stringify(r)).not.toContain('lỗi của cổng');
+    nothingHappened(s);
+  });
+
+  it('câu hỏi có lớp dữ liệu người hỏi không được xem: từ chối', async () => {
+    const s = setup({ classes: ['PUBLIC_KNOWLEDGE'] });
+    s.w.classifyInput = () => ({ dataClasses: ['SELLING_PRICE'] });
+    expect(await s.ask('Giá bán là bao nhiêu')).toEqual({ status: 'REJECTED', reason: 'INPUT_CHECK_FAILED' });
+    nothingHappened(s);
+  });
+
+  it('cổng được hỏi bằng đúng Actor và nguyên văn câu hỏi, trước khi tạo lượt', async () => {
+    const s = setup();
+    const seen: string[] = [];
+    s.w.classifyInput = (text) => { seen.push(`${text}|${s.w.runsById.size}`); return { dataClasses: [] }; };
+    await s.ask('Xin chào');
+    expect(seen).toEqual(['Xin chào|0']);
+  });
+
+  it('câu hỏi có dữ liệu khách hàng (không gắn đối tượng nguồn): được gửi, nhưng cả lượt không tái dùng và lượt sau không nạp lại', async () => {
+    const s = setup({ script: [{ text: 'Đã ghi nhận.' }, { text: 'Lượt sau.' }] });
+    s.w.classifyInput = (text) => ({ dataClasses: text.includes('Khách') ? ['CUSTOMER_DATA'] : [] });
+    const r = await s.ask('Khách Thử Nghiệm B vừa gọi');
+    expect(r).toMatchObject({ status: 'SUCCEEDED', dataClasses: ['CUSTOMER_DATA'], sourceRefs: [], isReusable: false });
+    expect(s.w.messages.map((m) => [m.message.role, m.dataClasses, m.isReusable])).toEqual([['user', ['CUSTOMER_DATA'], false], ['assistant', ['CUSTOMER_DATA'], false]]);
+    await s.ask('Câu tiếp');
+    expect(texts(s.provider, 1)).not.toContain('Thử Nghiệm B');
+  });
+});
+
+describe('PR284-R1-STATE-01 — nhật ký công cụ không được ghi sau khi lượt đã bị đóng', () => {
+  it('bộ quét đóng lượt trong lúc công cụ đang chạy: không ghi dòng nhật ký nào, không gọi nhà cung cấp nữa', async () => {
+    const s = setup({ version: { toolCodes: ['crm.customer_search'], timeoutSeconds: 300 }, script: [{ toolCalls: [{ name: 'crm_customer_search', input: { q: 'a' } }, { name: 'crm_customer_search', input: { q: 'b' } }] }, { text: 'không được tới đây' }], tools: [] });
+    const execute = jest.fn(async (): Promise<ToolResult> => { s.w.advance(90_000); await sweepOnce(s.w, s.w.now()); return { output: 'kết quả đến muộn', dataClasses: ['CUSTOMER_DATA'], sourceRefs: null, rowCount: 1 }; });
+    s.deps.tools.register(searchTool(execute));
+    const r = await s.ask();
+    expect(r).toEqual({ status: 'CLOSED_EXTERNALLY', runId: s.w.onlyRun().id });
+    expect(s.w.toolCalls).toHaveLength(0);
+    // Lời gọi công cụ thứ hai của cùng vòng cũng không được chạy.
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(s.provider.requests).toHaveLength(1);
+    expect(s.w.onlyRun()).toMatchObject({ status: 'ABANDONED', closedBy: 'SWEEPER' });
+    expect(s.w.messages.map((m) => m.message.role)).toEqual(['user']);
+  });
+
+  it('lớp lưu trữ từ chối ghi cho tiến trình không giữ lượt', async () => {
+    const s = setup({ script: [{ text: 'chờ', before: async () => {
+      const run = s.w.onlyRun();
+      const log = { toolCode: 'x.y', permissionCode: 'x.y', scope: null, allowed: false, outcome: 'DENIED' as const, argsRedacted: {}, dataClasses: [], sourceRefs: [], isReusable: true, rowCount: 0, durationMs: 0 };
+      expect(await s.w.appendToolCall(run.id, 'w-khac', 1, log)).toBe(false);
+      expect(await s.w.appendToolCall(run.id, 'w-1', 1, log)).toBe(true);
+    } }] });
+    await s.ask();
+    expect(s.w.toolCalls).toHaveLength(1);
+    // Lượt đã đóng: không ghi thêm được.
+    expect(await s.w.appendToolCall(s.w.onlyRun().id, 'w-1', 2, s.w.toolCalls[0])).toBe(false);
+    expect(s.w.toolCalls).toHaveLength(1);
+  });
+});
+
+describe('PR284-R1-SEC-03 — kết quả công cụ không khai lớp dữ liệu không được gửi ra nhà cung cấp', () => {
+  it('nội dung không rõ lớp bị giữ lại: model chỉ nhận câu cố định, lượt không mang nội dung đó', async () => {
+    const s = setup({ tools: [searchTool(async () => ({ output: 'Nội dung không rõ lớp 13579', dataClasses: [], sourceRefs: [], rowCount: 1 }))], version: { toolCodes: ['crm.customer_search'] }, script: [{ toolCalls: [{ name: 'crm_customer_search', input: { q: 'x' } }] }, { text: 'Em không tra được.' }] });
+    expect((await s.ask()).status).toBe('SUCCEEDED');
+    expect(JSON.stringify(s.provider.requests)).not.toContain('13579');
+    expect(texts(s.provider, 1)).toContain(TOOL_TEXT.WITHHELD);
+    expect(s.w.toolCalls[0]).toMatchObject({ outcome: 'WITHHELD', dataClasses: [] });
+    expect(JSON.stringify(s.w.messages)).not.toContain('13579');
   });
 });

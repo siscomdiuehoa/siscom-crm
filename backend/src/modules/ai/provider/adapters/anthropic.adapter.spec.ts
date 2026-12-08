@@ -341,6 +341,9 @@ describe('AnthropicAiProvider — khoá và thông điệp của nhà cung cấp
 describe('AnthropicAiProvider — địa chỉ gửi khoá', () => {
   it('mặc định là địa chỉ chính thức, viết cứng', () => {
     expect(new AnthropicAiProvider({ apiKey: KEY }).endpoint).toBe('https://api.anthropic.com/v1/messages');
+    // PR284-R1-COST-01: adapter khai số lần gửi tối đa cho một lời gọi (lần đầu + 2 lần gửi lại), không phụ thuộc cấu hình độ trễ.
+    expect(new AnthropicAiProvider({ apiKey: KEY }).maxAttemptsPerCall).toBe(3);
+    expect(new AnthropicAiProvider({ apiKey: KEY, retryDelaysMs: [] }).maxAttemptsPerCall).toBe(3);
   });
 
   it.each(['https://example.test', 'http://api.anthropic.com', 'https://api.anthropic.com.example.test', 'http://10.0.0.5:8080', 'http://127.0.0.1.example.test', 'ftp://127.0.0.1', 'khong-phai-url'])(

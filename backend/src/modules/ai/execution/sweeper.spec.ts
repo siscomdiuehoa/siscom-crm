@@ -21,6 +21,7 @@ const begin = async (w: MemoryWorld, o: { timeoutMs?: number } = {}): Promise<st
     workerId: 'w-1',
     requestId: null,
     userMessage: { role: 'user', parts: [{ type: 'text', text: 'câu hỏi' }] },
+    userMessageDataClasses: [],
   });
   if (!r.ok) throw new Error('không tạo được lượt');
   return r.runId;
@@ -65,7 +66,7 @@ describe('bộ quét lượt chạy treo', () => {
     const w = new MemoryWorld();
     const workerFirst = await begin(w);
     const sweeperFirst = await begin(w);
-    const closeInput = { status: 'SUCCEEDED' as const, finishedAt: w.now(), providerKey: 'script', modelIdText: 'model-a', servedModels: ['model-a'], inputTokens: 1, outputTokens: 1, costMicroUsd: 1n, toolRounds: 0, dataClasses: [], providerRequestId: null, errorCode: null, messages: [{ message: { role: 'assistant' as const, parts: [{ type: 'text' as const, text: 'trả lời' }] }, dataClasses: [], sourceRefs: [], isReusable: true }] };
+    const closeInput = { status: 'SUCCEEDED' as const, finishedAt: w.now(), providerKey: 'script', requestedModelIdText: 'model-a', servedModels: ['model-a'], servedModelUnknown: false, costUncertain: false, inputTokens: 1, outputTokens: 1, costMicroUsd: 1n, toolRounds: 0, dataClasses: [], providerRequestId: null, errorCode: null, messages: [{ message: { role: 'assistant' as const, parts: [{ type: 'text' as const, text: 'trả lời' }] }, dataClasses: [], sourceRefs: [], isReusable: true }] };
 
     // Tiến trình thắng: bộ quét thấy lượt đã đóng và không làm gì.
     expect(await w.close(workerFirst, 'w-1', closeInput)).toBe(true);
