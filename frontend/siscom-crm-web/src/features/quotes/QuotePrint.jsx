@@ -12,7 +12,7 @@ const LAYOUTS = { 'siscom-v1': { Sheet: SiscomV1Sheet, css: SISCOM_V1_CSS } };
 const CURRENT_LAYOUT = 'siscom-v1';
 
 // Khi in: chỉ còn tờ in. Mọi phần tử KHÔNG chứa tờ in bị ẩn; các khung bọc ngoài bỏ cuộn / chiều cao cố định / hiệu ứng kính để nội dung dài tự sang trang.
-const printCss = (landscape) => `
+export const printCss = (landscape) => `
 @page { size: A4 ${landscape ? 'landscape' : 'portrait'}; margin: 12mm; }
 @media print {
   body *:not(:has(.qp-sheet)):not(.qp-sheet):not(.qp-sheet *) { display: none !important; }
@@ -24,8 +24,14 @@ const printCss = (landscape) => `
 export function QuotePrint({ ui, id, no = 'latest' }) {
   const ctl = ui.customerApi.quotes;
   const [st, setSt] = React.useState({ status: 'loading', q: null, error: null });
-  const load = React.useCallback(() => { setSt({ status: 'loading', q: null, error: null }); ctl.detail(id).then((r) => setSt(r.ok ? { status: 'ready', q: r.data, error: null } : { status: 'error', q: null, error: r.error })); }, [ctl, id]);
-  React.useEffect(() => { load(); }, [load]);
+  // PR275-R1-FE-01: mỗi lần tải mang một số thứ tự; phản hồi của lần tải cũ (đã đổi báo giá, bấm "Thử lại", hoặc đã rời trang) về sau thì bỏ qua.
+  const seq = React.useRef(0);
+  const load = React.useCallback(() => {
+    const mine = ++seq.current;
+    setSt({ status: 'loading', q: null, error: null });
+    ctl.detail(id).then((r) => { if (seq.current !== mine) return; setSt(r.ok ? { status: 'ready', q: r.data, error: null } : { status: 'error', q: null, error: r.error }); });
+  }, [ctl, id]);
+  React.useEffect(() => { load(); return () => { seq.current++; }; }, [load]);
   const q = st.q; const vs = q ? q.versions || [] : [];
   const v = no === 'latest' ? vs[vs.length - 1] : vs.find((x) => String(x.versionNo) === no);
   // Tên tệp gợi ý của máy chủ (mục 4.4; nháp có _NHAP) làm tiêu đề trang: trình duyệt dùng nó làm tên khi "Lưu thành PDF". Rời trang => trả lại tiêu đề cũ.
@@ -66,6 +72,16 @@ export function QuotePrint({ ui, id, no = 'latest' }) {
 }
 
 // Cổng của route bản in: không có quote.read => trang "không có quyền", KHÔNG gọi máy chủ (ca C4).
+// PR275-R1-BIZ-01: địa chỉ ghi số phiên bản sai => báo lỗi và KHÔNG gọi máy chủ (không tự chuyển sang bản mới nhất, tránh in nhầm phiên bản).
 export function QuotePrintRoute({ ui, id, no, allowed }) {
-  return allowed ? <QuotePrint ui={ui} id={id} no={no} /> : <QuoteNoAccess ui={ui} />;
+  if (!allowed) return <QuoteNoAccess ui={ui} />;
+  if (no === 'invalid') {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div><Button variant="ghost" size="sm" icon="arrow-left" onClick={() => ui.navigate('/quotes/' + id)}>Quay lại báo giá</Button></div>
+        <div className="sg-card sg-solid"><EmptyState kind="search" title="Số phiên bản trong địa chỉ không hợp lệ" description={'Bản in không được mở để tránh in nhầm phiên bản. Quay lại báo giá rồi bấm "Xem bản in" ở đúng phiên bản cần in.'} /></div>
+      </div>
+    );
+  }
+  return <QuotePrint ui={ui} id={id} no={no} />;
 }
