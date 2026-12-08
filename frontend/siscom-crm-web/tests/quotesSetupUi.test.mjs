@@ -110,6 +110,16 @@ describe('Báo giá Q8b — loại báo giá và mặc định của tôi', () =
     assert.deepEqual(f.writes()[0].body.columns, [{ key: 'mau_vai', label: 'Màu vải', unit: '' }, { key: 'chieu_dai', label: 'Chiều dài', unit: 'm' }]);
     await m.unmount();
   });
+  it('PR276-R1-BIZ-01: xoá cột rồi thêm lại cột cùng tên => cột mới mang key MỚI, không dùng lại key của cột đã xoá', async () => {
+    const f = server(); const m = await mount(f, tplEl);
+    await pressAria(m.container, /^Sửa loại Ống gió vải$/);
+    await pressAria(m.container, /^Xoá cột 1$/);
+    await press(m.container, /^Thêm cột$/);
+    await fill(m.container, /^Tên cột 2$/, 'Đường kính');
+    await press(m.container, /^Lưu loại báo giá$/);
+    assert.deepEqual(f.writes()[0].body.columns.map((c) => c.key), ['chieu_dai', 'duong_kinh_2']);
+    await m.unmount();
+  });
   it('tối đa 10 cột riêng: đủ 10 thì nút "Thêm cột" tắt', async () => {
     const cols = Array.from({ length: 10 }, (_, i) => ({ key: 'c' + i, label: 'Cột ' + i, unit: '' }));
     const f = server({ items: [{ ...T1, columns: cols }] }); const m = await mount(f, tplEl);
@@ -170,6 +180,19 @@ describe('Báo giá Q8b — loại báo giá và mặc định của tôi', () =
     assert.deepEqual(g.writes()[0].body, { version: 3, isActive: false });
     assert.ok(text(m2.container).includes('Phải còn ít nhất một loại báo giá đang dùng.'));
     await m2.unmount();
+  });
+  it('PR276-R1-FE-01: ngừng dùng / dùng lại gặp 409 VERSION_CONFLICT => báo rõ, có nút "Tải lại danh sách" ngay tại thông báo; bấm thì đọc lại danh sách, KHÔNG gửi lại PATCH', async () => {
+    const f = server({ write: () => res(409, { error: { code: 'VERSION_CONFLICT', message: 'Dữ liệu đã thay đổi.' } }) });
+    const m = await mount(f, tplEl);
+    await pressAria(m.container, /^Ngừng dùng loại Ống gió vải$/);
+    assert.equal(f.writes().length, 1);
+    assert.ok(/người khác vừa sửa/i.test(text(m.container)));
+    const n0 = f.reads('/quotes/templates').length;
+    await press(m.container, /^Tải lại danh sách$/);
+    assert.equal(f.reads('/quotes/templates').length, n0 + 1, 'đọc lại danh sách');
+    assert.equal(f.writes().length, 1, 'không tự thử lại PATCH');
+    assert.ok(!/người khác vừa sửa/i.test(text(m.container)), 'tải lại xong thì ẩn thông báo');
+    await m.unmount();
   });
   it('điện thoại: danh sách và biểu mẫu vẫn dùng được (không có bảng danh sách rộng)', async () => {
     const f = server(); const m = await mount(f, tplEl, { mobile: true });

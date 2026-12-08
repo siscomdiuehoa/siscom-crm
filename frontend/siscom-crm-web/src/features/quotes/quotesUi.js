@@ -105,7 +105,7 @@ export function createQuotesController(repo, describe, hooks = {}) {
       const fieldErrors = validateTemplateForm(form, !t);
       if (Object.keys(fieldErrors).length) return { ok: false, invalid: true, fieldErrors };
       if (!t) return write('template:new', null, () => req('POST', '/quotes/templates', toTemplateBody(form, null)));
-      return write('template:' + t.id, null, () => req('PATCH', '/quotes/templates/' + enc(t.id), toTemplateBody(form, t.version)));
+      return write('template:' + t.id, null, () => req('PATCH', '/quotes/templates/' + enc(t.id), toTemplateBody(form, t.version, (Array.isArray(t.columns) ? t.columns : []).map((c) => c.key))));   // PR276-R1-BIZ-01: giữ chỗ key của mọi cột lúc mở biểu mẫu
     },
     // Bật / ngừng dùng nhanh từ danh sách: chỉ gửi isActive + version.
     setTemplateActive(t, isActive) { return write('template:' + t.id, null, () => req('PATCH', '/quotes/templates/' + enc(t.id), { version: t.version, isActive: !!isActive })); },

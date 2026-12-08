@@ -267,8 +267,10 @@ export function validateTemplateForm(f, isNew = false) {
   return e;
 }
 // Thân yêu cầu: version = null => POST (có code); có version => PATCH (không có code — mã không đổi được). Không gửi sortOrder (màn hình chưa cho sửa).
-export function toTemplateBody(f, version) {
-  const taken = (f.columns || []).map((c) => c.key).filter(Boolean);
+// Quy tắc key cột (PR276-R1-BIZ-01): cột đã có giữ nguyên key; cột mới nhận key chưa từng dùng trong lần sửa này — reserved = key của mọi cột lúc mở biểu mẫu,
+// nên cột vừa xoá không trao key cho cột mới (kể cả cùng tên). Báo giá đã lập không phụ thuộc key này: mỗi phiên bản giữ bản chép cột + giá trị (mục 4.3).
+export function toTemplateBody(f, version, reserved = []) {
+  const taken = [...new Set([...(reserved || []), ...(f.columns || []).map((c) => c.key)].filter(Boolean))];
   const columns = (f.columns || []).map((c) => {
     const label = String(c.label || '').trim();
     let key = c.key;

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   MAX_TEMPLATE_COLUMNS, parseQuotesRoute, quotesSubnav, templateForm, columnKey, moveItem, validateTemplateForm, toTemplateBody, previewHeaders,
-  myDefaultsForm, validateMyDefaults, toMyDefaultsBody,
+  myDefaultsForm, validateMyDefaults, toMyDefaultsBody, printLayout,
 } from '../src/features/quotes/quotesModel.js';
 
 const T = { id: 't1', code: 'ong-gio', name: 'Ống gió vải', title: 'BẢNG BÁO GIÁ ỐNG GIÓ VẢI', intro: 'Kính gửi', defaultTerms: 'Giá chưa gồm vận chuyển', defaultValidDays: 15, defaultVat: 10, vatMode: 'QUOTE', columns: [{ key: 'duong_kinh', label: 'Đường kính', unit: 'mm' }, { key: 'chieu_dai', label: 'Chiều dài', unit: 'm' }], isActive: true, sortOrder: 0, version: 3 };
@@ -87,6 +87,24 @@ describe('Báo giá Q8b — model loại báo giá và mặc định của tôi'
     const add = toTemplateBody({ ...templateForm(null), code: ' gas ', name: 'Gas lạnh', title: 'BẢNG BÁO GIÁ GAS' }, null);
     assert.deepEqual(add, { code: 'gas', name: 'Gas lạnh', title: 'BẢNG BÁO GIÁ GAS', intro: '', defaultTerms: '', defaultValidDays: 15, defaultVat: 10, vatMode: 'QUOTE', isActive: true, columns: [] });
     assert.equal('sortOrder' in upd || 'sortOrder' in add || 'id' in upd, false, 'không gửi thứ tự sắp xếp / id');
+  });
+  it('PR276-R1-BIZ-01: key của cột vừa xoá KHÔNG được cấp lại cho cột mới trong cùng lần sửa (kể cả khi trùng tên)', () => {
+    const reserved = T.columns.map((c) => c.key);   // key của loại lúc mở biểu mẫu
+    const f = { ...templateForm(T), columns: [T.columns[1], { key: '', label: 'Đường kính', unit: 'cm' }] };   // xoá "Đường kính" rồi thêm lại cùng tên
+    assert.deepEqual(toTemplateBody(f, 3, reserved).columns, [{ key: 'chieu_dai', label: 'Chiều dài', unit: 'm' }, { key: 'duong_kinh_2', label: 'Đường kính', unit: 'cm' }]);
+    const g = { ...templateForm(T), columns: [{ key: '', label: 'Chiều dài', unit: '' }] };   // xoá cả hai cột cũ
+    assert.deepEqual(toTemplateBody(g, 3, reserved).columns.map((c) => c.key), ['chieu_dai_2']);
+    assert.deepEqual(toTemplateBody({ ...templateForm(null), code: 'x', name: 'X', title: 'X', columns: [{ key: '', label: 'Model', unit: '' }] }, null).columns.map((c) => c.key), ['model'], 'loại mới: không có key cũ nào bị giữ');
+  });
+  it('PR276-R1-BIZ-01: bản in của báo giá đã lập đọc cột từ bản chép của chính phiên bản, không phụ thuộc loại báo giá hiện tại', () => {
+    const v = { versionNo: 1, status: 'SENT', codeSnapshot: 'BG-0001', vatMode: 'QUOTE', base8Vnd: '0', base10Vnd: '100', vat8Vnd: '0', vat10Vnd: '10',
+      columns: [{ key: 'duong_kinh', label: 'Đường kính', unit: 'mm' }], lines: [{ kind: 'ITEM', description: 'Ống', extra: { duong_kinh: '500' } }] };
+    const before = JSON.stringify(v);
+    const lay = printLayout(v);
+    assert.deepEqual(lay.columns, [{ key: 'duong_kinh', label: 'Đường kính', unit: 'mm' }]);
+    assert.equal(lay.rows[0].line.extra.duong_kinh, '500');
+    assert.equal(printLayout.length <= 2, true, 'chỉ nhận phiên bản (và mã), không nhận loại báo giá');
+    assert.equal(JSON.stringify(v), before, 'không sửa phiên bản');
   });
   it('xem trước bố cục bảng hàng: cột chung + cột riêng (kèm đơn vị) đúng vị trí; cột "VAT %" chỉ khi tính VAT theo từng dòng', () => {
     assert.deepEqual(previewHeaders(templateForm(T)), ['TT', 'Nội dung công việc', 'Đường kính (mm)', 'Chiều dài (m)', 'ĐVT', 'SL', 'Đơn giá', 'Thành tiền', 'Ghi chú']);

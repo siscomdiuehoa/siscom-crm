@@ -133,6 +133,7 @@ export function QuoteTemplatesPage({ ui }) {
   const [l, setL] = React.useState({ status: 'loading', items: [], error: null });
   const [edit, setEdit] = React.useState(null); // null = danh sách; { t } = đang sửa (t null = thêm mới)
   const [rowError, setRowError] = React.useState(null);
+  const [rowStale, setRowStale] = React.useState(false);   // PR276-R1-FE-01: ngừng dùng / dùng lại gặp VERSION_CONFLICT
   const [busyId, setBusyId] = React.useState(null);
   const seq = React.useRef(0);
   const load = React.useCallback(() => {
@@ -141,13 +142,14 @@ export function QuoteTemplatesPage({ ui }) {
     ctl.templatesAll().then((r) => { if (my === seq.current) setL(r.ok ? { status: 'ready', items: r.data.items || [], error: null } : { status: 'error', items: [], error: r.error }); });
   }, [ctl]);
   React.useEffect(() => { load(); }, [load]);
-  const back = () => { setEdit(null); setRowError(null); load(); };
+  const back = () => { setEdit(null); setRowError(null); setRowStale(false); load(); };
+  const reloadList = () => { setRowError(null); setRowStale(false); load(); };   // chỉ đọc lại danh sách, không gửi lại PATCH
   const toggle = async (t) => {
     if (busyId) return;
-    setBusyId(t.id); setRowError(null);
+    setBusyId(t.id); setRowError(null); setRowStale(false);
     const r = await ctl.setTemplateActive(t, !t.isActive);
     setBusyId(null);
-    if (r.ok) { ui.toast({ tone: 'success', title: t.isActive ? 'Đã ngừng dùng loại báo giá' : 'Đã dùng lại loại báo giá', message: t.name }); load(); } else if (!r.duplicate) setRowError(r.error);
+    if (r.ok) { ui.toast({ tone: 'success', title: t.isActive ? 'Đã ngừng dùng loại báo giá' : 'Đã dùng lại loại báo giá', message: t.name }); load(); } else if (!r.duplicate) { setRowError(r.error); setRowStale(!!r.stale); }
   };
   if (edit) return <TemplateForm ui={ui} t={edit.t} onDone={back} onReload={back} />;
   return (
@@ -160,6 +162,12 @@ export function QuoteTemplatesPage({ ui }) {
       {l.status === 'loading' ? <div role="status" style={{ color: 'var(--text-2)', padding: '12px 0' }}>Đang tải loại báo giá…</div> : null}
       {l.status === 'error' ? <ApiErrorBox error={l.error} onRetry={load} /> : null}
       {rowError ? <ApiErrorBox error={rowError} /> : null}
+      {rowStale ? (
+        <div role="alert" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', font: 'var(--type-sm)' }}>
+          <span style={{ flex: 1, minWidth: 0 }}>Loại báo giá này có người khác vừa sửa nên chưa đổi được trạng thái. Hãy tải lại danh sách để xem bản mới nhất rồi thao tác lại.</span>
+          <Button size="sm" variant="secondary" icon="refresh-cw" onClick={reloadList}>Tải lại danh sách</Button>
+        </div>
+      ) : null}
       {l.status === 'ready' && !l.items.length ? <EmptyState compact icon="file-text" title="Chưa có loại báo giá nào" description="Thêm loại đầu tiên để nhân viên lập được báo giá." /> : null}
       {l.status === 'ready' && l.items.length ? (
         <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column' }}>
