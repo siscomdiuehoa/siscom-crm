@@ -270,6 +270,8 @@ export interface ScriptStep {
   finishReason?: NeutralFinishReason;
   fail?: AiProviderErrorKind;
   servedModel?: string | null;
+  // Số lần adapter báo đã gửi cho lời gọi này. Không đặt = không báo.
+  attempts?: number;
   usage?: { inputTokens: number; outputTokens: number };
   // Chạy ngay trước khi trả lời: để bài kiểm đổi trạng thái giữa lượt (đổi quyền, đẩy đồng hồ, cho bộ quét chạy).
   before?: () => void | Promise<void>;
@@ -281,7 +283,7 @@ export class ScriptedProvider implements AiProvider {
   readonly requests: NeutralRequest[] = [];
   private readonly script: ScriptStep[];
 
-  constructor(readonly key: string, script: ScriptStep[] = [], readonly maxAttemptsPerCall?: number) {
+  constructor(readonly key: string, script: ScriptStep[] = [], readonly maxAttemptsPerCall?: number, readonly verifiedServedModels?: Readonly<Record<string, readonly string[]>>) {
     this.script = [...script];
   }
 
@@ -298,6 +300,7 @@ export class ScriptedProvider implements AiProvider {
       usage: step.usage ?? { inputTokens: 100, outputTokens: 20 },
       providerRequestId: `req-${this.requests.length}`,
       servedModel: step.servedModel === undefined ? req.model : step.servedModel,
+      ...(step.attempts === undefined ? {} : { attempts: step.attempts }),
     };
   }
 }

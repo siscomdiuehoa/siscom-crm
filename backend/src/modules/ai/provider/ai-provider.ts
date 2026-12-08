@@ -7,6 +7,10 @@ export interface AiProvider {
   // Số lần adapter có thể gửi yêu cầu tới nhà cung cấp cho MỘT lời gọi generate (tính cả lần đầu). Không khai báo = 1.
   // Bộ chạy Agent dùng số này để giữ chỗ hạn mức cho cả các lần adapter tự gửi lại (PR284-R1-COST-01).
   readonly maxAttemptsPerCall?: number;
+  // Ánh xạ ĐÃ XÁC MINH: mã model được yêu cầu -> các mã model khác mà nhà cung cấp có thể báo về và CHẮC CHẮN cùng đơn giá
+  // (PR284-R2-AUDIT-01). Chỉ thêm một dòng sau khi đã đối chiếu bảng giá của nhà cung cấp. Không khai = chỉ mã trùng khít
+  // mới được coi là cùng đơn giá; tên giống phần đầu không được suy ra là cùng giá.
+  readonly verifiedServedModels?: Readonly<Record<string, readonly string[]>>;
   generate(req: NeutralRequest, opts?: { signal?: AbortSignal }): Promise<NeutralResponse>;
 }
 

@@ -233,7 +233,8 @@ export class AnthropicAiProvider implements AiProvider {
     for (let attempt = 0; ; attempt += 1) {
       let kind: AiProviderErrorKind;
       try {
-        return await this.#once(body, opts.signal);
+        // Báo số lần đã gửi (PR284-R2-COST-02): lần gửi trước bị lỗi không trả số token nhưng có thể đã bị tính tiền.
+        return { ...(await this.#once(body, opts.signal)), attempts: attempt + 1 };
       } catch (e) {
         // Chỉ lấy LOẠI lỗi. Đối tượng lỗi gốc (có thể chứa địa chỉ, tiêu đề hay thông điệp của nhà cung cấp) bị bỏ ở đây.
         kind = e instanceof AiProviderError ? e.kind : 'UNAVAILABLE';

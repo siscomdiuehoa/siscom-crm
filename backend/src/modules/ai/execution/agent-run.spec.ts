@@ -184,11 +184,28 @@ describe('lượt chạy thành công', () => {
     expect(req.messages).toEqual([{ role: 'user', parts: [{ type: 'text', text: 'Xin chào' }] }]);
   });
 
-  it('PR283-R1-AUDIT-01 — nhà cung cấp báo tên có hậu tố phiên bản của model đã yêu cầu: ghi đúng tên thực tế, chi phí vẫn xác định', async () => {
-    const s = setup({ script: [{ text: 'ok', servedModel: 'model-a-20261201' }] });
+  it('PR284-R2-AUDIT-01 — tên có hậu tố phiên bản của model đã yêu cầu KHÔNG được suy ra là cùng đơn giá: ghi tên thực tế, tính theo đơn giá cao nhất, chi phí chưa xác định', async () => {
+    const pricey = { inputMicroUsdPerMtok: 20_000_000n, outputMicroUsdPerMtok: 100_000_000n };
+    const s = setup({ script: [{ text: 'ok', servedModel: 'model-a-20261201' }], version: { fallbackModel: modelRef({ modelId: 'model-b', price: pricey }) } });
     const r = await s.ask();
-    expect(r).toMatchObject({ status: 'SUCCEEDED', servedModel: 'model-a-20261201', costUncertain: false });
-    expect(s.w.onlyRun()).toMatchObject({ modelIdText: 'model-a', servedModels: ['model-a-20261201'], servedModelUnknown: false, costUncertain: false });
+    expect(r).toMatchObject({ status: 'SUCCEEDED', servedModel: 'model-a-20261201', costUncertain: true, costMicroUsd: costMicroUsd(pricey, 100, 20) });
+    expect(s.w.onlyRun()).toMatchObject({ modelIdText: 'model-a', servedModels: ['model-a-20261201'], servedModelUnknown: false, costUncertain: true });
+  });
+
+  it('PR284-R2-AUDIT-01 — adapter khai ánh xạ đã xác minh cho đúng model đã yêu cầu: tính theo đơn giá của model đó, chi phí xác định', async () => {
+    const s = setup({ script: [{ text: 'ok', servedModel: 'model-a-20261201' }, { text: 'ok', servedModel: 'model-a-20270101' }] });
+    (s.provider as { verifiedServedModels?: unknown }).verifiedServedModels = { 'model-a': ['model-a-20261201'], 'model-khac': ['model-a-20270101'] };
+    expect(await s.ask('một')).toMatchObject({ status: 'SUCCEEDED', servedModel: 'model-a-20261201', costUncertain: false, costMicroUsd: costMicroUsd(PRICE, 100, 20) });
+    // Mã chỉ được xác minh cho một model KHÁC thì không áp dụng.
+    expect(await s.ask('hai')).toMatchObject({ status: 'SUCCEEDED', servedModel: 'model-a-20270101', costUncertain: true });
+  });
+
+  it('PR284-R2-AUDIT-01 — ánh xạ khai sai dạng thì không khớp gì (không ném lỗi, không coi là cùng giá)', async () => {
+    for (const bad of [null, 'model-a-20261201', { 'model-a': 'model-a-20261201' }, { 'model-a': null }]) {
+      const s = setup({ script: [{ text: 'ok', servedModel: 'model-a-20261201' }] });
+      (s.provider as { verifiedServedModels?: unknown }).verifiedServedModels = bad;
+      expect(await s.ask()).toMatchObject({ status: 'SUCCEEDED', costUncertain: true });
+    }
   });
 
   it('PR284-R1-AUDIT-01 — nhà cung cấp không báo model: KHÔNG coi model đã yêu cầu là model thực tế; chi phí chưa xác định', async () => {
@@ -206,7 +223,7 @@ describe('lượt chạy thành công', () => {
     expect(r).toMatchObject({ status: 'SUCCEEDED', servedModel: 'model-du-phong-cua-nha-cung-cap', costUncertain: true, costMicroUsd: costMicroUsd(pricey, 100, 20) });
     const run = s.w.onlyRun();
     expect(run).toMatchObject({ modelIdText: 'model-a', servedModels: ['model-du-phong-cua-nha-cung-cap'], servedModelUnknown: false, costUncertain: true });
-    // Tên chỉ giống phần đầu mà không có dấu nối phiên bản thì không coi là khớp.
+    // Tên chỉ giống phần đầu thì không coi là khớp.
     const s2 = setup({ script: [{ text: 'ok', servedModel: 'model-ab' }] });
     expect(await s2.ask()).toMatchObject({ status: 'SUCCEEDED', costUncertain: true });
   });
@@ -565,6 +582,63 @@ describe('PR284-R1-COST-02 — lượt hỏng mà chi phí chưa xác định kh
     const s = setup({ script: [{ fail: 'TIMEOUT' }], extraProviders: [backup], version: { fallbackModel: modelRef({ providerKey: 'backup', modelId: 'model-b' }) } });
     expect(await s.ask()).toMatchObject({ status: 'FAILED', errorCode: 'PROVIDER_AUTH' });
     expect(s.w.onlyRun()).toMatchObject({ costUncertain: true });
+  });
+});
+
+describe('PR284-R2-COST-02 — adapter tự gửi lại rồi thành công: lần gửi trước có thể đã bị tính tiền', () => {
+  // Adapter gửi tối đa 3 lần mỗi lời gọi => giữ chỗ cho (3 vòng công cụ + 1 câu trả lời) × 3 lần gửi.
+  const reserve = reserveMicroUsd([PRICE], { maxCalls: 12, maxInputTokensPerCall: 64_000, maxOutputTokensPerCall: 500 });
+  const retrying = (script: ScriptStep[]): Setup => {
+    const s = setup({ script });
+    (s.provider as { maxAttemptsPerCall?: number }).maxAttemptsPerCall = 3;
+    s.w.budgets = [{ ...GLOBAL, maxCostMicroUsd: reserve + reserve / 2n }];
+    return s;
+  };
+
+  it('lần gửi đầu mất phản hồi, lần sau thành công: lượt SUCCEEDED nhưng chi phí chưa xác định, phần giữ chỗ KHÔNG được nhả, lượt sau bị chặn', async () => {
+    const s = retrying([{ text: 'trả lời sau khi gửi lại', attempts: 2 }, { text: 'không được tới đây' }]);
+    const r = await s.ask('một');
+    expect(r).toMatchObject({ status: 'SUCCEEDED', text: 'trả lời sau khi gửi lại', costUncertain: true, costMicroUsd: costMicroUsd(PRICE, 100, 20) });
+    expect(s.w.onlyRun()).toMatchObject({ status: 'SUCCEEDED', costUncertain: true, reservedCostMicroUsd: reserve });
+    expect(await s.ask('hai')).toMatchObject({ status: 'REFUSED_BUDGET', reason: 'BUDGET_EXCEEDED' });
+    expect(s.provider.requests).toHaveLength(1);
+  });
+
+  it('adapter báo chỉ gửi đúng một lần: chi phí xác định, phần giữ chỗ được nhả, lượt sau chạy được', async () => {
+    const s = retrying([{ text: 'một', attempts: 1 }, { text: 'hai', attempts: 1 }]);
+    expect(await s.ask('một')).toMatchObject({ status: 'SUCCEEDED', costUncertain: false });
+    expect(await s.ask('hai')).toMatchObject({ status: 'SUCCEEDED', costUncertain: false });
+  });
+
+  it('adapter có thể tự gửi lại mà KHÔNG báo số lần đã gửi: coi là chưa xác định (thà giữ dư)', async () => {
+    const s = retrying([{ text: 'ok' }, { text: 'không được tới đây' }]);
+    expect(await s.ask('một')).toMatchObject({ status: 'SUCCEEDED', costUncertain: true });
+    expect(await s.ask('hai')).toMatchObject({ status: 'REFUSED_BUDGET' });
+  });
+
+  it('gửi lại xảy ra ở một vòng công cụ giữa lượt: cả lượt vẫn bị đánh dấu', async () => {
+    const s = setup({
+      tools: [searchTool(async () => ({ output: 'x', dataClasses: ['CUSTOMER_DATA'], sourceRefs: null, rowCount: 0 }))],
+      version: { toolCodes: ['crm.customer_search'] },
+      script: [{ toolCalls: [{ name: 'crm_customer_search', input: { q: 'x' } }], attempts: 3 }, { text: 'xong', attempts: 1 }],
+    });
+    (s.provider as { maxAttemptsPerCall?: number }).maxAttemptsPerCall = 3;
+    expect(await s.ask()).toMatchObject({ status: 'SUCCEEDED', costUncertain: true });
+  });
+
+  it('adapter có tự gửi lại mà lỗi cuối là AUTH: không còn chắc là chưa bị tính tiền => giữ phần giữ chỗ', async () => {
+    const s = retrying([{ fail: 'AUTH' }, { text: 'không được tới đây' }]);
+    expect(await s.ask('một')).toMatchObject({ status: 'FAILED', errorCode: 'PROVIDER_AUTH' });
+    expect(s.w.onlyRun()).toMatchObject({ costUncertain: true, reservedCostMicroUsd: reserve });
+    expect(await s.ask('hai')).toMatchObject({ status: 'REFUSED_BUDGET' });
+  });
+
+  it('adapter báo số lần gửi sai dạng: câu trả lời bị từ chối như một phản hồi hỏng, chi phí chưa xác định', async () => {
+    for (const attempts of [0, 1.5, 11, -1]) {
+      const s = retrying([{ text: 'ok', attempts }]);
+      expect(await s.ask()).toMatchObject({ status: 'FAILED', errorCode: 'PROVIDER_BAD_RESPONSE' });
+      expect(s.w.onlyRun()).toMatchObject({ costUncertain: true });
+    }
   });
 });
 

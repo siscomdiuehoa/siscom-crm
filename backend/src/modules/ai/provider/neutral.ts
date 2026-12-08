@@ -57,6 +57,10 @@ export interface NeutralResponse {
   // Mã model THỰC TẾ đã trả lời, do nhà cung cấp báo (PR283-R1-AUDIT-01): có thể khác model được yêu cầu khi nhà cung cấp
   // tự chuyển sang model dự phòng. null = nhà cung cấp không báo. Chỉ để ghi nhật ký, như providerRequestId.
   servedModel: string | null;
+  // Số lần adapter đã GỬI yêu cầu tới nhà cung cấp cho lời gọi này, tính cả lần thành công (PR284-R2-COST-02). Lớn hơn 1
+  // nghĩa là có lần gửi trước đó không nhận được số token: lần đó có thể đã bị tính tiền. Adapter không bao giờ tự gửi
+  // lại thì không cần khai; adapter có tự gửi lại mà không khai thì bộ chạy coi chi phí của lượt là chưa xác định.
+  attempts?: number;
 }
 
 // ───── Hợp đồng lỗi an toàn (PR280-R1-SEC-01) ─────
@@ -316,7 +320,8 @@ export function validateNeutralRequest(req: unknown): NeutralIssue[] {
 export function validateNeutralResponse(res: unknown, req: NeutralRequest): NeutralIssue[] {
   return guarded('response', (issues) => {
     if (!isObject(res)) { push(issues, 'response', 'NOT_OBJECT'); return; }
-    checkKeys(res, ['text', 'toolCalls', 'finishReason', 'usage', 'providerRequestId', 'servedModel'], 'response', issues);
+    checkKeys(res, ['text', 'toolCalls', 'finishReason', 'usage', 'providerRequestId', 'servedModel', 'attempts'], 'response', issues);
+    if (res.attempts !== undefined && (typeof res.attempts !== 'number' || !Number.isInteger(res.attempts) || res.attempts < 1 || res.attempts > 10)) push(issues, 'attempts', 'BAD_TYPE');
 
     if (typeof res.text !== 'string') push(issues, 'text', 'BAD_TYPE');
     const finish = typeof res.finishReason === 'string' && (FINISH_REASONS as readonly string[]).includes(res.finishReason) ? res.finishReason : null;

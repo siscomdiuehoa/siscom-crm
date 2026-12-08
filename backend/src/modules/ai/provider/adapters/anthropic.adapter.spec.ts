@@ -160,7 +160,7 @@ describe('AnthropicAiProvider — câu trả lời', () => {
       usage: { input_tokens: 10, cache_creation_input_tokens: 3, cache_read_input_tokens: 4, output_tokens: 7 },
     })]);
     const r = await generateChecked(provider(api), req([user('Đếm')]), { timeoutMs: 5000 });
-    expect(r).toEqual({ text: 'Một. Hai.', toolCalls: [], finishReason: 'stop', usage: { inputTokens: 17, outputTokens: 7 }, providerRequestId: 'req_test_0001', servedModel: MODEL });
+    expect(r).toEqual({ text: 'Một. Hai.', toolCalls: [], finishReason: 'stop', usage: { inputTokens: 17, outputTokens: 7 }, providerRequestId: 'req_test_0001', servedModel: MODEL, attempts: 1 });
   });
 
   it('câu trả lời do model dự phòng viết: khối đánh dấu chuyển model bị bỏ qua, nội dung vẫn đọc được, và mã model THỰC trả lời được báo lại (PR283-R1-AUDIT-01)', async () => {
@@ -270,7 +270,8 @@ describe('AnthropicAiProvider — lỗi, thử lại, thời gian chờ', () => 
 
   it('lỗi tạm thời rồi thành công: thử lại và trả kết quả', async () => {
     const api = await fakeApi([{ status: 529, body: {} }, { status: 429, body: {} }, ok()]);
-    expect((await provider(api).generate(req([user('x')]))).text).toBe('Xin chào.');
+    // PR284-R2-COST-02: adapter báo đã gửi 3 lần, để bộ chạy biết hai lần đầu có thể đã bị tính tiền mà không có số token.
+    expect(await generateChecked(provider(api), req([user('x')]), { timeoutMs: 5000 })).toMatchObject({ text: 'Xin chào.', attempts: 3 });
     expect(api.requests).toHaveLength(3);
   });
 

@@ -134,10 +134,13 @@ async function loadHistory(conversationId: string, actor: Actor, deps: AgentRunD
 
 const failKind = (e: unknown): AiProviderErrorKind => (e instanceof AiProviderError ? e.kind : 'UNAVAILABLE');
 
-// Lỗi mà yêu cầu CHẮC CHẮN chưa được nhà cung cấp xử lý (bị chặn trước khi gửi, hoặc bị từ chối vì khoá): không phát sinh
-// phí. Mọi loại lỗi khác (hết thời gian, mất kết nối, bị giới hạn tần suất sau các lần gửi lại, câu trả lời sai dạng) đều
-// có thể đã bị tính tiền mà SISCOM không nhận được số token => chi phí của lượt là CHƯA XÁC ĐỊNH (PR284-R1-COST-02).
-const NOT_BILLED_KINDS: readonly AiProviderErrorKind[] = ['INVALID_REQUEST', 'UNKNOWN_PROVIDER', 'AUTH'];
+// Lỗi mà yêu cầu CHẮC CHẮN chưa được nhà cung cấp xử lý: không phát sinh phí. Mọi loại lỗi khác (hết thời gian, mất kết
+// nối, bị giới hạn tần suất sau các lần gửi lại, câu trả lời sai dạng) đều có thể đã bị tính tiền mà SISCOM không nhận
+// được số token => chi phí của lượt là CHƯA XÁC ĐỊNH (PR284-R1-COST-02).
+//   - INVALID_REQUEST, UNKNOWN_PROVIDER: do tầng Provider Adapter báo TRƯỚC khi gọi adapter, chưa có gì rời tiến trình.
+//   - AUTH: chỉ chắc chắn khi adapter gửi đúng một lần. Adapter có tự gửi lại thì lỗi cuối là AUTH không nói gì về các lần
+//     gửi trước đó (PR284-R2-COST-02) => coi là chưa xác định.
+const PRE_SEND_KINDS: readonly AiProviderErrorKind[] = ['INVALID_REQUEST', 'UNKNOWN_PROVIDER'];
 
 // Số lần adapter có thể gửi yêu cầu cho một lời gọi. Khai báo thiếu = 1; khai báo sai dạng = trần 10 (thà giữ chỗ dư).
 const MAX_DECLARED_ATTEMPTS = 10;
@@ -147,9 +150,15 @@ export function attemptsPerCall(provider: AiProvider): number {
   return Number.isInteger(n) && n >= 1 && n <= MAX_DECLARED_ATTEMPTS ? n : MAX_DECLARED_ATTEMPTS;
 }
 
-// Model nhà cung cấp báo về có đúng là model đã yêu cầu không. Chấp nhận dạng "tên đã yêu cầu + hậu tố phiên bản"
-// (ví dụ yêu cầu 'model-a', báo về 'model-a-20261201'). Khác đi thì đơn giá áp dụng chưa chắc đúng.
-export const servedMatches = (requested: string, served: string): boolean => served === requested || served.startsWith(requested + '-');
+// Model nhà cung cấp báo về có CHẮC CHẮN cùng đơn giá với model đã yêu cầu không (PR284-R2-AUDIT-01): chỉ khi mã trùng
+// khít, hoặc nằm trong ánh xạ đã xác minh mà adapter khai. Tên giống phần đầu (kể cả "tên + hậu tố ngày") KHÔNG đủ.
+export function servedMatches(provider: AiProvider, requested: string, served: string): boolean {
+  if (served === requested) return true;
+  const map: unknown = provider.verifiedServedModels;
+  if (typeof map !== 'object' || map === null || !Object.prototype.hasOwnProperty.call(map, requested)) return false;
+  const list: unknown = (map as Record<string, unknown>)[requested];
+  return Array.isArray(list) && list.includes(served);
+}
 
 export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Promise<AgentRunResult> {
   const limits: RunLimits = { ...DEFAULT_RUN_LIMITS, ...deps.limits };
@@ -243,6 +252,20 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
   let provenance: Provenance = emptyProvenance();
   const priciest = (inTok: number, outTok: number): bigint => prices.map((p) => costMicroUsd(p, inTok, outTok)).reduce((a, b) => (a > b ? a : b));
   const produced: NeutralMessage[] = [];
+  const providerOf = (key: string): AiProvider | null => {
+    try {
+      return deps.providers.get(key);
+    } catch {
+      return null;
+    }
+  };
+  const certainlyNotBilled = (e: unknown, providerKey: string): boolean => {
+    const kind = failKind(e);
+    if (PRE_SEND_KINDS.includes(kind)) return true;
+    if (kind !== 'AUTH') return false;
+    const p = providerOf(providerKey);
+    return p !== null && attemptsPerCall(p) === 1;
+  };
 
   const close = async (status: CloseRunInput['status'], errorCode: string | null, messages: CloseRunInput['messages']): Promise<boolean> =>
     deps.runs.close(runId, deps.workerId, {
@@ -303,7 +326,7 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
       } catch (e) {
         // Model dự phòng của SISCOM: chỉ thử MỘT lần cho cả lượt, chỉ với lỗi tạm thời, và chỉ khi còn thời gian.
         const retryable = e instanceof AiProviderError && e.retryable;
-        if (!NOT_BILLED_KINDS.includes(failKind(e))) costUncertain = true;
+        if (!certainlyNotBilled(e, model.providerKey)) costUncertain = true;
         const left = deadlineMs - now().getTime();
         if (!retryable || !fallback || switchedToFallback || left < 1 || (!fallback.supportsTools && (offered.length > 0 || produced.length > 0))) {
           return await stop(left < 1 ? 'TIMED_OUT' : 'FAILED', left < 1 ? 'DEADLINE' : `PROVIDER_${failKind(e)}`);
@@ -313,7 +336,7 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
         try {
           res = await generateChecked(deps.providers.get(model.providerKey), { ...req, model: model.modelId, tools: model.supportsTools ? tools : [] }, { timeoutMs: Math.min(left, MAX_PROVIDER_TIMEOUT_MS) });
         } catch (e2) {
-          if (!NOT_BILLED_KINDS.includes(failKind(e2))) costUncertain = true;
+          if (!certainlyNotBilled(e2, model.providerKey)) costUncertain = true;
           const left2 = deadlineMs - now().getTime();
           return await stop(left2 < 1 ? 'TIMED_OUT' : 'FAILED', left2 < 1 ? 'DEADLINE' : `PROVIDER_${failKind(e2)}`);
         }
@@ -328,7 +351,12 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
       lastServed = res.servedModel;
       if (res.servedModel === null) servedModelUnknown = true;
       else if (!servedModels.includes(res.servedModel)) servedModels.push(res.servedModel);
-      if (res.servedModel !== null && servedMatches(model.modelId, res.servedModel)) {
+      // Adapter đã gửi hơn một lần cho lời gọi này (hoặc có thể đã gửi lại mà không báo): lần gửi trước có thể đã bị tính
+      // tiền mà không có số token => chi phí chưa xác định, phần giữ chỗ không được nhả (PR284-R2-COST-02).
+      const answeredBy = providerOf(model.providerKey);
+      const sent = res.attempts ?? (answeredBy !== null && attemptsPerCall(answeredBy) === 1 ? 1 : null);
+      if (sent !== 1) costUncertain = true;
+      if (res.servedModel !== null && answeredBy !== null && servedMatches(answeredBy, model.modelId, res.servedModel)) {
         cost += costMicroUsd(model.price, res.usage.inputTokens, res.usage.outputTokens);
       } else {
         cost += priciest(res.usage.inputTokens, res.usage.outputTokens);
