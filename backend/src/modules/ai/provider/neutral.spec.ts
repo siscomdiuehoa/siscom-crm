@@ -156,14 +156,14 @@ describe('validateNeutralMessages — vai / loại phần lấy từ prototype h
       expect(() => validateNeutralResponse(junk, baseReq())).not.toThrow();
       expect(validateNeutralResponse(junk, baseReq())).not.toEqual([]);
       expect(() => validateNeutralRequest({ ...baseReq(), tools: [junk] })).not.toThrow();
-      expect(() => validateNeutralResponse({ text: '', toolCalls: [junk], finishReason: 'tool_calls', usage: junk, providerRequestId: null }, baseReq())).not.toThrow();
+      expect(() => validateNeutralResponse({ text: '', toolCalls: [junk], finishReason: 'tool_calls', usage: junk, providerRequestId: null, servedModel: null }, baseReq())).not.toThrow();
     }
-    const res = { text: 'x', toolCalls: [], finishReason: 'constructor', usage: { inputTokens: 1, outputTokens: 1 }, providerRequestId: null };
+    const res = { text: 'x', toolCalls: [], finishReason: 'constructor', usage: { inputTokens: 1, outputTokens: 1 }, providerRequestId: null, servedModel: null };
     expect(codes(validateNeutralResponse(res, baseReq()))).toContain('BAD_FINISH_REASON');
   });
 
   it('tên công cụ trùng tên thuộc tính của prototype không được coi là "đã đưa cho model"', () => {
-    const res = { text: '', toolCalls: [{ id: newToolCallId(), name: 'constructor', input: {} }], finishReason: 'tool_calls', usage: { inputTokens: 1, outputTokens: 1 }, providerRequestId: null };
+    const res = { text: '', toolCalls: [{ id: newToolCallId(), name: 'constructor', input: {} }], finishReason: 'tool_calls', usage: { inputTokens: 1, outputTokens: 1 }, providerRequestId: null, servedModel: null };
     expect(codes(validateNeutralResponse(res, baseReq()))).toContain('TOOL_NOT_OFFERED');
   });
 });
@@ -288,7 +288,7 @@ describe('hợp đồng JSON cho input và inputSchema (PR280-R1-DB-01)', () => 
   });
 
   it.each(NOT_JSON)('input trong câu trả lời của adapter: %s => NOT_JSON', (_label, value) => {
-    const res = { text: '', toolCalls: [{ id: newToolCallId(), name: 'customer_lookup', input: value }], finishReason: 'tool_calls', usage: { inputTokens: 1, outputTokens: 1 }, providerRequestId: null };
+    const res = { text: '', toolCalls: [{ id: newToolCallId(), name: 'customer_lookup', input: value }], finishReason: 'tool_calls', usage: { inputTokens: 1, outputTokens: 1 }, providerRequestId: null, servedModel: null };
     expect(validateNeutralResponse(res, baseReq())).toEqual([{ path: 'toolCalls[0].input', code: 'NOT_JSON' }]);
   });
 
@@ -346,6 +346,7 @@ describe('validateNeutralResponse', () => {
     finishReason: 'stop',
     usage: { inputTokens: 10, outputTokens: 3 },
     providerRequestId: 'x-1',
+    servedModel: null,
     ...o,
   });
 
@@ -387,7 +388,7 @@ describe('lỗi kiểm định dạng không rò dữ liệu (PR280-R1-SEC-01)',
       validateNeutralMessages([{ role: 'user', parts: [{ type: 'text', text: MARKER, [MARKER]: 1 }] }]),
       validateNeutralRequest({ ...baseReq(), [MARKER]: 1 }),
       validateNeutralRequest({ ...baseReq(), tools: [{ ...TOOL, [MARKER]: 1 }] }),
-      validateNeutralResponse({ text: MARKER, toolCalls: [], finishReason: 'stop', usage: { inputTokens: 1, outputTokens: 1, [MARKER]: 1 }, providerRequestId: null, [MARKER]: 1 }, baseReq()),
+      validateNeutralResponse({ text: MARKER, toolCalls: [], finishReason: 'stop', usage: { inputTokens: 1, outputTokens: 1, [MARKER]: 1 }, providerRequestId: null, servedModel: null, [MARKER]: 1 }, baseReq()),
     ];
     for (const issues of cases) {
       expect(codes(issues)).toContain('UNKNOWN_FIELD');
@@ -402,7 +403,7 @@ describe('lỗi kiểm định dạng không rò dữ liệu (PR280-R1-SEC-01)',
       validateNeutralMessages([user('x'), { role: 'assistant', parts: [{ type: 'tool_call', id: MARKER, name: MARKER, input: { [MARKER]: MARKER } }] }]),
       validateNeutralMessages([user('x'), { role: 'tool', parts: [{ type: 'tool_result', toolCallId: MARKER, output: MARKER }] }]),
       validateNeutralRequest(baseReq({ model: '', system: MARKER, tools: [{ name: MARKER, description: MARKER, inputSchema: { [MARKER]: undefined } }] as unknown as NeutralRequest['tools'] })),
-      validateNeutralResponse({ text: MARKER, toolCalls: [{ id: MARKER, name: MARKER, input: {} }], finishReason: MARKER, usage: { inputTokens: 1, outputTokens: 1 }, providerRequestId: 5 }, baseReq()),
+      validateNeutralResponse({ text: MARKER, toolCalls: [{ id: MARKER, name: MARKER, input: {} }], finishReason: MARKER, usage: { inputTokens: 1, outputTokens: 1 }, providerRequestId: 5, servedModel: null }, baseReq()),
     ];
     for (const issues of cases) {
       expect(issues).not.toEqual([]);

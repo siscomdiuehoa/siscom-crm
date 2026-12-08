@@ -160,7 +160,9 @@ function fromWire(json: unknown, requestId: string | null): NeutralResponse {
   if (!isObject(json.usage)) throw fail('BAD_RESPONSE');
   const u = json.usage;
   const inputTokens = tokens(u.input_tokens, true) + tokens(u.cache_creation_input_tokens, false) + tokens(u.cache_read_input_tokens, false);
-  return { text, toolCalls, finishReason: finish, usage: { inputTokens, outputTokens: tokens(u.output_tokens, true) }, providerRequestId: requestId };
+  // Model thực trả lời (PR283-R1-AUDIT-01): khác model được yêu cầu khi nhà cung cấp đã chuyển sang model dự phòng. Sai dạng thì bỏ (null).
+  const servedModel = typeof json.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$/.test(json.model) ? json.model : null;
+  return { text, toolCalls, finishReason: finish, usage: { inputTokens, outputTokens: tokens(u.output_tokens, true) }, providerRequestId: requestId, servedModel };
 }
 
 function kindOfStatus(status: number): AiProviderErrorKind {

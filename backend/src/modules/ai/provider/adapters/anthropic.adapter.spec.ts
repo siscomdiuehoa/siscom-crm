@@ -160,10 +160,10 @@ describe('AnthropicAiProvider — câu trả lời', () => {
       usage: { input_tokens: 10, cache_creation_input_tokens: 3, cache_read_input_tokens: 4, output_tokens: 7 },
     })]);
     const r = await generateChecked(provider(api), req([user('Đếm')]), { timeoutMs: 5000 });
-    expect(r).toEqual({ text: 'Một. Hai.', toolCalls: [], finishReason: 'stop', usage: { inputTokens: 17, outputTokens: 7 }, providerRequestId: 'req_test_0001' });
+    expect(r).toEqual({ text: 'Một. Hai.', toolCalls: [], finishReason: 'stop', usage: { inputTokens: 17, outputTokens: 7 }, providerRequestId: 'req_test_0001', servedModel: MODEL });
   });
 
-  it('câu trả lời do model dự phòng viết: khối đánh dấu chuyển model bị bỏ qua, nội dung vẫn đọc được', async () => {
+  it('câu trả lời do model dự phòng viết: khối đánh dấu chuyển model bị bỏ qua, nội dung vẫn đọc được, và mã model THỰC trả lời được báo lại (PR283-R1-AUDIT-01)', async () => {
     const api = await fakeApi([ok({
       model: 'model-du-phong',
       content: [{ type: 'fallback', from: { model: MODEL }, to: { model: 'model-du-phong' } }, { type: 'text', text: 'Trả lời từ model dự phòng.' }],
@@ -171,7 +171,18 @@ describe('AnthropicAiProvider — câu trả lời', () => {
     })]);
     const r = await generateChecked(provider(api), req([user('x')]), { timeoutMs: 5000 });
     expect(r).toMatchObject({ text: 'Trả lời từ model dự phòng.', finishReason: 'stop', usage: { inputTokens: 20, outputTokens: 9 } });
-    expect(JSON.stringify(r)).not.toContain('model-du-phong');
+    // Mã model thực chỉ đi ra qua đúng một trường nhật ký; phần chữ và lời gọi công cụ không mang nó.
+    expect(r.servedModel).toBe('model-du-phong');
+    expect(JSON.stringify({ ...r, servedModel: null })).not.toContain('model-du-phong');
+  });
+
+  it('mã model nhà cung cấp báo về sai dạng hoặc thiếu thì servedModel là null, câu trả lời vẫn dùng được', async () => {
+    for (const model of [undefined, 5, '', 'có khoảng trắng', 'x'.repeat(121), ['a', 'b'].join(String.fromCharCode(10))]) {
+      const api = await fakeApi([ok({ model })]);
+      const r = await generateChecked(provider(api), req([user('x')]), { timeoutMs: 5000 });
+      expect(r.servedModel).toBeNull();
+      expect(r.text).toBe('Xin chào.');
+    }
   });
 
   it('lời gọi công cụ: nhận mã mới của SISCOM, không mang mã của nhà cung cấp ra ngoài', async () => {
