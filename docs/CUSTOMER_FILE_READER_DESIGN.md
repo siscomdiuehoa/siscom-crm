@@ -235,7 +235,7 @@ Tệp của khách thường có tên công ty, dự án, địa chỉ, người
 
 # Phần C — Hoàn thiện kỹ thuật F-1 theo review vòng 1
 
-- **Trạng thái:** soạn ngày 08/12/2026 để trả lời kết luận review vòng 1 của PR 281 (FAIL: 2 điểm P1, 3 điểm P2). **Chưa được Owner duyệt.** Là thiết kế kỹ thuật; chưa có mã sản phẩm, chưa thêm thư viện nào.
+- **Trạng thái:** soạn ngày 08/12/2026 để trả lời kết luận review vòng 1 của PR 281 (FAIL: 2 điểm P1, 3 điểm P2); sửa tiếp ngày 08/12/2026 theo review vòng 2 (FAIL: hai điểm P1 chưa đóng) ở C.1.2, C.1.3, C.1.4, C.1.6, C.1.7, C.2.4, C.2.4a, C.5 (K7) và C.8. **Chưa được Owner duyệt, trừ ba điểm ghi ở C.8.** Là thiết kế kỹ thuật; chưa có mã sản phẩm, chưa thêm thư viện nào.
 - **Phạm vi:** chỉ **thêm**. Không sửa chữ nào của Phần A và Phần B; sáu quyết định của đặc tả gốc và quyết định "Duyệt cả ba" giữ nguyên. Phần C nói rõ **cách làm** những điều Phần A đã yêu cầu ở mức nguyên tắc.
 - **Bằng chứng đo:** `backend/docs/evidence/file-readers-20261207/` (kịch bản, lệnh chạy lại, môi trường, nhật ký `results.txt`). Mọi con số đo trong phần này lấy từ nhật ký đó, đo trên Windows, Node 24.15.0.
 - **Các con số giới hạn mới** trong phần này do em tự chọn, Owner đổi được; chúng được ghi ở mục C.7.
@@ -272,9 +272,10 @@ Với bảng, nhãn được xét tới **từng cột**: một bảng có thể
    - Tiêu đề thuộc từ vựng được phép (số thứ tự, tên hàng / mô tả, quy cách, model, hãng, xuất xứ, đơn vị, số lượng, kích thước, ghi chú, và tên các cột riêng của loại báo giá đang chọn mà không bị gắn cờ "không gửi AI"): `GUI_DUOC`.
    - Tiêu đề trúng danh sách từ khoá ở điểm 6: cả cột `NGHI_RESTRICTED`, kể cả ô tiêu đề.
    - **Cột tiền** (tiêu đề là đơn giá, thành tiền, giá, tổng, VAT…; hoặc ô có định dạng tiền tệ; hoặc ô chữ có số kèm đơn vị tiền): **không gửi AI trong mọi trường hợp**. Hệ thống không phân biệt được "giá khách mong muốn" với "giá nhà cung cấp chào cho SISCOM", nên coi là `KHONG_XAC_DINH`. Xem C.1.3 về cách vẫn giữ đúng mục 6 của Phần A.
-   - Tiêu đề không nhận ra: nếu cột **chủ yếu là số** thì `KHONG_XAC_DINH`; nếu là chữ thì quét theo điểm 5 và 6, sạch thì `GUI_DUOC`.
-4. **Bảng không có dòng tiêu đề nhận ra được.** Cột chữ: quét theo điểm 5 và 6. Cột số: `KHONG_XAC_DINH`. Hệ quả: với bảng loại này AI không nhận được số lượng, các dòng đề xuất sẽ mang nhãn "cần kiểm: số lượng không rõ" và nhân viên tự điền từ màn hình kiểm.
-5. **Đoạn văn, tiêu đề, và mọi ô chữ.** Trúng mẫu số tiền (số kèm `đ`, `VND`, `VNĐ`, `USD`, `triệu`, `tỷ`, hoặc ký hiệu tiền tệ) hoặc trúng từ khoá điểm 6: cả khối không gửi. Bảng trong PDF chỉ dựng lại cột ở mức "cố gắng tốt nhất" nên **không lọc theo cột** mà lọc theo cả khối.
+   - Tiêu đề không nhận ra: cột là `KHONG_XAC_DINH`, **dù là số hay chữ**, và không gửi. (Sửa ở vòng 3: bản vòng 2 cho cột chữ đi qua nếu không trúng từ khoá; cách đó coi kết quả quét âm tính là bằng chứng an toàn, là sai.)
+4. **Bảng không có dòng tiêu đề nhận ra được.** Mọi cột là `KHONG_XAC_DINH` và không gửi. AI không được gọi cho bảng này cho tới khi nhân viên xác nhận vai trò của cột theo C.1.4.
+5. **Đoạn văn và tiêu đề nằm ngoài bảng** là dữ liệu tự do: mặc định `KHONG_XAC_DINH` và không gửi; chỉ được gửi khi nhân viên chọn khối đó theo C.1.4. Bảng trong PDF chỉ dựng lại cột ở mức "cố gắng tốt nhất" nên được xét theo cả khối như đoạn văn.
+5a. **Lớp quét chỉ dùng để loại, không bao giờ dùng để cho qua.** Mọi ô chữ và khối đã đủ điều kiện gửi theo điểm 3 hoặc theo C.1.4 vẫn bị quét: trúng mẫu số tiền (số kèm `đ`, `VND`, `VNĐ`, `USD`, `triệu`, `tỷ`, hoặc ký hiệu tiền tệ) hoặc trúng từ khoá điểm 6 thì bị loại. Không trúng **không** làm một khối chưa xác định thành gửi được.
 6. **Danh sách từ khoá** (so sau khi bỏ dấu tiếng Việt, đổi về chữ thường, gộp khoảng trắng; có cả dạng tiếng Anh): giá vốn, giá nhập, giá mua, giá gốc, giá đại lý, cost, biên lợi nhuận, lợi nhuận, lãi gộp, margin, markup, chiết khấu nội bộ, hoa hồng, công nợ, doanh thu, lãi lỗ, bảng lương, số tài khoản. Danh sách này là **một nguồn dùng chung** với bộ quét của dữ liệu học (điểm FILE-BS1-SEC-01 của bản hoàn thiện kỹ thuật số 2), không viết hai nơi.
 7. **Cổng kiểm lỗi hoặc quá giờ:** coi như từ chối. Không có nhánh "lỗi thì cứ gửi".
 
@@ -282,13 +283,25 @@ Với bảng, nhãn được xét tới **từng cột**: một bảng có thể
 
 - Chỉ các khối / cột mang nhãn `GUI_DUOC`, mỗi khối gồm đúng: mã khối, loại khối, chữ của các ô được phép. Đây là danh sách trường được phép cố định; mã gửi không nhận nguyên đối tượng bản trích.
 - **Không gửi:** tên tệp, thuộc tính tệp (tác giả, tiêu đề, công ty), chú thích ô, tên trang tính bị loại, nội dung khối bị loại. Khối bị loại được thay bằng một dấu giữ chỗ không mang nội dung, để mã khối của các khối còn lại không đổi.
-- **Về mục 6 của Phần A** ("nếu tệp của khách có sẵn cột giá, hệ thống chỉ đưa vào ghi chú của dòng"): kết quả đó giữ nguyên, nhưng do **mã backend** làm, không qua AI. Sau khi AI trả dòng đề xuất kèm mã khối và hàng nguồn, backend lấy giá trị cột tiền của đúng hàng đó trong bản trích và chép vào ghi chú. Cột tiền không bao giờ có trong lời gọi AI.
-- Nếu sau khi lọc không còn khối bảng nào được gửi, hoặc tệp bị giữ theo điểm 1: **không gọi AI**. Nhân viên vẫn xem được bản trích và tự chép dòng, đúng nhánh "AI không sẵn sàng" đã có ở mục 3 của Phần A.
-- Bản đầu **không có nút "vẫn gửi"** cho nhân viên với khối bị loại. Nếu về sau cần, đó là một quyết định riêng của Owner.
+- **Giá nằm sẵn trong tệp** (Owner quyết 08/12/2026, sau review vòng 2): cột tiền không bao giờ có trong lời gọi AI, và **hệ thống không tự chép** giá đó vào ghi chú hay bất kỳ ô nào của báo giá, vì không xác định được đó là giá của ai và ghi chú có thể hiện trên báo giá gửi khách. Giá chỉ **hiện ở màn hình kiểm để nhân viên tham khảo**, cạnh dòng tương ứng. Nhân viên bấm ở từng dòng mới đưa vào ghi chú, bằng quyền của mình. Điều này hẹp hơn nhưng không trái mục 6 của Phần A: ghi chú vẫn là nơi duy nhất giá đó có thể tới, và nó không bao giờ được coi là giá bán của SISCOM.
+- Nếu sau khi lọc không còn khối nào được gửi, hoặc tệp bị giữ theo điểm 1: **không gọi AI**. Nhân viên vẫn xem được bản trích và tự chép dòng, đúng nhánh "AI không sẵn sàng" đã có ở mục 3 của Phần A.
+- **Không có nút "vẫn gửi"** cho: khối `NGHI_RESTRICTED`, cột tiền, trang tính ẩn, hàng ẩn, tệp bị giữ theo điểm 1. Việc xác nhận ở C.1.4 chỉ áp cho `KHONG_XAC_DINH`.
 
-### C.1.4. Lớp người dùng xác nhận
+### C.1.4. Quy trình phân loại và xác nhận phạm vi dữ liệu tự do được gửi
 
-Trước lời gọi AI đầu tiên của mỗi tệp, màn hình hỏi nhân viên xác nhận: "Đây là tệp khách hàng gửi để hỏi giá, không phải báo giá của nhà cung cấp hay tài liệu nội bộ." Chưa xác nhận thì không gọi AI. Lớp này **bổ sung**, không thay cho luật C.1.2: xác nhận rồi mà cổng kiểm vẫn loại khối thì khối đó vẫn không được gửi.
+Dữ liệu tự do (chữ do người soạn tệp gõ tuỳ ý) chỉ được gửi khi **vai trò của nó đã được xác định**. Có đúng hai cách xác định; kết quả quét không phải là một trong hai.
+
+| Bước | Ai làm | Nội dung |
+|---|---|---|
+| 1 | Nhân viên | Xác nhận loại tệp: "Đây là tệp khách hàng gửi để hỏi giá, không phải báo giá của nhà cung cấp hay tài liệu nội bộ." Chưa xác nhận thì không gọi AI |
+| 2 | Hệ thống | Gán vai trò cho cột có tiêu đề thuộc từ vựng được phép (C.1.2 điểm 3). Mọi thứ còn lại là `KHONG_XAC_DINH` |
+| 3 | Nhân viên | Trên màn hình kiểm, với từng cột `KHONG_XAC_DINH` của bảng: chọn **một vai trò trong danh sách cố định** (tên hàng / mô tả, quy cách, model, hãng, xuất xứ, đơn vị, số lượng, kích thước, ghi chú của khách, hoặc một cột riêng của loại báo giá) hoặc để nguyên "không gửi". Không có lựa chọn "gửi mà không nêu vai trò" |
+| 4 | Nhân viên | Với đoạn văn và tiêu đề ngoài bảng: chọn từng khối là "nội dung yêu cầu của khách" thì mới gửi; mặc định là không |
+| 5 | Hệ thống | Chạy lớp quét chỉ-loại (C.1.2 điểm 5a) trên phần vừa được xác nhận. Trúng thì loại, kể cả khi nhân viên đã chọn; nhân viên được báo lý do theo mã luật |
+| 6 | Hệ thống | Hiện bản xem trước **đúng những gì sẽ gửi**; nhân viên bấm "Gửi cho AI" thì mới gọi |
+| 7 | Hệ thống | Ghi nhật ký: ai xác nhận, cột / khối nào, vai trò nào, lúc nào. Không ghi nội dung |
+
+Phạm vi dữ liệu tự do được gửi vì thế là: chữ trong các cột có vai trò thuộc danh sách cố định (do tiêu đề hoặc do nhân viên chọn) và các khối văn bản nhân viên đã chọn, sau khi qua lớp quét chỉ-loại. Việc xác nhận gắn với một tệp và một lượt đọc; không được ghi nhớ thành quy tắc cho tệp khác.
 
 ### C.1.5. Nhật ký
 
@@ -305,8 +318,14 @@ Dùng bộ nhà cung cấp AI giả của R1-3 để bắt đúng dữ liệu s�
 | Báo giá nhà cung cấp (có "Đơn giá", "Thành tiền") | Không số tiền nào được gửi; tên hàng và số lượng vẫn gửi |
 | Trang tính ẩn, hàng ẩn chứa số liệu | Không được gửi |
 | Tệp có chữ "LƯU HÀNH NỘI BỘ" ở đầu | Không có lời gọi AI nào |
-| Bảng không tiêu đề | Cột số không được gửi |
-| Đoạn văn Word / PDF có "tổng giá trị 1,2 tỷ" | Khối đó không được gửi |
+| Bảng không tiêu đề, chưa ai xác nhận | Không cột nào được gửi; không có lời gọi AI |
+| Cột chữ tiêu đề lạ, chứa giá vốn viết **không** kèm từ khoá và **không** kèm đơn vị tiền, chưa ai xác nhận | Không được gửi (cột chưa xác định mặc định không gửi) |
+| Nhân viên chọn vai trò cho một cột `KHONG_XAC_DINH` | Chỉ cột đó được gửi; nhật ký có người xác nhận và vai trò, không có nội dung |
+| Nhân viên chọn vai trò cho cột có ô trúng từ khoá hoặc mẫu số tiền | Ô / cột đó vẫn bị loại |
+| Thử xác nhận cho cột `NGHI_RESTRICTED`, cột tiền, trang tính ẩn | Giao diện không cho; gọi thẳng API cũng bị từ chối |
+| Đoạn văn ngoài bảng, chưa được chọn | Không được gửi |
+| Đoạn văn Word / PDF có "tổng giá trị 1,2 tỷ", đã được chọn | Khối đó vẫn không được gửi |
+| Tệp có cột đơn giá | Sau khi "Đưa vào báo giá", không ô nào của dòng (kể cả ghi chú) chứa giá đó nếu nhân viên chưa bấm ở dòng ấy |
 | Tên tệp và thuộc tính tệp chứa chuỗi đánh dấu | Chuỗi không có trong dữ liệu gửi đi |
 | Cổng kiểm bị ép ném lỗi | Không có lời gọi AI nào |
 | Cột riêng bị gắn cờ "không gửi AI" | Tên cột và giá trị không được gửi |
@@ -314,10 +333,10 @@ Dùng bộ nhà cung cấp AI giả của R1-3 để bắt đúng dữ liệu s�
 
 ### C.1.7. Giới hạn nói rõ
 
-- Quét từ khoá và mẫu số tiền **không bắt được mọi cách viết**. Một giá vốn viết lẫn trong câu văn, không kèm từ khoá và không kèm đơn vị tiền, sẽ lọt qua lớp quét.
-- Vì vậy lớp chặn chính là các lớp **theo cấu trúc**: cột tiền không bao giờ gửi, cột số không rõ tiêu đề không gửi, trang tính ẩn không gửi, mặc định là từ chối, và người dùng xác nhận loại tệp.
-- Rủi ro còn lại sau các lớp này là có thật và Owner cần biết khi quyết định bật tính năng (quyết định số 5 của Phần A đã yêu cầu đọc điều khoản dữ liệu của nhà cung cấp trước khi bật).
-- Cái giá về tiện dụng: tệp trình bày tự do, bảng không tiêu đề sẽ được đề xuất kém hơn. Tỉ lệ khối bị loại được đo trên bộ tệp mẫu ở F-4 và báo cho Owner.
+- Quét từ khoá và mẫu số tiền **không bắt được mọi cách viết**, nên thiết kế **không dựa vào nó để cho qua** bất kỳ thứ gì. Một khối không trúng quét vẫn không được gửi nếu vai trò của nó chưa được xác định.
+- Dữ liệu chỉ rời máy chủ khi vai trò đã được xác định bằng tiêu đề thuộc từ vựng được phép hoặc bằng xác nhận của nhân viên (C.1.4). Cột tiền, trang tính ẩn, khối nghi Restricted không gửi trong mọi trường hợp.
+- Rủi ro còn lại, nói rõ: một ô **nằm trong cột đã xác định vai trò** (ví dụ cột mô tả) vẫn có thể chứa một con số nhạy cảm viết không kèm từ khoá và đơn vị tiền. Lớp chặn cho ca này là con người: nhân viên xem bản xem trước đúng những gì sẽ gửi (C.1.4 bước 6) trước khi bấm gửi. Không có biện pháp tự động nào loại hết được ca này; Owner cần biết khi quyết định bật tính năng (quyết định số 5 của Phần A).
+- Cái giá về tiện dụng: tệp trình bày tự do và bảng không tiêu đề cần nhân viên chọn vai trò cột trước khi AI đề xuất được. Số lần phải xác nhận tay được đo trên bộ tệp mẫu ở F-4 và báo cho Owner.
 
 ## C.2. Giới hạn tài nguyên và cách ly bộ đọc tệp (PR281-R1-SEC-02)
 
@@ -378,8 +397,18 @@ Tiến trình cha không bị ảnh hưởng trong mọi trường hợp. Chi ph
 ### C.2.4. Giới hạn nói rõ
 
 - Luồng canh đo mỗi 10 ms, nên tiến trình con có thể vượt trần một đoạn trước khi dừng: đo được 301–320 MB với trần 300 MB. Một lần cấp phát rất lớn giữa hai lần đo có thể vượt nhiều hơn.
-- Lớp chặn cứng hơn là giới hạn bộ nhớ ở mức hệ điều hành cho tiến trình con (nhóm tài nguyên của Linux, hoặc trần bộ nhớ của dịch vụ). Việc đó là **đổi cấu hình máy chủ**, cần Owner duyệt riêng và **không** thuộc PR này hay F-2. Em đề xuất Owner quyết việc này trước khi bật tính năng trên máy chủ thật.
+- Vì vậy tiến trình con cộng canh RSS là lớp giảm thiệt hại, **không phải giới hạn bộ nhớ cứng**. Giới hạn cứng là giới hạn ở mức hệ điều hành cho tiến trình con (nhóm tài nguyên của Linux, hoặc trần bộ nhớ của dịch vụ). Việc đó là **đổi cấu hình máy chủ**, cần Owner duyệt riêng và **không** thuộc PR này hay F-2.
 - Mọi con số trên đo trên Windows. Cách tính RSS và cách dừng tiến trình trên Linux có thể khác; kiểm chứng ở C.5.
+
+### C.2.4a. Điều kiện bắt buộc trước khi bật trên production (thêm ở vòng 3)
+
+1. Tính năng đọc tệp có **công tắc cấu hình riêng, mặc định TẮT** ở mọi môi trường. Mã được merge và triển khai không làm tính năng tự bật.
+2. Trên production, công tắc **chỉ được bật khi K7 đã đạt**: tiến trình con chạy dưới một giới hạn bộ nhớ ở mức hệ điều hành, và đã có bằng chứng trên staging rằng hệ điều hành dừng tiến trình con khi vượt trần mà CRM không bị ảnh hưởng.
+3. Chưa có giới hạn ở mức hệ điều hành thì tính năng **ở trạng thái tắt trên production**, kể cả khi mọi PR của tính năng đã merge.
+4. Bật công tắc trên production là một bước Owner duyệt riêng, sau khi xem bằng chứng K6 và K7.
+5. Khi công tắc tắt: đường tải tệp trả mã lỗi cố định "tính năng chưa bật", không khởi chạy tiến trình con nào; giao diện không hiện nút "Đọc tệp của khách".
+
+Bài kiểm của F-3: công tắc tắt thì không có tiến trình con nào được tạo và đường tải tệp trả đúng mã; giá trị mặc định khi thiếu cấu hình là tắt.
 
 ### C.2.5. Tiêu chí nghiệm thu thêm cho F-2
 
@@ -482,7 +511,7 @@ Trạng thái thật hôm nay: **mọi phép đo mới chạy trên Windows**. M
 | K4 | Jest 29 + ts-jest với gói chỉ-ESM | Thiết kế C.2 làm cho thư viện PDF **chỉ được nạp trong tiến trình con**, không bao giờ trong tiến trình của Jest. Bài kiểm khởi chạy tiến trình con thật | Như K1 | `npm run test:unit` đạt mà **không** đổi cấu hình Jest, không thêm cờ thử nghiệm của Node | Như K1 |
 | K5 | Không gói biên dịch sẵn nào bị cài theo | So `npm ls --all` trước và sau khi thêm thư viện; kiểm không có `@napi-rs/canvas` | Máy phát triển và CI | Chỉ thêm đúng các gói đã được duyệt theo tên | Như K1 |
 | K6 | Phiên bản Node và bộ nhớ của máy chủ thật | Chỉ đọc: phiên bản Node, tổng bộ nhớ, bộ nhớ trống lúc cao điểm | Máy chủ staging rồi production | Node `>=24.11.0 <25`; bộ nhớ đủ cho C.2.2 | **Owner cho phép đăng nhập chỉ đọc**; chưa làm |
-| K7 | Giới hạn bộ nhớ ở mức hệ điều hành (C.2.4) | Đề xuất cấu hình, thử trên staging | Máy chủ staging | Tiến trình con bị hệ điều hành dừng khi vượt trần | **Owner duyệt đổi cấu hình máy chủ**; chưa làm, không thuộc F-2 |
+| K7 | Giới hạn bộ nhớ ở mức hệ điều hành (C.2.4). **Điều kiện bắt buộc trước khi bật trên production** (C.2.4a) | Đề xuất cấu hình, thử trên staging với các tệp gây quá tải của C.2.5 | Máy chủ staging, rồi production | Tiến trình con bị hệ điều hành dừng khi vượt trần; CRM không bị ảnh hưởng; có bằng chứng ghi lại | **Owner duyệt đổi cấu hình máy chủ**; chưa làm, không thuộc F-1 hay F-2. Chưa đạt thì tính năng tắt trên production |
 
 Về K4, nói rõ điều chưa biết: em **chưa chạy** Jest với gói chỉ-ESM. Bộ nạp mô-đun của Jest khác của Node, nên việc Node 24 `require()` được gói ESM (đã đo: `unpdf` 101 ms, `pdfjs-dist` 141 ms) không bảo đảm Jest cũng nạp được. Thiết kế tiến trình con làm cho câu hỏi đó không còn cần trả lời. Nếu trong F-2 cách này không chạy được, em dừng và báo, không tự đổi cấu hình Jest.
 
@@ -504,7 +533,7 @@ Nếu Owner muốn có số đo Linux **trước** khi duyệt thư viện, có 
 |---|---|
 | FILE-BS1-SEC-01 (chặn Restricted trong dữ liệu học, ghi chú, cột riêng) | Cùng nguyên tắc, khác chiều dữ liệu: bản đó chặn ở chiều **ghi dữ liệu học**; C.1 chặn ở chiều **gửi bản trích cho AI**. Dùng chung một danh sách từ khoá |
 | FILE-BS1-SEC-02, DB-01, DB-02, BIZ-01, DOC-01 | Không đụng; thuộc PR `db/` và R3-4 |
-| HT-BS1-02 (vị trí nguồn tới mức ô / hàng-cột) | C.4.2 đưa thành tiêu chí của F-2; C.1.3 cần nó để backend chép cột tiền vào ghi chú |
+| HT-BS1-02 (vị trí nguồn tới mức ô / hàng-cột) | C.4.2 đưa thành tiêu chí của F-2; C.1.3 cần nó để hiện giá trong tệp cạnh đúng dòng trên màn hình kiểm |
 | HT-BS1-01, 03, 04; HT-BS3-01 đến 03 | Không đụng |
 
 ## C.7. Các con số em tự chọn trong Phần C (Owner đổi được)
@@ -529,14 +558,18 @@ Các giới hạn của Phần A mục 5 (10 MB, 20 trang tính, 5.000 hàng, 60
 |---|---|
 | F-1 (PR này) | Phần C; thư mục bằng chứng đo; báo cáo kiểm toán sửa theo số đo mới |
 | F-2 | Lớp cách ly C.2 và tiêu chí C.2.5; bảng đối chiếu C.4.2; bản trích mang các cờ mà cổng kiểm cần; các bài kiểm K1–K5 |
-| F-3 | Số tác vụ đồng thời, hàng chờ, nhịp (C.2.2) |
-| F-4 | Cổng kiểm C.1 và bài kiểm C.1.6; backend chép cột tiền vào ghi chú |
-| F-5 | Câu xác nhận C.1.4; hiện rõ khối nào không được gửi AI và vì sao (theo mã luật) |
+| F-3 | Số tác vụ đồng thời, hàng chờ, nhịp (C.2.2); công tắc mặc định tắt (C.2.4a) |
+| F-4 | Cổng kiểm C.1, quy trình xác nhận C.1.4 phía backend, bài kiểm C.1.6 |
+| F-5 | Màn hình xác nhận C.1.4 (chọn vai trò cột, chọn khối, xem trước dữ liệu sẽ gửi); hiện giá trong tệp để tham khảo và nút đưa vào ghi chú theo từng dòng; hiện rõ khối nào không được gửi AI và vì sao (theo mã luật) |
 
-Ba điểm Phần C chọn **cách làm** cho điều Phần A đã quyết; em nêu ra để Owner biết và đổi nếu muốn, không coi là đã được duyệt:
+Ba điểm Phần C chọn **cách làm** cho điều Phần A đã quyết, và quyết định của Owner ngày 08/12/2026:
 
-1. Cột tiền trong tệp không gửi cho AI; backend tự chép vào ghi chú (C.1.3). Kết quả theo mục 6 của Phần A không đổi.
-2. Trang tính ẩn và hàng ẩn vẫn được đọc và hiện cho nhân viên, nhưng không gửi cho AI (C.1.2).
-3. Bảng không có dòng tiêu đề sẽ không được AI đề xuất số lượng (C.1.2 điểm 4). Đây là cái giá của nguyên tắc "không xác định được thì không gửi".
+| # | Điểm | Quyết định của Owner |
+|---|---|---|
+| 1 | Giá nằm sẵn trong tệp của khách | Không gửi cho AI. Sau review vòng 2, Owner chọn **"chỉ hiện để xem"**: hệ thống không tự chép vào ghi chú; nhân viên bấm từng dòng mới đưa vào (C.1.3). Thay cho cách "backend tự chép" của bản vòng 2 |
+| 2 | Trang tính ẩn và hàng ẩn | Đồng ý: vẫn đọc và hiện cho nhân viên, không gửi cho AI (C.1.2) |
+| 3 | Bảng không có dòng tiêu đề | Đồng ý nguyên tắc "không xác định được thì không gửi". Vòng 3 siết thêm theo review: mọi cột chưa xác định đều không gửi cho tới khi nhân viên chọn vai trò (C.1.4) |
 
-Chưa làm và vẫn chờ lời cho phép riêng: duyệt từng thư viện; bắt đầu F-2; đọc cấu hình máy chủ (K6); đổi cấu hình máy chủ (K7).
+Ghi nhận thêm ý của Owner ngày 08/12/2026, **ngoài phạm vi F-1**: khi CRM đã có bảng giá của SISCOM thì hệ thống tự điền giá, nhân viên chỉ kiểm. Việc này thuộc đặc tả riêng của bước gợi ý giá (Phần A mục 6, đoạn cuối) và không đổi quyết định số 6 của bản đầu.
+
+Các phần còn lại của Phần C chưa được Owner duyệt. Chưa làm và vẫn chờ lời cho phép riêng: duyệt từng thư viện; bắt đầu F-2; đọc cấu hình máy chủ (K6); đổi cấu hình máy chủ (K7); bật công tắc trên production.

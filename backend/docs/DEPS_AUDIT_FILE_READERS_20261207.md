@@ -175,10 +175,10 @@ Không thư viện nào có khả năng ghi vào cơ sở dữ liệu của CRM.
 3. Với XML: từ chối `DOCTYPE`; đặt trần độ sâu thẻ.
 4. Với Excel: không cấp bộ nhớ theo kích thước tệp tự khai; bỏ ô ngoài trần hàng / cột; không tính lại công thức.
 5. Với PDF: không dựng hình; đặt trần số trang.
-6. **Mỗi lượt đọc chạy trong một tiến trình con riêng**, có canh bộ nhớ toàn tiến trình (RSS), trần heap và hạn giờ cứng; quá thì tiến trình con bị dừng. Luồng phụ trong cùng tiến trình **không đủ** (mục 2.4). Tiến trình con không nhận biến môi trường của backend.
+6. **Mỗi lượt đọc chạy trong một tiến trình con riêng**, có canh bộ nhớ toàn tiến trình (RSS), trần heap và hạn giờ cứng; quá thì tiến trình con bị dừng. Luồng phụ trong cùng tiến trình **không đủ** (mục 2.4). Tiến trình con không nhận biến môi trường của backend. Canh RSS **không phải giới hạn bộ nhớ cứng**: tính năng mặc định tắt, và chỉ được bật trên production khi tiến trình con đã chạy dưới giới hạn bộ nhớ ở mức hệ điều hành (mục C.2.4a của tài liệu thiết kế).
 7. Giới hạn số tiến trình đọc đồng thời của cả máy chủ, có hàng chờ ngắn và giới hạn nhịp theo người dùng.
 8. Với PDF: thêm trần số ký tự mỗi trang và cả tệp; trần dung lượng bản trích trả về.
-9. Bản trích không được gửi cho nhà cung cấp AI khi chưa qua cổng kiểm (mục 2.7).
+9. Bản trích không được gửi cho nhà cung cấp AI khi chưa qua cổng kiểm (mục 2.7). Cột và khối chưa xác định vai trò mặc định không gửi; kết quả quét từ khoá âm tính không được coi là bằng chứng an toàn.
 10. Ghim phiên bản chính xác, giữ mã băm trong lockfile.
 
 Chi tiết điểm 6–9, các con số đề xuất và tiêu chí nghiệm thu F-2: mục C.1, C.2 và C.7 của tài liệu thiết kế.
