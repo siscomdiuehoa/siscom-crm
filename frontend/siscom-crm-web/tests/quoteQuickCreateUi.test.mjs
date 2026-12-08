@@ -1,7 +1,7 @@
 // Run: node --test tests/quoteQuickCreateUi.test.mjs   (cũng chạy trong CI qua import ở tests/quoteQuickCreate.test.mjs — không đổi danh sách tệp của CI)
 // Báo giá — trang "Tạo báo giá" (#/quotes/new; docs/QUOTES_DESIGN.md mục 27): MỘT trang chọn khách + loại + hạng mục và nhập dòng hàng, lưu một lần; máy chủ giả
 // trả đúng hình dạng của backend (khách hàng, cơ hội của khách, danh mục cơ hội, loại báo giá).
-import { describe, it, before, after } from 'node:test';
+import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import React from 'react';
@@ -58,7 +58,7 @@ const server = ({ opps = [], quoteWrite = (n, oppId) => res(201, { data: created
   return f;
 };
 
-let vite; let dom; let ownDom = false; let createCustomerApiUi; let QuotesPage; let QuoteNewPage; let QuoteNewRoute; let CustomerOpportunitiesPanel; let createRoot; let act;
+let vite; let dom; let ownDom = false; let createCustomerApiUi; let QuotesPage; let QuoteNewPage; let QuoteNewRoute; let CustomerOpportunitiesPanel; let createRoot; let act; let setUnfinishedSave;
 const doc = () => globalThis.document;
 describe('Báo giá — trang "Tạo báo giá"', () => {
   before(async () => {
@@ -70,10 +70,12 @@ describe('Báo giá — trang "Tạo báo giá"', () => {
     ({ QuotesPage } = await vite.ssrLoadModule('/src/features/quotes/QuotesPage.jsx'));
     ({ CustomerOpportunitiesPanel } = await vite.ssrLoadModule('/src/features/opportunities/CustomerOpportunities.jsx'));
     ({ QuoteNewPage, QuoteNewRoute } = await vite.ssrLoadModule('/src/features/quotes/QuoteNewPage.jsx'));
+    ({ setUnfinishedSave } = await vite.ssrLoadModule('/src/features/quotes/quoteQuickCreate.js'));
     ({ createRoot } = await import('react-dom/client'));
     ({ act } = await import('react'));
   });
   after(async () => { if (vite) await vite.close(); if (ownDom && dom) dom.restore(); });
+  beforeEach(() => { setUnfinishedSave(null); });   // PR277-R2-BIZ-02: dấu vết lần lưu chưa xong nằm trong bộ nhớ ứng dụng — mỗi bài kiểm bắt đầu sạch
 
   const flush = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); });
   const doAct = async (fn) => { await act(async () => { await fn(); }); await flush(); };
@@ -509,5 +511,66 @@ describe('Báo giá — trang "Tạo báo giá"', () => {
     } finally { await m.unmount(); }
     const g = server(); const r = await mount(g, { 'quote.read': 'ALL' }, (ui) => React.createElement(QuoteNewRoute, { ui, allowed: true }));
     try { assert.match(text(r.container), /Không có quyền lập báo giá/); assert.equal(g.calls.length, 0); } finally { await r.unmount(); }
+  });
+  // ───── REVIEW-R2 của PR 277: BIZ-02 khi rời trang rồi quay lại / tải lại trang ─────
+  it('PR277-R2-BIZ-02: lần lưu chưa rõ kết quả, RỜI trang rồi QUAY LẠI => vẫn cảnh báo, nêu mã khách đã tạo, KHÔNG gọi máy chủ tới khi xác nhận; xác nhận xong thì hết cảnh báo', async () => {
+    const f = server({ oppWrite: () => res(503, { error: { code: 'UNAVAILABLE', message: 'x' } }) });
+    const m = await openPage(f);
+    try {
+      await newCustomerForm(m.container); await press(m.container, /^Lưu báo giá$/);
+      assert.match(text(m.container), /Chưa rõ máy chủ đã lưu cơ hội hay chưa/);
+    } finally { await m.unmount(); }
+    const m2 = await openPage(f);
+    try {
+      const d = m2.container;
+      assert.match(text(d), /Bạn đã rời trang khi lần lưu trước chưa rõ kết quả/);
+      assert.match(text(d), /Chưa rõ máy chủ đã lưu cơ hội hay chưa/);
+      assert.match(text(d), /khách hàng KH-00099/, 'nêu mã khách đã tạo ở lần trước');
+      await newCustomerForm(d);
+      const before = f.writes().length;
+      await press(d, /^Lưu báo giá$/);
+      assert.equal(f.writes().length, before, 'chưa xác nhận => không gọi máy chủ, không tạo khách thứ hai');
+      await press(d, /^Tôi đã kiểm tra, cho phép lưu lại$/);
+      assert.doesNotMatch(text(d), /Bạn đã rời trang khi lần lưu trước chưa rõ kết quả/); await press(d, /^Đã hiểu$/);
+    } finally { await m2.unmount(); }
+    const m3 = await openPage(f);
+    try { assert.doesNotMatch(text(m3.container), /lần lưu trước/i, 'đã xác nhận => lần mở sau không còn cảnh báo'); } finally { await m3.unmount(); }
+  });
+  it('PR277-R2-BIZ-02: máy chủ đã tạo khách nhưng TỪ CHỐI cơ hội (403), rời trang rồi quay lại => nhắc mã khách đã tạo để không tạo trùng; bấm "Đã hiểu" thì hết nhắc', async () => {
+    const f = server({ oppWrite: () => res(403, { error: { code: 'FORBIDDEN', message: 'x' } }) });
+    const m = await openPage(f);
+    try { await newCustomerForm(m.container); await press(m.container, /^Lưu báo giá$/); assert.match(text(m.container), /Đã lưu khách hàng KH-00099/); } finally { await m.unmount(); }
+    const m2 = await openPage(f);
+    try {
+      assert.match(text(m2.container), /Ở lần lưu trước, máy chủ đã tạo: khách hàng KH-00099/);
+      await press(m2.container, /^Đã hiểu$/);
+      assert.doesNotMatch(text(m2.container), /Ở lần lưu trước/);
+    } finally { await m2.unmount(); }
+    const m3 = await openPage(f);
+    try { assert.doesNotMatch(text(m3.container), /Ở lần lưu trước/); } finally { await m3.unmount(); }
+  });
+  it('PR277-R2-BIZ-02: lưu thành công => không để lại cảnh báo cho lần mở trang sau', async () => {
+    const f = server(); const m = await openPage(f);
+    try { await newCustomerForm(m.container); await press(m.container, /^Lưu báo giá$/); assert.deepEqual(m.nav, ['/quotes/' + QID]); } finally { await m.unmount(); }
+    const m2 = await openPage(f);
+    try { assert.doesNotMatch(text(m2.container), /lần lưu trước/i); } finally { await m2.unmount(); }
+  });
+  it('PR277-R2-BIZ-02: TẢI LẠI / ĐÓNG trang khi lần lưu chưa rõ kết quả => trình duyệt hỏi lại (beforeunload); trang chưa lưu gì thì không hỏi', async () => {
+    const w = globalThis.window; const prevAdd = w.addEventListener; const prevRemove = w.removeEventListener; const hs = new Set();
+    w.addEventListener = (type, h) => { if (type === 'beforeunload') hs.add(h); }; w.removeEventListener = (type, h) => { if (type === 'beforeunload') hs.delete(h); };
+    try {
+      const f = server({ oppWrite: () => res(503, { error: { code: 'UNAVAILABLE', message: 'x' } }) });
+      const m = await openPage(f);
+      try {
+        assert.equal(hs.size, 0, 'trang mới mở, chưa lưu gì => không chặn tải lại');
+        await newCustomerForm(m.container); await press(m.container, /^Lưu báo giá$/);
+        assert.equal(hs.size, 1, 'chưa rõ kết quả => có chặn tải lại');
+        const ev = { prevented: false, preventDefault() { this.prevented = true; } }; [...hs][0](ev);
+        assert.ok(ev.prevented && ev.returnValue === '', 'trình duyệt được yêu cầu hỏi lại người dùng');
+      } finally { await m.unmount(); }
+      assert.equal(hs.size, 0, 'rời trang => gỡ chặn');
+      // dọn cờ để không ảnh hưởng bài kiểm khác
+      const m2 = await openPage(f); try { await press(m2.container, /^Tôi đã kiểm tra, cho phép lưu lại$/); } finally { await m2.unmount(); }
+    } finally { w.addEventListener = prevAdd; w.removeEventListener = prevRemove; }
   });
 });

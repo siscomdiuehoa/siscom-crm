@@ -139,6 +139,13 @@ export async function runQuickSave(ctl, quick, draft, progress = {}) {
   return { ok: true, data: s.data, progress: prog };
 }
 
+// PR277-R2-BIZ-02: dấu vết của lần lưu CHƯA XONG (chưa rõ kết quả, hoặc mới tạo được một phần) — giữ TRONG BỘ NHỚ của ứng dụng để còn đó khi người
+// dùng rời trang "Tạo báo giá" rồi quay lại. Chỉ gồm bước chưa rõ (stage) và MÃ của thứ máy chủ đã tạo (KH-…, CH-…, BG-…); không có tên khách, số điện
+// thoại, dòng hàng hay giá. KHÔNG ghi vào bộ nhớ trình duyệt, nên tải lại trang / mở tab khác thì mất (giới hạn đã ghi ở docs/QUOTES_DESIGN.md mục 27).
+let unfinishedSave = null;
+export const setUnfinishedSave = (m) => { unfinishedSave = m && (m.stage || m.customer || m.opportunity || m.quote) ? { stage: m.stage || null, customer: m.customer || null, opportunity: m.opportunity || null, quote: m.quote || null } : null; };
+export const getUnfinishedSave = () => unfinishedSave;
+
 // Khách chọn sẵn khi mở trang "Tạo báo giá" từ chi tiết khách hàng: giữ TRONG BỘ NHỚ, đọc một lần rồi xoá (tải lại trang => chọn lại khách).
 let customerPreset = null;
 export const setCustomerPreset = (c) => { customerPreset = c && c.id ? { id: c.id, code: c.code || '', name: c.name || '' } : null; };
