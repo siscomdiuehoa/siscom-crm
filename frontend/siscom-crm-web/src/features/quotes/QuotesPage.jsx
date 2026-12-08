@@ -2,6 +2,7 @@ import React from 'react';
 import { Badge, Button, EmptyState, Input, Select } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { LIST_SORTS, LIST_STATE_FILTERS, STATE_META, buildQuoteListQuery, fmtVnd, validityLabel } from './quotesModel.js';
+import { mayQuickCreate } from './QuoteNewPage.jsx';
 
 // Báo giá Q8a: trang "Báo giá" (#/quotes) — danh sách mọi báo giá trong phạm vi xem của người dùng (mục 9, 10). Dữ liệu CHỈ từ GET /quotes;
 // lọc, tìm (không dấu), sắp xếp và phân trang đều do máy chủ làm. Không có giá vốn ở đây (máy chủ không trả). Không lưu gì vào bộ nhớ trình duyệt.
@@ -28,6 +29,7 @@ export function QuotesPage({ ui }) {
   const [term, setTerm] = React.useState('');
   const [l, setL] = React.useState({ status: 'loading', items: [], page: 0, total: 0, totalPages: 0, error: null, more: 'idle', moreError: null });
   const [tpl, setTpl] = React.useState([]);
+  const mayCreate = mayQuickCreate(ui);
   const seq = React.useRef(0);
   const load = React.useCallback(() => {
     const my = ++seq.current;
@@ -70,13 +72,14 @@ export function QuotesPage({ ui }) {
           <div style={{ minWidth: 190 }}><Select size="sm" ariaLabel="Trạng thái" value={f.state} onChange={set('state')} options={LIST_STATE_FILTERS} /></div>
           <div style={{ minWidth: 170 }}><Select size="sm" ariaLabel="Loại báo giá" value={f.templateId} onChange={set('templateId')} options={[{ value: '', label: 'Mọi loại' }].concat(tpl.map((x) => ({ value: x.id, label: x.name })))} /></div>
           <div style={{ minWidth: 150 }}><Select size="sm" ariaLabel="Sắp xếp" value={f.sort} onChange={set('sort')} options={LIST_SORTS} /></div>
+          {mayCreate ? <Button size="sm" icon="plus" onClick={() => ui.navigate('/quotes/new')}>Tạo báo giá</Button> : null}
         </div>
         {short ? <span role="status" style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Nhập ít nhất 2 ký tự để tìm.</span> : null}
         {l.status === 'loading' ? <div role="status" style={{ color: 'var(--text-2)', padding: '12px 0' }}>Đang tải báo giá…</div> : null}
         {l.status === 'error' ? <ApiErrorBox error={l.error} onRetry={load} /> : null}
         {l.status === 'ready' && !l.items.length ? (
           <EmptyState compact kind={filtered ? 'search' : 'empty'} icon={filtered ? undefined : 'file-text'} title={filtered ? 'Không có báo giá khớp bộ lọc' : 'Chưa có báo giá nào'}
-            description={filtered ? 'Thử bỏ bớt điều kiện lọc hoặc đổi từ khoá.' : 'Báo giá được lập từ tab "Báo giá" trong chi tiết của từng cơ hội ở mục Cơ hội kinh doanh.'}
+            description={filtered ? 'Thử bỏ bớt điều kiện lọc hoặc đổi từ khoá.' : mayCreate ? 'Bấm "Tạo báo giá" để mở trang lập báo giá cho một khách hàng, hoặc lập từ tab "Báo giá" trong chi tiết cơ hội.' : 'Báo giá được lập từ tab "Báo giá" trong chi tiết của từng cơ hội ở mục Cơ hội kinh doanh.'}
             action={filtered ? undefined : <Button onClick={() => ui.navigate('/pipeline')}>Mở Cơ hội kinh doanh</Button>} />
         ) : null}
         {l.status === 'ready' && l.items.length ? (

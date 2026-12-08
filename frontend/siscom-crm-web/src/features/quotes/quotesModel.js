@@ -181,6 +181,7 @@ export function quotesNav(nav, apiOn, allowed) {
 // ghi mà sai => 'invalid' — trang in báo lỗi, KHÔNG tự lấy bản mới nhất (PR275-R1-BIZ-01: tránh in nhầm phiên bản).
 export function parseQuotesRoute(p) {
   if (!p[1]) return { page: 'quotes' };
+  if (p[1] === 'new' && !p[2]) return { page: 'quotes', create: true };   // trang "Tạo báo giá" (mục 27)
   let id = p[1]; try { id = decodeURIComponent(id); } catch (e) { /* giữ nguyên; máy chủ trả 404 */ }
   if (p[2] !== 'print') return { page: 'quotes', id };
   const no = p[3];

@@ -38,7 +38,8 @@ const Amount = ({ o }) => (isFull(o) ? <span style={{ whiteSpace: 'nowrap', colo
 const Owner = ({ o }) => (o.owner ? <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}><Avatar name={o.owner.fullName} size={20} />{o.owner.fullName}</span> : dash);
 
 // ───── Biểu mẫu Tạo cơ hội ─────
-function CustomerPicker({ ui, value, onPick, error, disabled }) {
+// onNew (tuỳ chọn): nơi gọi cho phép nhập khách CHƯA có trong CRM (trang "Tạo báo giá") => thêm lựa chọn "Thêm khách hàng mới" sau khi đã tìm.
+export function CustomerPicker({ ui, value, onPick, error, disabled, onNew = null }) {
   const [q, setQ] = React.useState('');
   const [found, setFound] = React.useState({ status: 'idle', items: [] });
   React.useEffect(() => {
@@ -63,7 +64,7 @@ function CustomerPicker({ ui, value, onPick, error, disabled }) {
   );
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <Input label="Khách hàng" required icon="search" placeholder="Gõ tên, mã hoặc MST (ít nhất 2 ký tự)…" value={q} onChange={(e) => setQ(e.target.value)} error={error} disabled={disabled} />
+      <Input label="Khách hàng" required icon="search" type="search" autoComplete="off" placeholder="Gõ tên, mã hoặc MST (ít nhất 2 ký tự)…" value={q} onChange={(e) => setQ(e.target.value)} error={error} disabled={disabled} />
       {found.status === 'loading' ? <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-3)' }}>Đang tìm…</div> : null}
       {found.status === 'error' ? <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--error-text)' }}>Không tìm được khách hàng. Vui lòng thử lại.</div> : null}
       {found.status === 'ready' && !found.items.length ? <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-3)' }}>Không có khách hàng phù hợp trong phạm vi của bạn.</div> : null}
@@ -75,6 +76,9 @@ function CustomerPicker({ ui, value, onPick, error, disabled }) {
             </button></li>
           ))}
         </ul>
+      ) : null}
+      {onNew && found.status === 'ready' && q.trim().length >= 2 ? (
+        <div><Button size="sm" variant="ghost" icon="plus" disabled={disabled} onClick={() => onNew(q.trim())}>{'Thêm khách hàng mới: "' + q.trim() + '"'}</Button></div>
       ) : null}
     </div>
   );

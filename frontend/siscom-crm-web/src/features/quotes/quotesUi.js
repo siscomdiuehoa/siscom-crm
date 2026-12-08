@@ -55,6 +55,10 @@ export function createQuotesController(repo, describe, hooks = {}) {
     byOpportunity(oppId) { return read('/opportunities/' + enc(oppId) + '/quotes'); },
     detail(id) { return read('/quotes/' + enc(id)); },
     templates() { return read('/quotes/templates'); },
+    // Mặc định cá nhân của CHÍNH người đang đăng nhập (chức vụ, điện thoại, email người báo giá, thông tin tài khoản) — mục 4.3 / QB15.
+    myDefaults() { return read('/quotes/my-defaults'); },
+    // PUT thay toàn bộ => người gọi phải gửi đủ bốn trường. Không khoá giao diện, không làm mới danh sách (không đổi báo giá nào).
+    async saveMyDefaults(d) { try { return { ok: true, data: await req('PUT', '/quotes/my-defaults', d) }; } catch (e) { return { ok: false, error: err(e) }; } },
     // ───── Ghi ─────
     async create(oppId, form) {
       const fieldErrors = {};

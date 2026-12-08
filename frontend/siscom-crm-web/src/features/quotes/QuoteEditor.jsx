@@ -2,6 +2,8 @@ import React from 'react';
 import { Button, IconButton, Input, Select } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { useCustomerApiState } from '../customers/useCustomerApi.js';
+import { addDays } from './quoteQuickCreate.js';
+import { isBlankLine, padLines, rowIndex, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, moveLine, previewMargin, previewTotals, MAX_LINES } from './quotesModel.js';
 
 // Báo giá Q7: màn hình SOẠN bản nháp (docs/QUOTES_DESIGN.md mục 8 điểm 2, mục 10). Hai khối đầu trang; bảng dòng hàng nhập trực tiếp với các cột
@@ -13,20 +15,50 @@ const cellStyle = { padding: '4px', verticalAlign: 'top' };
 const thStyle = { padding: '6px 4px', textAlign: 'left', font: 'var(--type-caption)', color: 'var(--text-3)', fontWeight: 600, whiteSpace: 'nowrap' };
 const errText = (e) => (e ? <div role="alert" style={{ font: 'var(--type-caption)', color: 'var(--error-text)', marginTop: 2 }}>{e}</div> : null);
 
-export function QuoteEditor({ ui, q, v, onSaved }) {
+// Các ô đầu trang (khách hàng, người báo giá, ngày) được giữ khi trang "Tạo báo giá" đổi loại báo giá.
+const HEAD_KEYS = ['clientName', 'clientContact', 'clientCompany', 'clientPhone', 'clientEmail', 'clientAddress', 'projectName', 'quoterName', 'quoterTitle', 'quoterPhone', 'quoterEmail', 'quoteDate', 'validUntil'];
+
+// clientTop / linesTop (tuỳ chọn): nội dung trang "Tạo báo giá" chèn vào đầu khối "Khách hàng" (ô tìm khách) và đầu khối dòng hàng (loại báo giá, hạng mục).
+// submit (tuỳ chọn): trang "Tạo báo giá" (mục 27) tự lo việc lưu — biểu mẫu chưa gắn với báo giá nào trên máy chủ (q = null).
+export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = false, saveDisabled = false, saveLabel = 'Lưu nháp', autoFillNote = null, prefill = null, clientTop = null, linesTop = null, quoterNote = null, minRows = 0, onHead = null }) {
   const ctl = ui.customerApi.quotes;
   const s = useCustomerApiState(ctl);
-  const busy = !!s.busy;
-  const [f, setF] = React.useState(() => fromVersion(v));
+  const busy = !!s.busy || extBusy;
+  // minRows (tuỳ chọn, trang "Tạo báo giá"): bảng mở sẵn chừng ấy hàng trống để gõ như bảng tính; hàng trống không được kiểm / gửi khi lưu.
+  const [f, setF] = React.useState(() => { const n = fromVersion(v); if (minRows) n.lines = padLines(n.lines, minRows); return n; });
   const [errs, setErrs] = React.useState({});
   const [error, setError] = React.useState(null);
   const [savedAt, setSavedAt] = React.useState(null);
   // Sau khi lưu, trang đưa vào phiên bản máy chủ vừa trả về => biểu mẫu lấy đúng số / dòng của máy chủ (lần đầu đã dựng ở useState).
   const first = React.useRef(true);
-  React.useEffect(() => { if (first.current) { first.current = false; return; } setF(fromVersion(v)); setErrs({}); }, [v]);
+  // Trang "Tạo báo giá" (có `submit`): `v` đổi khi người dùng đổi loại báo giá => dựng lại dòng hàng / VAT / câu chào / điều khoản theo loại mới
+  // nhưng GIỮ các ô khách hàng, người báo giá và ngày đã gõ.
+  React.useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    setF((x) => { const n = fromVersion(v); if (submit) for (const k of HEAD_KEYS) n[k] = x[k]; if (minRows) n.lines = padLines(n.lines, minRows); return n; }); setErrs({});
+  }, [v]);
+  // prefill (tuỳ chọn, trang "Tạo báo giá"): giá trị tự điền cho các ô đầu trang khi chọn khách. Chỉ ghi vào ô đang trống hoặc còn nguyên giá trị
+  // tự điền lần trước — ô người dùng đã sửa tay thì giữ.
+  const applied = React.useRef({});
+  React.useEffect(() => {
+    if (!prefill) return;
+    const prev = applied.current; applied.current = prefill;
+    setF((x) => { const n = { ...x }; for (const [k, val] of Object.entries(prefill)) { const cur = x[k] || ''; if (cur === '' || cur === (prev[k] || '')) n[k] = val || ''; } return n; });
+  }, [prefill]);
   const cols =Array.isArray(v.columns) ? v.columns : [];
   const lineMode = f.vatMode === 'LINE';
-  const setHead = (k) => (e) => { const val = e && e.target ? e.target.value : e; setF((x) => ({ ...x, [k]: val })); setErrs((x) => ({ ...x, [k]: undefined })); setSavedAt(null); };
+  // Trang "Tạo báo giá": đổi ngày báo giá => "Hiệu lực đến" đi theo (ngày mới + số ngày hiệu lực của loại) khi ô đó còn trống hoặc còn đúng giá trị tự tính;
+  // người dùng đã sửa tay ngày hiệu lực thì giữ.
+  const setHead = (k) => (e) => {
+    const val = e && e.target ? e.target.value : e;
+    setF((x) => {
+      const n = { ...x, [k]: val };
+      if (submit && k === 'quoteDate' && v.validDays && addDays(val, v.validDays) && (!x.validUntil || x.validUntil === addDays(x.quoteDate, v.validDays))) n.validUntil = addDays(val, v.validDays);
+      return n;
+    });
+    setErrs((x) => ({ ...x, [k]: undefined, ...(k === 'quoteDate' ? { validUntil: undefined } : {}) })); setSavedAt(null);
+    if (onHead) onHead(k, val);   // trang "Tạo báo giá" theo dõi ô Công ty để nhận ra khách mới
+  };
   const setLine = (i, k) => (e) => {
     const val = e && e.target ? e.target.value : e;
     setF((x) => ({ ...x, lines: x.lines.map((l, j) => (j === i ? (k.startsWith('extra.') ? { ...l, extra: { ...l.extra, [k.slice(6)]: val } } : { ...l, [k]: val }) : l)) }));
@@ -35,18 +67,24 @@ export function QuoteEditor({ ui, q, v, onSaved }) {
   const add = (kind) => { setF((x) => (x.lines.length >= MAX_LINES ? x : { ...x, lines: x.lines.concat([emptyLine(kind)]) })); setSavedAt(null); };
   const remove = (i) => { setF((x) => ({ ...x, lines: x.lines.filter((_, j) => j !== i) })); setErrs({}); setSavedAt(null); };
   const move = (i, d) => { setF((x) => ({ ...x, lines: moveLine(x.lines, i, d) })); setErrs({}); setSavedAt(null); };
-  const t = previewTotals(f.lines, f.vatMode, f.vatPercent);
-  const mg = f.costVisible ? previewMargin(f.lines, t.amounts) : null;
+  // Hàng trống của bảng tính không tham gia tổng tạm tính / lãi gộp (giữ nguyên vị trí để chỉ số dòng không lệch).
+  const calcLines = minRows ? f.lines.map((l) => (isBlankLine(l) ? { ...l, kind: 'SECTION' } : l)) : f.lines;
+  const t = previewTotals(calcLines, f.vatMode, f.vatPercent);
+  const mg = f.costVisible ? previewMargin(calcLines, t.amounts) : null;
   const save = async () => {
-    const r = await ctl.save(q, v.versionNo, f);
+    const sb = minRows ? stripBlank(f.lines) : null;
+    const form = sb ? { ...f, lines: sb.lines } : f;
+    const r0 = submit ? await submit(form) : await ctl.save(q, v.versionNo, form);
+    const r = sb && r0 && r0.fieldErrors ? { ...r0, fieldErrors: remapLineErrors(r0.fieldErrors, sb.kept) } : r0;
     if (r.duplicate) return;
+    if (r.ok && submit) return;   // trang "Tạo báo giá" tự báo và chuyển sang báo giá vừa tạo
     if (r.ok) { setErrs({}); setError(null); setSavedAt(new Date()); ui.toast({ tone: 'success', title: 'Đã lưu nháp', message: q.code + ' v' + v.versionNo }); onSaved(r.data); return; }
     setErrs(r.fieldErrors || {});
     setError(r.invalid ? (Object.keys(r.fieldErrors || {}).some((k) => k.startsWith('lines')) ? { title: 'Còn dòng chưa hợp lệ', message: 'Sửa các ô được đánh dấu rồi lưu lại.' } : null) : r.error);
   };
 
   const inp = (i, k, label, extra = {}) => (
-    <><Input size="sm" aria-label={'Dòng ' + (i + 1) + ': ' + label} value={k.startsWith('extra.') ? f.lines[i].extra[k.slice(6)] || '' : f.lines[i][k] || ''} onChange={setLine(i, k)} disabled={busy} error={undefined} {...extra} />{errText(errs['lines[' + i + '].' + k.replace(/^extra\..*/, 'extra')])}</>
+    <><Input size="sm" data-r={i} data-k={k} aria-label={'Dòng ' + (i + 1) + ': ' + label} value={k.startsWith('extra.') ? f.lines[i].extra[k.slice(6)] || '' : f.lines[i][k] || ''} onChange={setLine(i, k)} disabled={busy} error={undefined} {...extra} />{errText(errs['lines[' + i + '].' + k.replace(/^extra\..*/, 'extra')])}</>
   );
   const vatSel = (i) => <Select size="sm" aria-label={'Dòng ' + (i + 1) + ': VAT'} value={f.lines[i].vatPercent == null ? '' : String(f.lines[i].vatPercent)} onChange={(val) => setLine(i, 'vatPercent')(val === '' ? null : val === '8' ? 8 : 10)} options={[{ value: '', label: '—' }].concat(VAT_OPTIONS)} disabled={busy} />;
   const tools = (i) => (
@@ -56,12 +94,29 @@ export function QuoteEditor({ ui, q, v, onSaved }) {
       <IconButton icon="trash-2" size="sm" label={'Xoá dòng ' + (i + 1)} disabled={busy} onClick={() => remove(i)} />
     </div>
   );
-  const amountOf = (i) => (f.lines[i].kind === 'ITEM' ? (t.amounts[i] === null ? '—' : fmtVnd(t.amounts[i])) : '');
+  const amountOf = (i) => (f.lines[i].kind === 'ITEM' ? (t.amounts[i] === null ? (minRows && isBlankLine(f.lines[i]) ? '' : '—') : fmtVnd(t.amounts[i])) : '');
   const nItemCols = 6 + cols.length + (lineMode ? 1 : 0) + (f.costVisible ? 1 : 0);
 
+  // Bảng kiểu bảng tính: Enter / mũi tên xuống-lên chuyển sang ô cùng cột ở hàng dưới / trên; dán nhiều ô chép từ Excel thì điền sang phải và xuống dưới.
+  const sheetKeys = ['description'].concat(cols.map((c) => 'extra.' + c.key), ['unit', 'quantity', 'unitPriceVnd'], lineMode ? [null] : [], [null], f.costVisible ? ['costPriceVnd'] : [], ['note']);
+  const cellOf = (e) => { const el = e.target; return el && el.tagName === 'INPUT' && el.dataset && el.dataset.r != null ? el : null; };
+  const onSheetKey = (e) => {
+    const el = cellOf(e); if (!el) return;
+    const d = e.key === 'ArrowDown' || e.key === 'Enter' ? 1 : e.key === 'ArrowUp' ? -1 : 0; if (!d) return;
+    const r = rowIndex(el.dataset.r) + d;
+    const nx = e.currentTarget.querySelector('input[data-r="' + r + '"][data-k="' + el.dataset.k + '"]') || e.currentTarget.querySelector('input[data-r="' + r + '"]');
+    if (nx) { e.preventDefault(); nx.focus(); if (typeof nx.select === 'function') nx.select(); }
+  };
+  const onSheetPaste = (e) => {
+    const el = cellOf(e); if (!el || busy) return;
+    const g = parseGrid(e.clipboardData ? e.clipboardData.getData('text') : ''); const start = sheetKeys.indexOf(el.dataset.k);
+    if (!g || start < 0) return;
+    e.preventDefault(); const row = rowIndex(el.dataset.r);
+    setF((x) => ({ ...x, lines: pasteGrid(x.lines, row, sheetKeys.slice(start), g) })); setErrs({}); setSavedAt(null);
+  };
   const table = (
-    <div style={{ overflowX: 'auto' }}>
-      <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 + cols.length * 110 }}>
+    <div style={{ overflowX: 'auto' }} onKeyDown={onSheetKey} onPaste={onSheetPaste}>
+      <table className="sg-sheet" style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 + cols.length * 110 }}>
         <thead><tr style={{ borderBottom: '1px solid var(--border-subtle)' }}>
           <th style={thStyle}>TT</th><th style={{ ...thStyle, minWidth: 220 }}>Nội dung công việc</th>
           {cols.map((c) => <th key={c.key} style={thStyle}>{c.label + (c.unit ? ' (' + c.unit + ')' : '')}</th>)}
@@ -121,38 +176,37 @@ export function QuoteEditor({ ui, q, v, onSaved }) {
   const usesVat8 = t.base8 !== '0' || (!lineMode && f.vatPercent === 8);
   const usesVat10 = t.base10 !== '0' || (!lineMode && f.vatPercent === 10);
   const grid = { display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 };
+  // Khối khách hàng: 4 cột cố định trên màn hình rộng — hàng trên Client / Công ty / Dự án / Địa chỉ, hàng dưới Điện thoại / Email / Ngày báo giá / Hiệu lực đến (hai ô ngày ở góc phải).
+  const headGrid = { display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(4, minmax(0, 1fr))', gap: 12 };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {error ? <ApiErrorBox error={error} /> : null}
       <section className="sg-card sg-solid" style={{ padding: ui.mobile ? 14 : 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
         <h3 style={{ margin: 0, font: 'var(--type-h4, var(--type-body))', fontWeight: 600 }}>Khách hàng</h3>
-        <div style={grid}>
-          <Input label="Khách hàng / Client" maxLength={200} value={f.clientName} onChange={setHead('clientName')} disabled={busy} />
-          <Input label="Công ty / Company" maxLength={200} value={f.clientCompany} onChange={setHead('clientCompany')} disabled={busy} />
-          <Input label="Dự án / Project" maxLength={200} value={f.projectName} onChange={setHead('projectName')} disabled={busy} />
-          <Input label="Điện thoại khách" maxLength={30} value={f.clientPhone} onChange={setHead('clientPhone')} disabled={busy} />
-          <Input label="Email khách" maxLength={254} value={f.clientEmail} onChange={setHead('clientEmail')} disabled={busy} />
-          <Input label="Địa chỉ / Address" maxLength={500} value={f.clientAddress} onChange={setHead('clientAddress')} disabled={busy} />
-        </div>
-        <h3 style={{ margin: '4px 0 0', font: 'var(--type-h4, var(--type-body))', fontWeight: 600 }}>Người báo giá</h3>
-        <div style={grid}>
-          <Input label="Báo giá bởi" required maxLength={200} value={f.quoterName} onChange={setHead('quoterName')} error={errs.quoterName} disabled={busy} />
-          <Input label="Chức vụ" maxLength={120} value={f.quoterTitle} onChange={setHead('quoterTitle')} disabled={busy} />
-          <Input label="Điện thoại người báo giá" maxLength={30} value={f.quoterPhone} onChange={setHead('quoterPhone')} disabled={busy} />
-          <Input label="Email người báo giá" maxLength={254} value={f.quoterEmail} onChange={setHead('quoterEmail')} disabled={busy} />
+        {clientTop}
+        {autoFillNote ? <div role="note" style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{autoFillNote}</div> : null}
+        <div style={headGrid}>
+          <Input label="Khách hàng / Client" autoComplete="off" maxLength={200} value={f.clientName} onChange={setHead('clientName')} disabled={busy} />
+          <Input label="Công ty / Company" autoComplete="off" maxLength={200} value={f.clientCompany} onChange={setHead('clientCompany')} error={errs.clientCompany} disabled={busy} />
+          <Input label="Dự án / Project" autoComplete="off" maxLength={200} value={f.projectName} onChange={setHead('projectName')} disabled={busy} />
+          <Input label="Địa chỉ / Address" autoComplete="off" maxLength={500} value={f.clientAddress} onChange={setHead('clientAddress')} disabled={busy} />
+          <Input label="Điện thoại khách" autoComplete="off" maxLength={30} value={f.clientPhone} onChange={setHead('clientPhone')} error={errs.clientPhone} disabled={busy} />
+          <Input label="Email khách" autoComplete="off" maxLength={254} value={f.clientEmail} onChange={setHead('clientEmail')} disabled={busy} />
           <Input label="Ngày báo giá" type="date" value={f.quoteDate} onChange={setHead('quoteDate')} error={errs.quoteDate} disabled={busy} />
           <Input label="Hiệu lực đến" type="date" value={f.validUntil} onChange={setHead('validUntil')} error={errs.validUntil} disabled={busy} />
         </div>
       </section>
 
       <section className="sg-card sg-solid" style={{ padding: ui.mobile ? 14 : 20, display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
+        {linesTop}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <h3 style={{ margin: 0, flex: 1, font: 'var(--type-h4, var(--type-body))', fontWeight: 600 }}>{'Dòng hàng (' + f.lines.length + ' / ' + MAX_LINES + ')'}</h3>
+          <h3 style={{ margin: 0, flex: 1, font: 'var(--type-h4, var(--type-body))', fontWeight: 600 }}>{'Dòng hàng (' + (minRows ? stripBlank(f.lines).lines.length : f.lines.length) + ' / ' + MAX_LINES + ')'}</h3>
           {!lineMode ? <div style={{ minWidth: 160 }}><Select label="VAT cho cả báo giá" size="sm" value={f.vatPercent == null ? '' : String(f.vatPercent)} onChange={(val) => setHead('vatPercent')(val === '8' ? 8 : val === '10' ? 10 : null)} options={VAT_OPTIONS} placeholder="Chọn mức VAT" error={errs.vatPercent} disabled={busy} /></div> : <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Loại này tính VAT theo từng dòng.</span>}
         </div>
         {cols.length ? <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{'Cột riêng của loại báo giá này: ' + cols.map((c) => c.label + (c.unit ? ' (' + c.unit + ')' : '')).join(', ') + '.'}</div> : null}
         {errs.lines ? errText(errs.lines) : null}
+        {minRows && !ui.mobile ? <div role="note" style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Gõ như trên Excel: Tab sang ô bên phải, Enter hoặc mũi tên lên / xuống để đổi hàng; chép nhiều ô từ Excel rồi dán vào là điền cả vùng. Hàng để trống không được lưu.</div> : null}
         {f.lines.length ? (ui.mobile ? cards : table) : <div style={{ font: 'var(--type-sm)', color: 'var(--text-3)' }}>Chưa có dòng nào.</div>}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Button size="sm" variant="secondary" icon="plus" disabled={busy || f.lines.length >= MAX_LINES} onClick={() => add('ITEM')}>Thêm dòng hàng</Button>
@@ -178,9 +232,21 @@ export function QuoteEditor({ ui, q, v, onSaved }) {
         <Input label="Ghi chú nội bộ (không in)" multiline rows={2} maxLength={2000} value={f.note} onChange={setHead('note')} disabled={busy} />
       </section>
 
+      {/* Người báo giá ở CUỐI biểu mẫu (Owner 04/12/2026) — cũng là vị trí chữ ký trên tờ báo giá. */}
+      <section className="sg-card sg-solid" style={{ padding: ui.mobile ? 14 : 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h3 style={{ margin: 0, font: 'var(--type-h4, var(--type-body))', fontWeight: 600 }}>Người báo giá</h3>
+        {quoterNote ? <div role="note" style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{quoterNote}</div> : null}
+        <div style={grid}>
+          <Input label="Báo giá bởi" autoComplete="off" required={!submit} maxLength={200} value={f.quoterName} onChange={setHead('quoterName')} error={errs.quoterName} disabled={busy} />
+          <Input label="Chức vụ" autoComplete="off" maxLength={120} value={f.quoterTitle} onChange={setHead('quoterTitle')} disabled={busy} />
+          <Input label="Điện thoại người báo giá" autoComplete="off" maxLength={30} value={f.quoterPhone} onChange={setHead('quoterPhone')} disabled={busy} />
+          <Input label="Email người báo giá" autoComplete="off" maxLength={254} value={f.quoterEmail} onChange={setHead('quoterEmail')} disabled={busy} />
+        </div>
+      </section>
+
       {/* Thanh lưu dính đáy: nền ĐẶC + viền trên để không đè lên nội dung bên dưới khi cuộn. Lỗi gần nút bấm (hộp lỗi đầy đủ ở đầu trang). */}
       <div className="sg-card sg-solid" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', position: 'sticky', bottom: 8, padding: '10px 14px', boxShadow: 'var(--shadow-md, 0 4px 16px rgba(0,0,0,.18))', zIndex: 2 }}>
-        <Button icon="save" loading={busy} onClick={save}>Lưu nháp</Button>
+        <Button icon="save" loading={busy} disabled={saveDisabled} onClick={save}>{saveLabel}</Button>
         {error ? <span role="alert" style={{ font: 'var(--type-sm)', color: 'var(--error-text)' }}>{error.title + (error.message ? ' — ' + error.message : '')}</span>
           : savedAt ? <span role="status" style={{ font: 'var(--type-sm)', color: 'var(--success-text, var(--text-2))' }}>{'Đã lưu lúc ' + savedAt.toTimeString().slice(0, 5)}</span>
           : <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Chưa lưu thay đổi.</span>}
