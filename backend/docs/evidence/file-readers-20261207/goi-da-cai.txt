@@ -1,0 +1,43 @@
++-- mammoth@1.13.1
+| +-- @xmldom/xmldom@0.8.15
+| +-- argparse@3.0.4
+| +-- base64-js@1.5.1
+| +-- dingbat-to-unicode@1.0.2
+| +-- jszip@3.10.2
+| | +-- lie@3.3.0
+| | | `-- immediate@3.0.6
+| | +-- pako@1.0.11
+| | +-- readable-stream@2.3.8
+| | | +-- core-util-is@1.0.3
+| | | +-- inherits@2.0.4
+| | | +-- isarray@1.0.0
+| | | +-- process-nextick-args@2.0.1
+| | | +-- safe-buffer@5.1.2
+| | | +-- string_decoder@1.1.1
+| | | | `-- safe-buffer@5.1.2 deduped
+| | | `-- util-deprecate@1.0.2
+| | `-- setimmediate@1.0.5
+| +-- lop@0.4.2
+| | +-- duck@0.1.12
+| | | `-- underscore@1.13.8 deduped
+| | +-- option@0.2.4
+| | `-- underscore@1.13.8 deduped
+| +-- underscore@1.13.8
+| `-- xmlbuilder@10.1.1
++-- pdfjs-dist@6.5.438
+| `-- UNMET OPTIONAL DEPENDENCY @napi-rs/canvas@^1.0.13
++-- read-excel-file@9.3.24
+| +-- fflate@0.8.4
+| +-- saxen@11.2.0
+| +-- unzipper-esm@0.13.3
+| | +-- graceful-fs@4.2.12
+| | `-- node-int64@0.4.0
+| `-- worker-f@0.1.26
++-- sax@1.6.1
++-- unpdf@2.2.3
+| +-- UNMET OPTIONAL DEPENDENCY @napi-rs/canvas@^0.1.69 || ^1.0.0
+| `-- pdfjs-dist@6.5.438 deduped
++-- xlsx@0.20.3
+`-- yauzl@3.4.0
+  `-- pend@1.2.0
+

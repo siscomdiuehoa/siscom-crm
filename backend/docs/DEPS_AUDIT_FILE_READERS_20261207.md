@@ -1,12 +1,15 @@
 # Kiểm toán thư viện đọc tệp (Excel, Word, PDF) — 2026-12-07
 
-Phục vụ `docs/CUSTOMER_FILE_READER_DESIGN.md`. PR này **chỉ có tài liệu**: không đổi `package.json`, `package-lock.json`, mã nguồn, migration hay CI. Chưa thư viện nào được thêm vào dự án; mỗi thư viện cần Owner duyệt theo tên trước F-2.
+Phục vụ `docs/CUSTOMER_FILE_READER_DESIGN.md`. PR này **chỉ có tài liệu và bằng chứng đo**: không đổi `package.json`, `package-lock.json`, mã nguồn của ứng dụng, migration hay CI. Chưa thư viện nào được thêm vào dự án; mỗi thư viện cần Owner duyệt theo tên trước F-2.
+
+**Sửa ở vòng review 2 (08/12/2026):** các bảng số ở mục 2.4 và 2.5 được chạy lại và sửa cho khớp nhật ký trong thư mục bằng chứng; mục 2.4 thêm PDF gây quá tải và phép đo cách ly bằng tiến trình con; mục 2.7, mục 3 và mục 4 được sửa theo kết luận review vòng 1. Phần thiết kế trả lời review nằm ở Phần C của tài liệu thiết kế.
 
 | Mục | Giá trị |
 |---|---|
 | Cách làm | Cài từng ứng viên vào **thư mục tạm ngoài repo** bằng `npm install --ignore-scripts`, chạy với bộ tệp mẫu tự sinh (dữ liệu giả), mỗi lần đọc là một tiến trình riêng có đo thời gian và bộ nhớ đỉnh (RSS) |
 | Môi trường đo | Windows, Node 24.15.0 (dự án yêu cầu `>=24.11.0 <25`), npm 11.12.1, giới hạn heap 512 MB |
 | Nguồn lỗ hổng | `npm audit --omit=dev` và cơ sở dữ liệu OSV (tra theo đúng tên gói + phiên bản), ngày 2026-12-07 |
+| Bằng chứng chạy lại được | `backend/docs/evidence/file-readers-20261207/`: kịch bản sinh tệp mẫu, kịch bản đo, lệnh chạy, phiên bản môi trường, nhật ký `results.txt` (lần chạy 08/12/2026) |
 | Chặn mạng khi đo | `http`, `https`, `fetch` bị thay bằng hàm ném lỗi và ghi lại; **không thư viện nào gọi mạng** trong mọi phép thử |
 
 ## 1. Kết luận và đề xuất
@@ -70,7 +73,7 @@ Tệp mẫu mô phỏng yêu cầu báo giá HVAC: tên thiết bị có dấu, 
 | Bảng Word 7 hàng, ô gộp 3 cột | Đúng thứ tự, có số ô gộp | — | — | Đúng thứ tự, ra HTML, mất số thứ tự khối | — |
 | Bảng PDF | — | — | — | — | Chữ đúng; dựng lại được hàng theo toạ độ (thử với `pdfjs-dist`), cột ở mức "cố gắng tốt nhất" |
 
-Giới hạn của phép thử: **mới thử với tệp tự sinh**, chưa thử tệp thật của khách (không đưa tệp thật vào repo công khai). Bản tự viết chưa có chữ hiển thị theo định dạng số của ô; nếu cần thì là việc của F-2. Số trong Word và PDF là chữ (`"85,5"`, `"1.000"`), đúng như đặc tả mục 7.5 đã lường: không chắc thì gắn "cần kiểm".
+Giới hạn của phép thử: **mới thử với tệp tự sinh**, chưa thử tệp thật của khách (không đưa tệp thật vào repo công khai). Chữ hiển thị theo định dạng số của ô: bản thử `t3.cjs` đọc được bảng định dạng bằng `yauzl` + `sax` và khớp SheetJS ở 7/10 ô của tệp mẫu 16, 1 ô khác theo chủ ý (ngày), 2 mã định dạng chưa hỗ trợ; bảng đối chiếu và tiêu chí F-2 ở mục C.4 của tài liệu thiết kế. Số trong Word và PDF là chữ (`"85,5"`, `"1.000"`), đúng như đặc tả mục 7.5 đã lường: không chắc thì gắn "cần kiểm".
 
 ### 2.3. Phân biệt PDF văn bản và PDF quét
 
@@ -87,8 +90,8 @@ Cả `unpdf` và `pdfjs-dist` cho cùng kết quả. Ngưỡng "gần như khôn
 
 | Tệp xấu | `yauzl`+`sax` tự viết | SheetJS CE | `read-excel-file` | `mammoth` |
 |---|---|---|---|---|
-| Bom nén: 1 MB nở thành 1 GB | **Từ chối sau 3 ms, 49 MB**, nhờ đọc mục lục trước khi giải nén | Giải nén hết: **1.096 MB**, 2,2 giây, rồi báo lỗi | Giải nén hết: **1.105 MB**, 2,3 giây, rồi báo lỗi | Chưa thử; dùng `jszip`, không có tuỳ chọn giới hạn |
-| Tự khai ô ở `XFD1048576` (5 KB) | Đọc bình thường, bỏ 1 ô ngoài trần, 11 ms | Đọc bình thường khi đặt `sheetRows`, 92 ms | **Hết bộ nhớ, sập** | — |
+| Bom nén: 1 MB nở thành 1 GB | **Từ chối sau 3 ms, 51 MB**, nhờ đọc mục lục trước khi giải nén | Giải nén hết: **1.096 MB**, 2,2 giây, rồi báo lỗi | Giải nén hết: **1.109 MB**, 2,2 giây, rồi báo lỗi | Chưa thử; dùng `jszip`, không có tuỳ chọn giới hạn |
+| Tự khai ô ở `XFD1048576` (5 KB) | Đọc bình thường, bỏ 1 ô ngoài trần, 12 ms | Đọc bình thường khi đặt `sheetRows`, 90 ms | **Hết bộ nhớ, sập** (mã thoát 134) | — |
 | Tệp chương trình đổi đuôi `.xlsx` | Từ chối (`NOT_ZIP`) | **Nhận và đọc như văn bản** | Từ chối | Từ chối |
 | Tệp cắt cụt | Từ chối | Từ chối | Từ chối | Từ chối |
 | XML có `DOCTYPE` + thực thể lồng nhau ("billion laughs") | Từ chối ngay khi gặp `DOCTYPE` | — | — | Báo lỗi, không nở thực thể |
@@ -98,19 +101,39 @@ Thời gian và bộ nhớ đỉnh với tệp hợp lệ:
 
 | Tệp | `yauzl`+`sax` | SheetJS CE | `read-excel-file` | `mammoth` | `unpdf` | `pdfjs-dist` |
 |---|---|---|---|---|---|---|
-| Excel 5.000 hàng × 20 cột (376 KB) | 819 ms, 97 MB | 480 ms, 133 MB | 319 ms, 94 MB | — | — | — |
-| Excel ô gộp, 4 trang tính | 15 ms, 54 MB | 101 ms, 78 MB | 94 ms, 61 MB | — | — | — |
-| Word có bảng | 22 ms, 58 MB | — | — | 232 ms, 89 MB | — | — |
-| PDF 2 trang | — | — | — | — | 138 ms, 72 MB | 137 ms, 79 MB |
-| PDF 60 trang | — | — | — | — | 162 ms, 77 MB | 199 ms, 86 MB |
+| Excel 5.000 hàng × 20 cột (376 KB) | 820 ms, 98 MB | 480 ms, 132 MB | 325 ms, 94 MB | — | — | — |
+| Excel ô gộp, 4 trang tính | 14 ms, 55 MB | 97 ms, 79 MB | 109 ms, 61 MB | — | — | — |
+| Word có bảng | 20 ms, 58 MB | — | — | 203 ms, 88 MB | — | — |
+| PDF 2 trang | — | — | — | — | 105 ms, 72 MB | 139 ms, 78 MB |
+| PDF 60 trang | — | — | — | — | 173 ms, 77 MB | 293 ms, 84 MB |
 
-Huỷ luồng đọc (thử bằng `worker_threads` của Node, không cần thư viện):
+PDF cố ý gây quá tải, đọc trực tiếp (thêm ở vòng 2). Cả hai tệp đều dưới 10 MB và chỉ có 1 trang, tức là **lọt qua mọi giới hạn về dung lượng và số trang**:
 
-- Vòng lặp vô hạn trong luồng phụ: bị huỷ đúng hạn (đặt 2.000 ms, huỷ sau 2.017 ms), tiến trình chính vẫn chạy.
+| Tệp | `unpdf` | `pdfjs-dist` |
+|---|---|---|
+| 1 trang, 1 MB, luồng nén nở thành 1 GB khoảng trắng | **2.185 MB**, 5–8 giây, trả 0 ký tự | **2.193 MB**, 5–8 giây, trả 0 ký tự |
+| 1 trang, 0,6 MB, 200 MB lệnh vẽ chữ | **Sập tiến trình** (mã thoát 134, hết bộ nhớ) | **Sập tiến trình** (mã thoát 134) |
+
+Luồng phụ (`worker_threads`) **không có** tiến trình con (`wk.cjs`):
+
+- Vòng lặp vô hạn trong luồng phụ: bị huỷ đúng hạn (đặt 2.000 ms, huỷ sau 2.003 ms), tiến trình chính vẫn chạy.
 - Luồng phụ hết heap (trần 256 MB): Node báo `ERR_WORKER_OUT_OF_MEMORY`, tiến trình chính vẫn chạy.
-- **Trần heap của luồng phụ không chặn được bom nén:** dữ liệu giải nén nằm ngoài heap, bộ nhớ vẫn lên 1.106 MB. Vì vậy với mọi lựa chọn, bước **đọc mục lục tệp nén và từ chối theo kích thước khai báo, đồng thời đếm byte thật khi giải nén** là bắt buộc, và phải chạy trước khi đưa tệp cho bất kỳ thư viện nào.
+- **Trần heap của luồng phụ không chặn được bộ nhớ ngoài heap:** SheetJS đọc bom nén trong luồng phụ có trần 256 MB vẫn đẩy bộ nhớ cả tiến trình lên **2.116 MB**. Luồng phụ dùng chung tiến trình với CRM, nên **luồng phụ không phải là cách ly**. Kết luận "chạy trong luồng phụ có trần heap" của bản vòng 1 là sai và đã được thay ở mục 3.
 
-Chưa thử: tệp Excel / Word có mật khẩu (dự kiến từ chối theo chữ ký đầu tệp), PDF có mật khẩu, PDF cố ý gây quá tải (luồng nén lồng nhau). Các ca này thuộc bài kiểm của F-2.
+Cách ly bằng **tiến trình con** có canh bộ nhớ toàn tiến trình (`iso.cjs`; trần RSS 300 MB, hạn 20 giây):
+
+| Tệp | Thư viện | Tiến trình con bị dừng ở | Sau | Bộ nhớ đỉnh của tiến trình cha |
+|---|---|---|---|---|
+| Bom nén | SheetJS CE | 307 MB | 567 ms | 52 MB |
+| Bom nén | `read-excel-file` | 320 MB | 567 ms | 52 MB |
+| Tự khai ô ở `XFD1048576` | `read-excel-file` | 312 MB | 349 ms | 52 MB |
+| PDF 1 GB khoảng trắng | `unpdf` | 304 MB | 525 ms | 52 MB |
+| PDF 200 MB lệnh vẽ chữ | `unpdf` | 301 MB | 533 ms | 52 MB |
+| Ba tệp hợp lệ (Excel ô gộp, PDF 60 trang, Word có bảng) | SheetJS CE, `unpdf`, bản thử | Không dừng; đỉnh 68–94 MB | 95–238 ms | 52 MB |
+
+Với mọi lựa chọn thư viện, bước **đọc mục lục tệp nén và từ chối theo kích thước khai báo, đồng thời đếm byte thật khi giải nén** vẫn bắt buộc và phải chạy trước khi đưa tệp cho bất kỳ thư viện nào. Với PDF không có bước tương đương, nên cách ly bằng tiến trình con là lớp chặn duy nhất đã đo được.
+
+Chưa thử: tệp Excel / Word có mật khẩu (dự kiến từ chối theo chữ ký đầu tệp), PDF có mật khẩu, `mammoth` với bom nén, các dạng PDF gây quá tải khác (luồng nén lồng nhiều tầng, phông và ảnh nhúng cỡ lớn, vòng tham chiếu). Các ca này thuộc bài kiểm của F-2.
 
 ### 2.5. CommonJS / ESM
 
@@ -120,12 +143,12 @@ Backend build `module: commonjs`.
 |---|---|---|---|
 | `yauzl`, `sax`, `mammoth`, SheetJS CE | CommonJS | Được | Được |
 | `read-excel-file` | Có cả hai (`./node` → `.cjs`) | Được | Được |
-| `unpdf` | Chỉ ESM | **Được** (đo: 97 ms) | Được |
-| `pdfjs-dist` (`legacy/build/pdf.mjs`) | Chỉ ESM | **Được** (đo: 139 ms) | Được |
+| `unpdf` | Chỉ ESM | **Được** (đo: 101 ms) | Được |
+| `pdfjs-dist` (`legacy/build/pdf.mjs`) | Chỉ ESM | **Được** (đo: 141 ms) | Được |
 
-Node 24 cho `require()` nạp gói ESM không có `await` ở tầng trên cùng, nên **không cần đổi cấu hình build**. Chưa kiểm: bộ chạy bài kiểm (Jest) của dự án có nạp được gói chỉ-ESM không; nếu không thì bài kiểm phần PDF phải chạy qua tiến trình con, việc này xác định ở F-2.
+Node 24 cho `require()` nạp gói ESM không có `await` ở tầng trên cùng, nên **không cần đổi cấu hình build**. Chưa kiểm: bộ chạy bài kiểm (Jest) của dự án có nạp được gói chỉ-ESM không. Thiết kế cách ly (mục 3 điểm 6) làm cho thư viện PDF chỉ được nạp trong tiến trình con, không trong tiến trình của Jest; kế hoạch kiểm chứng Linux, Node, CommonJS / ESM và Jest ở mục C.5 của tài liệu thiết kế.
 
-Phiên bản Node trên máy chủ thật **chưa kiểm** (cần đăng nhập máy chủ, chưa được phép trong PR này). Nếu máy chủ đúng yêu cầu `>=24.11.0` của dự án thì kết quả trên áp dụng được.
+Phiên bản Node trên máy chủ thật **chưa kiểm** (cần đăng nhập máy chủ, chưa được phép trong PR này). Mọi phép đo **mới chạy trên Windows**; chưa có số đo trên Linux.
 
 ### 2.6. Chèn lệnh từ nội dung tài liệu
 
@@ -138,7 +161,8 @@ Tệp mẫu đặt cùng một câu chèn lệnh ở: ô Excel, chú thích ô, 
 ### 2.7. Không gửi dữ liệu Restricted ra nhà cung cấp AI
 
 - Bộ đọc tệp là mã thuần: nhận byte, trả bản trích; không chạm cơ sở dữ liệu, không gọi mạng (đã đo: 0 lời gọi mạng ở mọi phép thử, kể cả PDF — không tải phông, bảng mã hay ảnh từ ngoài).
-- Dữ liệu vào lời gọi AI của luồng này chỉ gồm bản trích của tệp khách và danh sách cột của loại báo giá. Giá nhập, biên lợi nhuận, dữ liệu tài chính không có đường vào; việc này được kiểm bằng bài kiểm tự động ở F-4, không phụ thuộc thư viện.
+- Dữ liệu vào lời gọi AI của luồng này chỉ gồm bản trích của tệp khách và danh sách cột của loại báo giá; không có gì lấy từ cơ sở dữ liệu của CRM.
+- **Sửa ở vòng 2:** bản vòng 1 viết giá nhập, biên lợi nhuận, dữ liệu tài chính "không có đường vào". Câu đó **sai**: chúng có thể nằm trong **chính nội dung tệp** (nhân viên tải nhầm báo giá nhà cung cấp, bảng tính nội bộ, trang tính ẩn). Bộ đọc tệp không tự chặn được việc này và không thư viện nào làm thay. Lớp chặn là **cổng kiểm trước khi gửi AI**, mặc định từ chối khi không xác định được mức độ nhạy cảm; thiết kế và bài kiểm nghiệm thu ở mục C.1 của tài liệu thiết kế.
 
 ### 2.8. Không tự ghi dữ liệu nghiệp vụ
 
@@ -151,17 +175,23 @@ Không thư viện nào có khả năng ghi vào cơ sở dữ liệu của CRM.
 3. Với XML: từ chối `DOCTYPE`; đặt trần độ sâu thẻ.
 4. Với Excel: không cấp bộ nhớ theo kích thước tệp tự khai; bỏ ô ngoài trần hàng / cột; không tính lại công thức.
 5. Với PDF: không dựng hình; đặt trần số trang.
-6. Chạy trong luồng phụ có trần heap và hạn giờ; quá thì huỷ.
-7. Ghim phiên bản chính xác, giữ mã băm trong lockfile.
+6. **Mỗi lượt đọc chạy trong một tiến trình con riêng**, có canh bộ nhớ toàn tiến trình (RSS), trần heap và hạn giờ cứng; quá thì tiến trình con bị dừng. Luồng phụ trong cùng tiến trình **không đủ** (mục 2.4). Tiến trình con không nhận biến môi trường của backend.
+7. Giới hạn số tiến trình đọc đồng thời của cả máy chủ, có hàng chờ ngắn và giới hạn nhịp theo người dùng.
+8. Với PDF: thêm trần số ký tự mỗi trang và cả tệp; trần dung lượng bản trích trả về.
+9. Bản trích không được gửi cho nhà cung cấp AI khi chưa qua cổng kiểm (mục 2.7).
+10. Ghim phiên bản chính xác, giữ mã băm trong lockfile.
+
+Chi tiết điểm 6–9, các con số đề xuất và tiêu chí nghiệm thu F-2: mục C.1, C.2 và C.7 của tài liệu thiết kế.
 
 ## 4. Giới hạn của báo cáo này
 
 - Tệp mẫu đều tự sinh; chưa có tệp thật của khách.
-- Bản đọc Excel / Word tự viết dùng để đo là bản thử (khoảng 60 dòng mỗi loại), chưa phải mã sẽ nộp ở F-2.
-- Đo trên Windows; máy chủ chạy Linux, con số thời gian và bộ nhớ có thể khác.
-- Chưa kiểm: bản vá của SheetJS CE, nội dung `unpdf` so với bản PDF.js gốc, Jest với gói chỉ-ESM, phiên bản Node trên máy chủ, tệp có mật khẩu, PDF cố ý gây quá tải, `mammoth` với bom nén.
-- Tệp mẫu và kịch bản đo **không nằm trong PR này**; bộ tệp mẫu chính thức và bài kiểm tự động vào repo ở F-2.
+- Bản đọc Excel / Word tự viết dùng để đo là **bản thử** (`t2.cjs`, `t3.cjs`, phép thử `docx` trong `t.cjs`), chưa phải mã sẽ nộp ở F-2. Những yêu cầu của đặc tả mà bản thử chưa đạt được liệt kê ở mục C.4.2 của tài liệu thiết kế.
+- **Mới đo trên Windows**; máy chủ và CI chạy Linux, con số thời gian và bộ nhớ có thể khác, cách tính RSS và cách dừng tiến trình cũng có thể khác.
+- Cách ly bằng tiến trình con mới được đo bằng kịch bản thử; luồng canh đo mỗi 10 ms nên có thể vượt trần một đoạn (đo được tới 320 MB với trần 300 MB). Chưa có giới hạn bộ nhớ ở mức hệ điều hành; việc đó cần đổi cấu hình máy chủ và Owner duyệt riêng.
+- Chưa kiểm: bản vá của SheetJS CE, nội dung `unpdf` so với bản PDF.js gốc, Jest với gói chỉ-ESM, phiên bản Node và bộ nhớ của máy chủ, tệp có mật khẩu, `mammoth` với bom nén, các dạng PDF gây quá tải ngoài hai tệp đã thử.
+- Kịch bản sinh tệp mẫu, kịch bản đo và nhật ký **có trong PR này** ở thư mục bằng chứng. Tệp mẫu nhị phân không đưa vào repo (sinh lại bằng kịch bản); bộ tệp mẫu chính thức và bài kiểm tự động vào repo ở F-2.
 
 ## 5. Rollback
 
-PR chỉ thêm hai tệp tài liệu. `git revert` là đủ; không có phụ thuộc, migration hay dữ liệu.
+PR chỉ thêm hai tệp tài liệu và thư mục bằng chứng `backend/docs/evidence/file-readers-20261207/` (kịch bản đo và nhật ký, không được ứng dụng hay CI dùng). `git revert` là đủ; không có phụ thuộc, migration hay dữ liệu.

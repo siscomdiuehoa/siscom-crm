@@ -1,6 +1,6 @@
 # Thiết kế: Đọc tệp của khách hàng để đề xuất dòng báo giá
 
-Tài liệu gồm **Phần A** (đặc tả gốc) và **Phần B** (Bổ sung số 1). Chỗ nào Phần B nói khác Phần A thì theo Phần B. Báo cáo kiểm toán thư viện: `backend/docs/DEPS_AUDIT_FILE_READERS_20261207.md`.
+Tài liệu gồm **Phần A** (đặc tả gốc) và **Phần B** (Bổ sung số 1). Chỗ nào Phần B nói khác Phần A thì theo Phần B. **Phần C** (thêm ngày 08/12/2026 theo review vòng 1, chưa được Owner duyệt) là phần hoàn thiện kỹ thuật; nó không sửa Phần A và Phần B. Báo cáo kiểm toán thư viện: `backend/docs/DEPS_AUDIT_FILE_READERS_20261207.md`.
 
 # Phần A — Đặc tả gốc
 
@@ -230,3 +230,313 @@ Tệp của khách thường có tên công ty, dự án, địa chỉ, người
 ## Quyết định của Owner (07/12/2026)
 
 "Duyệt cả ba": BS-1, BS-2 và BS-3 đều làm ở bản đầu. Sáu quyết định của đặc tả gốc giữ nguyên.
+
+---
+
+# Phần C — Hoàn thiện kỹ thuật F-1 theo review vòng 1
+
+- **Trạng thái:** soạn ngày 08/12/2026 để trả lời kết luận review vòng 1 của PR 281 (FAIL: 2 điểm P1, 3 điểm P2). **Chưa được Owner duyệt.** Là thiết kế kỹ thuật; chưa có mã sản phẩm, chưa thêm thư viện nào.
+- **Phạm vi:** chỉ **thêm**. Không sửa chữ nào của Phần A và Phần B; sáu quyết định của đặc tả gốc và quyết định "Duyệt cả ba" giữ nguyên. Phần C nói rõ **cách làm** những điều Phần A đã yêu cầu ở mức nguyên tắc.
+- **Bằng chứng đo:** `backend/docs/evidence/file-readers-20261207/` (kịch bản, lệnh chạy lại, môi trường, nhật ký `results.txt`). Mọi con số đo trong phần này lấy từ nhật ký đó, đo trên Windows, Node 24.15.0.
+- **Các con số giới hạn mới** trong phần này do em tự chọn, Owner đổi được; chúng được ghi ở mục C.7.
+
+| Điểm review | Mục trả lời |
+|---|---|
+| PR281-R1-SEC-01 (P1) | C.1 |
+| PR281-R1-SEC-02 (P1) | C.2 |
+| PR281-R1-TEST-01 (P2) | C.3 |
+| PR281-R1-ARCH-01 (P2) | C.4 |
+| PR281-R1-OPS-01 (P2) | C.5 |
+
+## C.1. Cổng kiểm trước khi gửi nhà cung cấp AI (PR281-R1-SEC-01)
+
+**Lỗ hổng của bản vòng 1.** Phần A mục 8 viết "giá nhập và biên lợi nhuận không tham gia luồng này", và báo cáo kiểm toán mục 2.7 viết các dữ liệu đó "không có đường vào". Điều đó chỉ đúng với dữ liệu lấy từ CRM. Nó **không đúng với chính nội dung tệp**: nhân viên có thể tải nhầm báo giá của nhà cung cấp (trong đó đơn giá chính là giá nhập của SISCOM), một bảng tính nội bộ có cột giá vốn, hoặc tệp của khách có trang tính ẩn chứa số liệu tài chính. Bản vòng 1 không có bước nào chặn các nội dung này trước lời gọi AI.
+
+**Nguyên tắc.** Theo kiến trúc R0, tài liệu chưa phân loại mặc định là Restricted. Áp vào đây: **bản trích vừa đọc xong là "chưa phân loại" và chưa được phép gửi**. Một khối chỉ được gửi sau khi cổng kiểm xác định được nó là dữ liệu khách hàng thông thường. Không xác định được thì **không gửi**. Cổng kiểm là mã backend, chạy sau bộ đọc tệp và trước lời gọi AI; AI không tham gia việc phân loại.
+
+### C.1.1. Ba kết quả của mỗi khối
+
+| Nhãn | Nghĩa | Gửi AI? |
+|---|---|---|
+| `GUI_DUOC` | Đã xác định là dữ liệu khách hàng thông thường theo luật C.1.2 | Có |
+| `NGHI_RESTRICTED` | Trúng dấu hiệu giá vốn, biên lợi nhuận, tài chính, tài liệu nội bộ | Không |
+| `KHONG_XAC_DINH` | Không đủ căn cứ để xếp vào một trong hai nhãn trên | Không |
+
+Với bảng, nhãn được xét tới **từng cột**: một bảng có thể được gửi sau khi đã bỏ các cột không được phép.
+
+### C.1.2. Luật xét, theo thứ tự
+
+1. **Cả tệp.** Tệp có dấu hiệu tài liệu nội bộ (các cụm như "nội bộ", "lưu hành nội bộ", "không phổ biến", "confidential", "internal use") ở tiêu đề, đầu trang, tên trang tính: **giữ lại cả tệp**, không gọi AI.
+2. **Trang tính.** Trang tính ẩn, hoặc tên trang tính trúng danh sách từ khoá ở điểm 6: cả trang tính không gửi. (Phần A mục 4.1 yêu cầu vẫn **đọc** trang tính ẩn và gắn cảnh báo; điều đó giữ nguyên, nhân viên vẫn xem được trên màn hình kiểm. Phần C chỉ thêm: không **gửi** chúng cho AI.) Hàng ẩn xử lý tương tự.
+3. **Cột của bảng có dòng tiêu đề nhận ra được.**
+   - Tiêu đề thuộc từ vựng được phép (số thứ tự, tên hàng / mô tả, quy cách, model, hãng, xuất xứ, đơn vị, số lượng, kích thước, ghi chú, và tên các cột riêng của loại báo giá đang chọn mà không bị gắn cờ "không gửi AI"): `GUI_DUOC`.
+   - Tiêu đề trúng danh sách từ khoá ở điểm 6: cả cột `NGHI_RESTRICTED`, kể cả ô tiêu đề.
+   - **Cột tiền** (tiêu đề là đơn giá, thành tiền, giá, tổng, VAT…; hoặc ô có định dạng tiền tệ; hoặc ô chữ có số kèm đơn vị tiền): **không gửi AI trong mọi trường hợp**. Hệ thống không phân biệt được "giá khách mong muốn" với "giá nhà cung cấp chào cho SISCOM", nên coi là `KHONG_XAC_DINH`. Xem C.1.3 về cách vẫn giữ đúng mục 6 của Phần A.
+   - Tiêu đề không nhận ra: nếu cột **chủ yếu là số** thì `KHONG_XAC_DINH`; nếu là chữ thì quét theo điểm 5 và 6, sạch thì `GUI_DUOC`.
+4. **Bảng không có dòng tiêu đề nhận ra được.** Cột chữ: quét theo điểm 5 và 6. Cột số: `KHONG_XAC_DINH`. Hệ quả: với bảng loại này AI không nhận được số lượng, các dòng đề xuất sẽ mang nhãn "cần kiểm: số lượng không rõ" và nhân viên tự điền từ màn hình kiểm.
+5. **Đoạn văn, tiêu đề, và mọi ô chữ.** Trúng mẫu số tiền (số kèm `đ`, `VND`, `VNĐ`, `USD`, `triệu`, `tỷ`, hoặc ký hiệu tiền tệ) hoặc trúng từ khoá điểm 6: cả khối không gửi. Bảng trong PDF chỉ dựng lại cột ở mức "cố gắng tốt nhất" nên **không lọc theo cột** mà lọc theo cả khối.
+6. **Danh sách từ khoá** (so sau khi bỏ dấu tiếng Việt, đổi về chữ thường, gộp khoảng trắng; có cả dạng tiếng Anh): giá vốn, giá nhập, giá mua, giá gốc, giá đại lý, cost, biên lợi nhuận, lợi nhuận, lãi gộp, margin, markup, chiết khấu nội bộ, hoa hồng, công nợ, doanh thu, lãi lỗ, bảng lương, số tài khoản. Danh sách này là **một nguồn dùng chung** với bộ quét của dữ liệu học (điểm FILE-BS1-SEC-01 của bản hoàn thiện kỹ thuật số 2), không viết hai nơi.
+7. **Cổng kiểm lỗi hoặc quá giờ:** coi như từ chối. Không có nhánh "lỗi thì cứ gửi".
+
+### C.1.3. Những gì thực sự rời máy chủ
+
+- Chỉ các khối / cột mang nhãn `GUI_DUOC`, mỗi khối gồm đúng: mã khối, loại khối, chữ của các ô được phép. Đây là danh sách trường được phép cố định; mã gửi không nhận nguyên đối tượng bản trích.
+- **Không gửi:** tên tệp, thuộc tính tệp (tác giả, tiêu đề, công ty), chú thích ô, tên trang tính bị loại, nội dung khối bị loại. Khối bị loại được thay bằng một dấu giữ chỗ không mang nội dung, để mã khối của các khối còn lại không đổi.
+- **Về mục 6 của Phần A** ("nếu tệp của khách có sẵn cột giá, hệ thống chỉ đưa vào ghi chú của dòng"): kết quả đó giữ nguyên, nhưng do **mã backend** làm, không qua AI. Sau khi AI trả dòng đề xuất kèm mã khối và hàng nguồn, backend lấy giá trị cột tiền của đúng hàng đó trong bản trích và chép vào ghi chú. Cột tiền không bao giờ có trong lời gọi AI.
+- Nếu sau khi lọc không còn khối bảng nào được gửi, hoặc tệp bị giữ theo điểm 1: **không gọi AI**. Nhân viên vẫn xem được bản trích và tự chép dòng, đúng nhánh "AI không sẵn sàng" đã có ở mục 3 của Phần A.
+- Bản đầu **không có nút "vẫn gửi"** cho nhân viên với khối bị loại. Nếu về sau cần, đó là một quyết định riêng của Owner.
+
+### C.1.4. Lớp người dùng xác nhận
+
+Trước lời gọi AI đầu tiên của mỗi tệp, màn hình hỏi nhân viên xác nhận: "Đây là tệp khách hàng gửi để hỏi giá, không phải báo giá của nhà cung cấp hay tài liệu nội bộ." Chưa xác nhận thì không gọi AI. Lớp này **bổ sung**, không thay cho luật C.1.2: xác nhận rồi mà cổng kiểm vẫn loại khối thì khối đó vẫn không được gửi.
+
+### C.1.5. Nhật ký
+
+Mỗi lượt ghi: số khối được gửi, số khối bị loại theo từng mã luật, tệp có bị giữ cả hay không. **Không ghi nội dung** khối, không ghi từ khoá đã trúng kèm ngữ cảnh.
+
+### C.1.6. Bài kiểm nghiệm thu (thuộc F-4; phần nhận diện cột thuộc F-2)
+
+Dùng bộ nhà cung cấp AI giả của R1-3 để bắt đúng dữ liệu sẽ gửi đi, rồi khẳng định:
+
+| Tệp mẫu (dữ liệu giả) | Kết quả phải có |
+|---|---|
+| Excel có cột "Giá vốn", "Biên LN", "Margin" | Không giá trị nào của ba cột có trong dữ liệu gửi đi |
+| Từ khoá viết không dấu, viết hoa, có khoảng trắng thừa, nằm trong ô tiêu đề gộp hai tầng | Vẫn bị loại |
+| Báo giá nhà cung cấp (có "Đơn giá", "Thành tiền") | Không số tiền nào được gửi; tên hàng và số lượng vẫn gửi |
+| Trang tính ẩn, hàng ẩn chứa số liệu | Không được gửi |
+| Tệp có chữ "LƯU HÀNH NỘI BỘ" ở đầu | Không có lời gọi AI nào |
+| Bảng không tiêu đề | Cột số không được gửi |
+| Đoạn văn Word / PDF có "tổng giá trị 1,2 tỷ" | Khối đó không được gửi |
+| Tên tệp và thuộc tính tệp chứa chuỗi đánh dấu | Chuỗi không có trong dữ liệu gửi đi |
+| Cổng kiểm bị ép ném lỗi | Không có lời gọi AI nào |
+| Cột riêng bị gắn cờ "không gửi AI" | Tên cột và giá trị không được gửi |
+| Kiểm tổng quát | Mọi chuỗi trong dữ liệu gửi đi đều truy được về một ô / khối mang nhãn `GUI_DUOC` |
+
+### C.1.7. Giới hạn nói rõ
+
+- Quét từ khoá và mẫu số tiền **không bắt được mọi cách viết**. Một giá vốn viết lẫn trong câu văn, không kèm từ khoá và không kèm đơn vị tiền, sẽ lọt qua lớp quét.
+- Vì vậy lớp chặn chính là các lớp **theo cấu trúc**: cột tiền không bao giờ gửi, cột số không rõ tiêu đề không gửi, trang tính ẩn không gửi, mặc định là từ chối, và người dùng xác nhận loại tệp.
+- Rủi ro còn lại sau các lớp này là có thật và Owner cần biết khi quyết định bật tính năng (quyết định số 5 của Phần A đã yêu cầu đọc điều khoản dữ liệu của nhà cung cấp trước khi bật).
+- Cái giá về tiện dụng: tệp trình bày tự do, bảng không tiêu đề sẽ được đề xuất kém hơn. Tỉ lệ khối bị loại được đo trên bộ tệp mẫu ở F-4 và báo cho Owner.
+
+## C.2. Giới hạn tài nguyên và cách ly bộ đọc tệp (PR281-R1-SEC-02)
+
+**Điều bản vòng 1 làm sai.** Báo cáo kiểm toán mục 3 điểm 6 ghi "chạy trong luồng phụ có trần heap và hạn giờ". Phép đo cho thấy cách đó **không** bảo vệ được bộ nhớ của tiến trình:
+
+| Phép thử (đọc trực tiếp hoặc trong luồng phụ, **không** cách ly) | Kết quả đo |
+|---|---|
+| SheetJS đọc bom nén trong luồng phụ có trần heap 256 MB | Bộ nhớ cả tiến trình lên **2.116 MB**; luồng phụ kết thúc bình thường. Trần heap không có tác dụng vì dữ liệu giải nén nằm ngoài heap |
+| PDF một trang, 1 MB, luồng nén nở thành 1 GB khoảng trắng | `unpdf` **2.185 MB**, `pdfjs-dist` **2.193 MB**, 5–8 giây, trả về 0 ký tự |
+| PDF một trang, 0,6 MB, 200 MB lệnh vẽ chữ | Cả hai **sập tiến trình** (mã thoát 134, hết bộ nhớ) |
+
+Cả hai tệp PDF đều nằm trong giới hạn của Phần A mục 5 (dưới 10 MB, 1 trang). Vậy **giới hạn số trang và dung lượng tệp không đủ**, và với PDF không có cách biết trước kích thước sau giải nén như với tệp nén. Nếu bộ đọc chạy trong tiến trình của CRM, một tệp như vậy làm sập CRM.
+
+### C.2.1. Thiết kế: mỗi lượt đọc là một tiến trình con
+
+1. **Tiến trình con riêng cho mỗi tệp.** Backend khởi chạy bằng lệnh và tham số cố định, không qua shell. Nội dung tệp đi vào qua đường ống; bản trích đi ra qua đường ống. Không ghi tệp gốc ra đĩa (giữ quyết định số 2 của Phần A).
+2. **Tiến trình con không mang theo gì của CRM:** biến môi trường rỗng (không có chuỗi kết nối cơ sở dữ liệu, không có khoá), không mở kết nối cơ sở dữ liệu, không có lý do gọi mạng.
+3. **Bên trong tiến trình con**, việc đọc chạy ở luồng phụ; luồng chính của tiến trình con đo bộ nhớ **toàn tiến trình** (RSS) mỗi 10 ms và tự thoát khi vượt trần. Trần heap V8 đặt thêm ở 256 MB.
+4. **Tiến trình cha** đặt hạn giờ cứng (20 giây, đúng Phần A mục 5); quá hạn thì buộc dừng tiến trình con. Cha cũng buộc dừng khi bản trích trả về vượt trần dung lượng (C.7).
+5. **Mọi kết thúc bất thường** (vượt trần, quá giờ, sập, đầu ra sai khuôn) đều thành một mã lỗi cố định cho người dùng; không lặp lại nội dung tệp.
+6. **Yêu cầu của người dùng bị huỷ** (đóng trình duyệt, mất kết nối): tiến trình con bị dừng theo, không để lại tiến trình mồ côi.
+
+Kết quả đo của thiết kế này (trần RSS 300 MB, hạn 20 giây; `iso.cjs`):
+
+| Tệp | Thư viện | Tiến trình con bị dừng ở | Sau | Bộ nhớ đỉnh của tiến trình cha |
+|---|---|---|---|---|
+| Bom nén 1 MB → 1 GB | SheetJS | 307 MB | 567 ms | 52 MB |
+| Bom nén 1 MB → 1 GB | `read-excel-file` | 320 MB | 567 ms | 52 MB |
+| Tự khai ô ở `XFD1048576` | `read-excel-file` | 312 MB | 349 ms | 52 MB |
+| PDF 1 GB khoảng trắng | `unpdf` | 304 MB | 525 ms | 52 MB |
+| PDF 200 MB lệnh vẽ chữ | `unpdf` | 301 MB | 533 ms | 52 MB |
+| Excel ô gộp hợp lệ | SheetJS | không dừng; đỉnh 94 MB | 182 ms | 52 MB |
+| PDF 60 trang hợp lệ | `unpdf` | không dừng; đỉnh 88 MB | 238 ms | 52 MB |
+| Word có bảng hợp lệ | bản thử `yauzl` + `sax` | không dừng; đỉnh 68 MB | 95 ms | 52 MB |
+
+Tiến trình cha không bị ảnh hưởng trong mọi trường hợp. Chi phí khởi chạy tiến trình con với tệp hợp lệ ở mức 0,1–0,25 giây.
+
+### C.2.2. Số tác vụ đồng thời
+
+- **Toàn máy chủ:** tối đa **2** tiến trình đọc cùng lúc. Bộ nhớ xấu nhất của bộ đọc = 2 × (trần RSS + phần vượt) ≈ 0,7 GB.
+- **Mỗi người dùng:** 1 (đã có ở Phần A mục 5).
+- **Hàng chờ:** tối đa 5 lượt, chờ tối đa 30 giây; quá thì trả mã lỗi cố định "hệ thống đang bận, thử lại sau". Không xếp hàng vô hạn.
+- **Nhịp:** mỗi người dùng tối đa 10 tệp trong 10 phút.
+- Con số 2 **chưa được đối chiếu với bộ nhớ thật của máy chủ**; việc đọc cấu hình máy chủ cần Owner cho phép (C.5, K6). Trước khi bật tính năng trên máy chủ thật, con số này phải được xác nhận lại.
+
+### C.2.3. Các trần áp trước và trong khi đọc
+
+| Lớp | Trần | Áp ở đâu |
+|---|---|---|
+| Tệp tải lên | 10 MB (Phần A) | Tiến trình cha, trước khi khởi chạy con |
+| Tệp nén (`.xlsx`, `.docx`) | Số tệp con, dung lượng khai báo từng tệp con và tổng; đếm byte thật khi giải nén | Tiến trình con, **trước** khi đưa cho bất kỳ bước đọc nào |
+| XML | Từ chối `DOCTYPE`; trần độ sâu thẻ | Tiến trình con |
+| Excel | 20 trang tính, 5.000 hàng mỗi trang tính (Phần A), trần số cột; bỏ ô ngoài trần | Tiến trình con |
+| PDF | 60 trang (Phần A); trần số ký tự mỗi trang và tổng số ký tự | Tiến trình con, đếm trong lúc đọc |
+| Bản trích trả về | Trần dung lượng | Tiến trình cha, đếm trên đường ống |
+| Bộ nhớ, thời gian | RSS 300 MB; 20 giây | Con tự canh; cha buộc dừng |
+
+### C.2.4. Giới hạn nói rõ
+
+- Luồng canh đo mỗi 10 ms, nên tiến trình con có thể vượt trần một đoạn trước khi dừng: đo được 301–320 MB với trần 300 MB. Một lần cấp phát rất lớn giữa hai lần đo có thể vượt nhiều hơn.
+- Lớp chặn cứng hơn là giới hạn bộ nhớ ở mức hệ điều hành cho tiến trình con (nhóm tài nguyên của Linux, hoặc trần bộ nhớ của dịch vụ). Việc đó là **đổi cấu hình máy chủ**, cần Owner duyệt riêng và **không** thuộc PR này hay F-2. Em đề xuất Owner quyết việc này trước khi bật tính năng trên máy chủ thật.
+- Mọi con số trên đo trên Windows. Cách tính RSS và cách dừng tiến trình trên Linux có thể khác; kiểm chứng ở C.5.
+
+### C.2.5. Tiêu chí nghiệm thu thêm cho F-2
+
+Tất cả chạy tự động trong bài kiểm của backend, tức là chạy trên Linux trong CI hiện có:
+
+1. Bốn tệp gây quá tải (bom nén; tự khai kích thước khổng lồ; **PDF 1 GB khoảng trắng; PDF 200 MB lệnh vẽ chữ**) và một vòng lặp vô hạn giả lập: mỗi tệp kết thúc bằng mã lỗi cố định trong hạn giờ.
+2. Trong lúc đó bộ nhớ của tiến trình cha tăng không quá 50 MB.
+3. Tiến trình con bị dừng khi chưa vượt quá 120% trần RSS.
+4. Ngay sau mỗi tệp xấu, một tệp hợp lệ vẫn đọc đúng.
+5. Gửi đồng thời 5 tệp xấu: không lúc nào có quá 2 tiến trình con; các lượt còn lại được xếp hàng hoặc từ chối đúng mã.
+6. Huỷ yêu cầu giữa chừng: không còn tiến trình con nào sau đó.
+7. Tiến trình con không nhận được biến môi trường nào của backend.
+
+Với phương án bộ đọc tự viết, bom nén bị từ chối ngay ở bước đọc mục lục (đo: 3 ms, 51 MB) nên không chạm tới trần RSS; cách ly vẫn bắt buộc vì nó là lớp cuối cho mọi ca chưa lường tới, và là lớp duy nhất đã đo được cho PDF.
+
+## C.3. Bằng chứng kiểm toán có thể tái lập (PR281-R1-TEST-01)
+
+Thư mục `backend/docs/evidence/file-readers-20261207/` có:
+
+| Yêu cầu của reviewer | Có ở đâu |
+|---|---|
+| Tệp mẫu giả lập | Hai kịch bản sinh tệp `gen-samples.py` (01–15) và `gen-samples-r2.py` (16–18). Tệp nhị phân không đưa vào repo; sinh lại bằng kịch bản |
+| Kịch bản đo | `t.cjs`, `t2.cjs`, `t3.cjs`, `wk.cjs`, `iso.cjs`, `run-all.sh` |
+| Lệnh chạy | `README.md`, mục "Cách chạy lại" |
+| Phiên bản môi trường | `README.md` và ba dòng đầu của `results.txt`; thư viện ở `lab-package.json.txt` và `goi-da-cai.txt` |
+| Kết quả | `results.txt` (lần chạy 08/12/2026) |
+
+Các kịch bản này là công cụ đo, không phải mã sản phẩm: không nằm trong `src/`, không được ứng dụng nạp, không được CI chạy, không làm đổi `package.json` hay `package-lock.json` của dự án.
+
+Giới hạn: mới chạy trên Windows; tệp mẫu sinh lại không trùng từng byte; thời gian và bộ nhớ dao động giữa các lần chạy (chi tiết trong `README.md`). Các bảng số trong báo cáo kiểm toán đã được sửa cho khớp `results.txt`.
+
+## C.4. Đối chiếu phương án bộ đọc tự viết với đặc tả (PR281-R1-ARCH-01)
+
+Bản vòng 1 đề xuất bộ đọc Excel / Word tự viết trên `yauzl` + `sax` nhưng chỉ có bản thử khoảng 60 dòng và ghi "chưa có chữ hiển thị". Mục này đối chiếu từng yêu cầu của Phần A với trạng thái thật và tiêu chí F-2. **Owner chưa duyệt phương án này**; bảng dưới đây để Owner và reviewer quyết.
+
+### C.4.1. Chữ hiển thị của ô Excel
+
+Sự thật kỹ thuật cần nêu trước: tệp `.xlsx` **không lưu** chữ hiển thị. Nó lưu giá trị gốc và mã định dạng; chữ người dùng nhìn thấy do Excel dựng lúc mở, theo vùng miền của máy đó. Cùng ô `1234.5` với mã `#,##0.00`, máy cài tiếng Việt hiện `1.234,50`, máy cài tiếng Anh hiện `1,234.50`. Vì vậy **không bộ đọc nào** (kể cả SheetJS) trả được đúng chữ người gửi đã thấy; chúng chỉ dựng lại theo một quy ước. Mục đích mà Phần A mục 4.1 nêu ("để không phải đoán dấu chấm, dấu phẩy") được bảo đảm bằng **giá trị gốc**, là thứ luôn có và luôn là căn cứ đối chiếu số lượng (Phần A mục 7.4).
+
+Quy ước đề xuất cho F-2:
+
+- Mỗi ô có `giá trị gốc`, `mã định dạng`, và `chữ hiển thị` dựng theo **một quy ước cố định** (dấu phẩy nhóm nghìn, dấu chấm thập phân, ngày viết `YYYY-MM-DD`), ghi rõ là "dựng lại, không phải ảnh chụp màn hình của khách".
+- Mã định dạng ngoài tập hỗ trợ: `chữ hiển thị` để trống kèm cờ; **không đoán**. Giá trị gốc vẫn có.
+- Chữ nằm trong mã định dạng (ví dụ `0" bộ"`) được tách thành gợi ý đơn vị, vì với tài liệu HVAC đơn vị hay nằm ở đó.
+
+Bản thử `t3.cjs` (30 dòng, chỉ `yauzl` + `sax`) so với SheetJS trên tệp mẫu 16:
+
+| Ô | Giá trị gốc | Mã định dạng | Bản thử | SheetJS | Khớp |
+|---|---|---|---|---|---|
+| B2 | 1234.5 | `#,##0.00` | `1,234.50` | `1,234.50` | Có |
+| B3 | 0.125 | `0.00%` | `12.50%` | `12.50%` | Có |
+| B4 | 85.5 | `General` | `85.5` | `85.5` | Có |
+| B5 | 1000 | `#,##0` | `1,000` | `1,000` | Có |
+| B6 | 46363 | `dd/mm/yyyy` | `2026-12-07` | `07/12/2026` | Khác theo chủ ý (ngày viết dạng không mơ hồ) |
+| B7 | 12 | `0" bộ"` | trống + cờ | `12 bộ` | **Chưa hỗ trợ** |
+| B8 | 1234567.891 | `#,##0.000` | `1,234,567.891` | `1,234,567.891` | Có |
+| B9 | 24000 | `0` | `24000` | `24000` | Có |
+| B10 | chữ | `General` | nguyên văn | nguyên văn | Có |
+| B11 | -1500 | `#,##0;(#,##0)` | trống + cờ | `(1,500)` | **Chưa hỗ trợ** |
+
+Kết luận trung thực: đọc được bảng định dạng và dựng chữ hiển thị bằng `yauzl` + `sax` là **khả thi** (7/10 ô khớp, 1 ô khác theo chủ ý), nhưng bản thử **chưa đủ**: thiếu chữ trong mã định dạng và phần số âm, là hai thứ F-2 bắt buộc phải có.
+
+### C.4.2. Bảng đối chiếu yêu cầu
+
+"Đã đo" nghĩa là có trong `results.txt` với bản thử, không phải mã sản phẩm.
+
+| Yêu cầu (nguồn) | Trạng thái bản thử | Tiêu chí nghiệm thu F-2 |
+|---|---|---|
+| Giá trị gốc của số (A 4.1) | Đã đo | Đúng từng ô trên tệp mẫu; số không qua chuỗi làm tròn |
+| Giá trị gốc của ngày (A 4.1) | Đã đo một ca (số sê-ri → ngày) | Thêm hệ ngày 1904, ô kiểu ngày ISO, ngày có giờ |
+| Chữ hiển thị (A 4.1) | Đã đo 10 mã, đạt 7, 1 khác chủ ý, 2 chưa hỗ trợ | Bộ ít nhất 25 mã định dạng hay gặp (số, phần trăm, nhóm nghìn, số âm, chữ trong mã, tiền tệ, ngày, giờ, phân số, khoa học, `@`): khớp SheetJS ở mọi mã thuộc tập hỗ trợ, trừ ngày viết theo quy ước riêng; mã ngoài tập: trống + cờ, không ném lỗi, không đoán |
+| Ô gộp được trải ra (A 4.1) | Đã đo: đủ 8/8 vùng | Thêm vùng gộp chờm ra ngoài trần hàng / cột; vùng gộp chồng nhau (tệp sai) bị từ chối hoặc gắn cờ |
+| Mọi trang tính có dữ liệu, đúng thứ tự (A 4.1) | Đã đo: 4 trang tính | Thứ tự theo sổ làm việc, không theo tên tệp con |
+| Trang tính ẩn, hàng ẩn có cảnh báo (A 4.1) | Đã đo | Thêm cột ẩn, trang tính "rất ẩn", hàng bị lọc |
+| Công thức lấy giá trị lưu sẵn, không tính lại (A 4.1) | Đã đo; ô chưa có giá trị được gắn cờ | Thêm ô lỗi (`#N/A`, `#REF!`), công thức mảng |
+| Địa chỉ ô gốc (A 4.1; vị trí tới mức ô theo HT-BS1-02 của bản kỹ thuật số 2) | Đã đo | Mỗi ô trong bản trích mang trang tính + địa chỉ |
+| Chuỗi dùng chung, chuỗi nhiều kiểu chữ, chuỗi nội tuyến, ô đúng / sai | Chỉ đo chuỗi dùng chung đơn giản | Đủ bốn loại; bỏ phần phiên âm trong chuỗi |
+| Trần 20 trang tính, 5.000 hàng (A 5) | Đã đo trần hàng và ô ngoài trần | Thêm trần trang tính, trần cột |
+| Bom nén, tệp giả định dạng, tệp hỏng (A 5) | Đã đo | Như C.2.5 |
+| Tệp có mật khẩu bị từ chối (A 5) | **Chưa đo** | Excel / Word có mật khẩu không phải tệp nén → từ chối theo chữ ký; có bài kiểm |
+| Không macro, không liên kết ngoài (A 5) | Bản thử chỉ mở các tệp con cần đọc | Danh sách tệp con được mở là cố định; có bài kiểm với tệp có macro và liên kết ngoài |
+| Word: đoạn, tiêu đề, bảng đúng thứ tự (A 4.1) | Đã đo: bảng 7 hàng, ô gộp ngang | Thêm ô gộp dọc, bảng lồng, hộp chữ, đầu / chân trang, chú thích, danh sách đánh số |
+| Word: chữ đã bị xoá khi bật theo dõi thay đổi | **Chưa đo** | Chữ đã xoá không được đọc ra như nội dung |
+| `DOCTYPE`, XXE (A 5) | Đã đo: từ chối | Giữ |
+| Nhận diện cột tiền, tiêu đề cột, cờ ẩn cho cổng kiểm (C.1) | Chưa có | Bản trích mang đủ các cờ C.1.2 cần |
+
+### C.4.3. Khi nào bỏ phương án tự viết
+
+Nếu trong F-2 phương án tự viết không đạt **bất kỳ** tiêu chí nào của bảng C.4.2 hoặc C.2.5, hoặc phần chữ hiển thị vượt quá khoảng 400 dòng mã, em dừng và báo Owner để chọn phương án dự phòng (SheetJS CE cho Excel, `mammoth` cho Word). Phương án dự phòng **cũng** chạy sau cùng lớp cách ly C.2 và cùng cổng kiểm C.1; số đo ở C.2.1 cho thấy lớp cách ly chặn được SheetJS với bom nén (`mammoth` với bom nén chưa đo). Đổi phương án là quyết định của Owner, không phải của em.
+
+## C.5. Kế hoạch kiểm chứng Linux, Node, CommonJS / ESM và Jest (PR281-R1-OPS-01)
+
+Trạng thái thật hôm nay: **mọi phép đo mới chạy trên Windows**. Máy soạn tài liệu không có môi trường Linux; em không được phép đổi workflow CI hay đăng nhập máy chủ trong PR này. Kế hoạch dưới đây dùng **môi trường cách ly đã có sẵn**: máy chạy CI của GitHub (Linux, Node 24, npm 11, dựng mới cho mỗi lần chạy), thông qua bài kiểm của chính F-2, **không cần sửa workflow**.
+
+| Mã | Điều cần kiểm chứng | Cách làm | Ở đâu | Đạt khi | Cần duyệt gì |
+|---|---|---|---|---|---|
+| K1 | Bộ đọc và lớp cách ly chạy đúng trên Linux + Node 24 | Các tiêu chí C.2.5 và C.4.2 viết thành bài kiểm của backend | Bước `test:unit` của CI hiện có | CI xanh; nhật ký bài kiểm in phiên bản Node và hệ điều hành | Owner duyệt thư viện và cho bắt đầu F-2 |
+| K2 | Dừng tiến trình con và đo RSS hoạt động như thiết kế trên Linux | Bài kiểm C.2.5 điểm 1, 2, 3, 6 | Như K1 | Đạt các ngưỡng C.2.5; không còn tiến trình con sau bài kiểm | Như K1 |
+| K3 | Mã CommonJS đã build nạp được gói chỉ-ESM (`unpdf`) | Sau bước build, chạy tiến trình con thật từ thư mục build đọc một PDF mẫu | Như K1 (CI build trước rồi mới chạy bài kiểm) | Đọc đúng PDF mẫu; không cần đổi `tsconfig` | Như K1 |
+| K4 | Jest 29 + ts-jest với gói chỉ-ESM | Thiết kế C.2 làm cho thư viện PDF **chỉ được nạp trong tiến trình con**, không bao giờ trong tiến trình của Jest. Bài kiểm khởi chạy tiến trình con thật | Như K1 | `npm run test:unit` đạt mà **không** đổi cấu hình Jest, không thêm cờ thử nghiệm của Node | Như K1 |
+| K5 | Không gói biên dịch sẵn nào bị cài theo | So `npm ls --all` trước và sau khi thêm thư viện; kiểm không có `@napi-rs/canvas` | Máy phát triển và CI | Chỉ thêm đúng các gói đã được duyệt theo tên | Như K1 |
+| K6 | Phiên bản Node và bộ nhớ của máy chủ thật | Chỉ đọc: phiên bản Node, tổng bộ nhớ, bộ nhớ trống lúc cao điểm | Máy chủ staging rồi production | Node `>=24.11.0 <25`; bộ nhớ đủ cho C.2.2 | **Owner cho phép đăng nhập chỉ đọc**; chưa làm |
+| K7 | Giới hạn bộ nhớ ở mức hệ điều hành (C.2.4) | Đề xuất cấu hình, thử trên staging | Máy chủ staging | Tiến trình con bị hệ điều hành dừng khi vượt trần | **Owner duyệt đổi cấu hình máy chủ**; chưa làm, không thuộc F-2 |
+
+Về K4, nói rõ điều chưa biết: em **chưa chạy** Jest với gói chỉ-ESM. Bộ nạp mô-đun của Jest khác của Node, nên việc Node 24 `require()` được gói ESM (đã đo: `unpdf` 101 ms, `pdfjs-dist` 141 ms) không bảo đảm Jest cũng nạp được. Thiết kế tiến trình con làm cho câu hỏi đó không còn cần trả lời. Nếu trong F-2 cách này không chạy được, em dừng và báo, không tự đổi cấu hình Jest.
+
+Nếu Owner muốn có số đo Linux **trước** khi duyệt thư viện, có hai cách, cả hai cần lời cho phép riêng và em chưa làm: chạy bộ kịch bản trong thư mục bằng chứng trên một máy Linux dùng một lần, hoặc trên máy chủ staging ở một thư mục tạm.
+
+## C.6. Đối chiếu với bản hoàn thiện kỹ thuật số 2
+
+"Bản hoàn thiện kỹ thuật số 2" là tài liệu ngoài repo, trong đó Owner đã chốt năm điểm ngày 07/12/2026 và đang chờ ChatGPT thẩm định lại. **Phần C không đưa nội dung bản đó vào repo** và không thay nó; việc bản đó vào repo bằng cách nào vẫn là lựa chọn của Owner. Bảng dưới chỉ để chứng minh Phần C không mâu thuẫn và không đổi quyết định nào.
+
+| Quyết định của Owner (07/12/2026) | Phần C có đụng tới? |
+|---|---|
+| 1. PR 281 giữ Draft, chờ review vòng 1 | PR vẫn là Draft. Review vòng 1 đã có kết luận FAIL; HEAD thay đổi là do sửa theo review, đúng quy trình phối hợp AI |
+| 2. Bản trích giữ 90 ngày sau khi báo giá chốt; 30 ngày nếu không có báo giá nào được lưu | Không đổi. Khối bị cổng kiểm loại vẫn thuộc bản trích và theo cùng thời hạn |
+| 3. Xoá cơ hội / khách hàng nguồn thì xoá hẳn nội dung dữ liệu học, chỉ giữ số đếm | Không đụng |
+| 4. Ngưỡng 20 lượt; nháp tri thức chỉ lập khi mẫu có ở từ hai khách hàng khác nhau | Không đụng |
+| 5. Cờ "không gửi AI, không lưu để học" trên cột của loại báo giá, làm trong PR `db/` riêng | Không đổi. Cổng kiểm C.1 **dùng** cờ này: cột bị gắn cờ không có trong danh sách cột gửi AI |
+
+| Điểm của bản kỹ thuật số 2 | Quan hệ với Phần C |
+|---|---|
+| FILE-BS1-SEC-01 (chặn Restricted trong dữ liệu học, ghi chú, cột riêng) | Cùng nguyên tắc, khác chiều dữ liệu: bản đó chặn ở chiều **ghi dữ liệu học**; C.1 chặn ở chiều **gửi bản trích cho AI**. Dùng chung một danh sách từ khoá |
+| FILE-BS1-SEC-02, DB-01, DB-02, BIZ-01, DOC-01 | Không đụng; thuộc PR `db/` và R3-4 |
+| HT-BS1-02 (vị trí nguồn tới mức ô / hàng-cột) | C.4.2 đưa thành tiêu chí của F-2; C.1.3 cần nó để backend chép cột tiền vào ghi chú |
+| HT-BS1-01, 03, 04; HT-BS3-01 đến 03 | Không đụng |
+
+## C.7. Các con số em tự chọn trong Phần C (Owner đổi được)
+
+| Con số | Giá trị đề xuất |
+|---|---|
+| Trần RSS của tiến trình con | 300 MB |
+| Trần heap V8 của tiến trình con | 256 MB |
+| Chu kỳ đo bộ nhớ | 10 ms |
+| Số tiến trình đọc đồng thời toàn máy chủ | 2 |
+| Hàng chờ | 5 lượt, chờ tối đa 30 giây |
+| Nhịp mỗi người dùng | 10 tệp / 10 phút |
+| Trần ký tự PDF | 200.000 ký tự mỗi trang; 2.000.000 ký tự cả tệp |
+| Trần dung lượng bản trích trả về | 5 MB |
+| Ngưỡng bỏ phương án tự viết | Khoảng 400 dòng mã cho phần chữ hiển thị |
+
+Các giới hạn của Phần A mục 5 (10 MB, 20 trang tính, 5.000 hàng, 60 trang PDF, 20 giây, một người một tệp) **giữ nguyên**.
+
+## C.8. Ảnh hưởng tới chia PR và những điều Owner cần biết
+
+| PR | Thêm so với Phần A và Phần B |
+|---|---|
+| F-1 (PR này) | Phần C; thư mục bằng chứng đo; báo cáo kiểm toán sửa theo số đo mới |
+| F-2 | Lớp cách ly C.2 và tiêu chí C.2.5; bảng đối chiếu C.4.2; bản trích mang các cờ mà cổng kiểm cần; các bài kiểm K1–K5 |
+| F-3 | Số tác vụ đồng thời, hàng chờ, nhịp (C.2.2) |
+| F-4 | Cổng kiểm C.1 và bài kiểm C.1.6; backend chép cột tiền vào ghi chú |
+| F-5 | Câu xác nhận C.1.4; hiện rõ khối nào không được gửi AI và vì sao (theo mã luật) |
+
+Ba điểm Phần C chọn **cách làm** cho điều Phần A đã quyết; em nêu ra để Owner biết và đổi nếu muốn, không coi là đã được duyệt:
+
+1. Cột tiền trong tệp không gửi cho AI; backend tự chép vào ghi chú (C.1.3). Kết quả theo mục 6 của Phần A không đổi.
+2. Trang tính ẩn và hàng ẩn vẫn được đọc và hiện cho nhân viên, nhưng không gửi cho AI (C.1.2).
+3. Bảng không có dòng tiêu đề sẽ không được AI đề xuất số lượng (C.1.2 điểm 4). Đây là cái giá của nguyên tắc "không xác định được thì không gửi".
+
+Chưa làm và vẫn chờ lời cho phép riêng: duyệt từng thư viện; bắt đầu F-2; đọc cấu hình máy chủ (K6); đổi cấu hình máy chủ (K7).
