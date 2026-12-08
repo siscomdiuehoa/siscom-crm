@@ -113,3 +113,41 @@ describe('validateEnv — biến AI (R1-3)', () => {
     expect(errorOf({ AI_PROVIDER_TIMEOUT_MS: 'abc' })).toContain('AI_PROVIDER_TIMEOUT_MS');
   });
 });
+
+describe('validateEnv — adapter Anthropic (R1-4)', () => {
+  // Giá trị giả cho test, không phải khoá thật.
+  const KEY = 'unit-test-only-not-a-real-key-000000';
+
+  it('mặc định: tắt, không có khoá', () => {
+    const env = run();
+    expect(env.AI_ANTHROPIC_ENABLED).toBe(false);
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+  });
+
+  it('bật ở môi trường phát triển khi có khoá hợp lệ', () => {
+    const env = run({ AI_ANTHROPIC_ENABLED: 'true', ANTHROPIC_API_KEY: ` ${KEY} ` });
+    expect(env.AI_ANTHROPIC_ENABLED).toBe(true);
+    expect(env.ANTHROPIC_API_KEY).toBe(KEY);
+  });
+
+  it('bật mà thiếu khoá thì từ chối khởi động', () => {
+    expect(errorOf({ AI_ANTHROPIC_ENABLED: 'true' })).toContain('Thiếu ANTHROPIC_API_KEY');
+  });
+
+  it('production không được bật adapter Anthropic ở R1-4, kể cả khi có khoá', () => {
+    const prod = { NODE_ENV: 'production', CORS_ORIGINS: 'https://crm.example.test' };
+    expect(errorOf({ ...prod, AI_ANTHROPIC_ENABLED: 'true', ANTHROPIC_API_KEY: KEY })).toContain('AI_ANTHROPIC_ENABLED');
+    expect(run({ ...prod, AI_ANTHROPIC_ENABLED: 'false' }).AI_ANTHROPIC_ENABLED).toBe(false);
+  });
+
+  it('giá trị sai bị từ chối và thông báo lỗi không bao giờ chứa khoá', () => {
+    expect(errorOf({ AI_ANTHROPIC_ENABLED: 'yes' })).toContain('AI_ANTHROPIC_ENABLED phải là true hoặc false');
+    for (const bad of ['ngan', `${KEY} co dau cach`, `${KEY}\nx-evil: 1`, 'CHANGE_ME_CHANGE_ME_CHANGE_ME', 'k'.repeat(400)]) {
+      const msg = errorOf({ AI_ANTHROPIC_ENABLED: 'true', ANTHROPIC_API_KEY: bad });
+      expect(msg).toContain('ANTHROPIC_API_KEY');
+      if (bad.length > 8) expect(msg).not.toContain(bad);
+    }
+    // Khoá sai dạng bị bắt cả khi adapter đang tắt, để lỗi cấu hình lộ ra sớm.
+    expect(errorOf({ ANTHROPIC_API_KEY: 'ngan' })).toContain('ANTHROPIC_API_KEY');
+  });
+});
