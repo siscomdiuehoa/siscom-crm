@@ -15,6 +15,7 @@ import { CustomersModule } from '../../src/modules/customers/customers.module';
 import { LookupsModule } from '../../src/modules/lookups/lookups.module';
 import { OPP_EMPLOYEE_ACCESS } from '../../src/modules/opportunities/opportunities.employee-access';
 import { OpportunitiesModule } from '../../src/modules/opportunities/opportunities.module';
+import { QuickQuoteModule } from '../../src/modules/quick-quote/quick-quote.module';
 import { QuotesModule } from '../../src/modules/quotes/quotes.module';
 import { DbAuditPort } from '../../src/common/audit/db-audit.port';
 import { EXPORT_ACCESS, EXPORT_CONFIG, ExportAccessReader, ExportConfig, exportConfigFromEnv } from '../../src/modules/customers/export/customers-export.service';
@@ -131,7 +132,7 @@ export async function makeApp(prisma: PrismaService, fx: Fixtures, opts: { verif
   const audit = new RecordingAuditPort();
   const access = new TestEmployeeAccess();
   const eligibility = new TestAssigneeEligibility();
-  let b = Test.createTestingModule({ imports: [CustomersModule, LookupsModule, ActivitiesModule, OpportunitiesModule, QuotesModule] }).overrideProvider(PrismaService).useValue(prisma).overrideProvider(AuthPrismaService).useValue(prisma).overrideProvider(EMPLOYEE_ACCESS).useValue(access)
+  let b = Test.createTestingModule({ imports: [CustomersModule, LookupsModule, ActivitiesModule, OpportunitiesModule, QuotesModule, QuickQuoteModule] }).overrideProvider(PrismaService).useValue(prisma).overrideProvider(AuthPrismaService).useValue(prisma).overrideProvider(EMPLOYEE_ACCESS).useValue(access)
     // Sales S6: quyền hiệu lực của người phụ trách cơ hội dùng CHUNG bảng do test đặt (access.scopes); tài khoản dùng được do test đặt.
     .overrideProvider(OPP_EMPLOYEE_ACCESS).useValue(access).overrideProvider(ASSIGNEE_ELIGIBILITY).useValue(eligibility);
   // FV-4A: realAudit => DbAuditPort thật (hạn mức xuất đếm từ audit_log trong DB).

@@ -79,12 +79,9 @@ export class QuoteLineDto {
   costPriceVnd?: string | null;
 }
 
-// PUT /quotes/:id/versions/:no — lưu CẢ bản nháp trong một transaction. lines = toàn bộ danh sách dòng (thay thế).
+// Nội dung một bản nháp (mọi trường của PUT /quotes/:id/versions/:no TRỪ version). BIZ-02: POST /quotes/quick dùng lại đúng lớp này cho `content`.
 // Ô đầu trang: không gửi = giữ nguyên; null / '' = để trống (trừ quoterName — bắt buộc có chữ).
-export class SaveQuoteDraftDto {
-  @IsInt({ message: VERSION_MESSAGE }) @Min(1, { message: VERSION_MESSAGE })
-  version!: number;
-
+export class QuoteDraftContentDto {
   // Loại "một mức VAT" [QB18]: mức chung cho mọi dòng hàng (bắt buộc khi có dòng hàng). Loại "theo từng dòng": không gửi.
   @SkipIfNil() @IsIn([8, 10], { message: 'vatPercent chỉ nhận 8 hoặc 10' })
   vatPercent?: 8 | 10 | null;
@@ -149,6 +146,12 @@ export class SaveQuoteDraftDto {
   @IsArray({ message: 'lines phải là mảng' }) @ArrayMaxSize(300, { message: 'Tối đa 300 dòng mỗi phiên bản.' })
   @ValidateNested({ each: true }) @Type(() => QuoteLineDto)
   lines!: QuoteLineDto[];
+}
+
+// PUT /quotes/:id/versions/:no — lưu CẢ bản nháp trong một transaction. lines = toàn bộ danh sách dòng (thay thế).
+export class SaveQuoteDraftDto extends QuoteDraftContentDto {
+  @IsInt({ message: VERSION_MESSAGE }) @Min(1, { message: VERSION_MESSAGE })
+  version!: number;
 }
 
 // ───── Q5b ─────

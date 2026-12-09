@@ -61,6 +61,12 @@ describe('AllExceptionsFilter (B1.2.3, cộng thêm vào B1.1)', () => {
       expect(body.message).toBe('Chưa bật.');
     }
   });
+  // BIZ-02: 503 QUICK_RETRY_LATER của POST /quotes/quick phải tới được giao diện kèm retryable (gửi lại đúng khoá cũ là an toàn).
+  it('503 QUICK_RETRY_LATER giữ mã, thông điệp và details.retryable', () => {
+    const { status, body } = run(new DomainException(503, 'QUICK_RETRY_LATER', 'Hệ thống đang bận.', { retryable: true }));
+    expect(status).toBe(503);
+    expect(body.error).toEqual({ code: 'QUICK_RETRY_LATER', message: 'Hệ thống đang bận.', details: { retryable: true } });
+  });
   it('503 với mã khác và mọi 5xx khác vẫn là INTERNAL_ERROR, thông điệp chung', () => {
     const a = run(new DomainException(503, 'MA_KHAC', 'noi dung noi bo'));
     expect(a.status).toBe(503);
