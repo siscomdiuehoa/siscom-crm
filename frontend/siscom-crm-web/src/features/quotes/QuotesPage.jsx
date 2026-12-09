@@ -1,6 +1,7 @@
 import React from 'react';
 import { Badge, Button, EmptyState, Input, Select, Tabs } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
+import { QuotesSubnav } from './QuoteSetup.jsx';
 import { LIST_SORTS, LIST_STATE_FILTERS, STATE_META, buildQuoteListQuery, fmtVnd, groupQuotesByState, validityLabel } from './quotesModel.js';
 import { mayQuickCreate } from './QuoteNewPage.jsx';
 
@@ -158,5 +159,6 @@ export function QuoteNoAccess({ ui }) {
   return <div className="sg-card sg-solid"><EmptyState icon="lock" title="Không có quyền xem báo giá" description="Tài khoản của bạn không được xem báo giá." action={<Button onClick={() => ui.navigate('/customers')}>Về danh sách khách hàng</Button>} /></div>;
 }
 export function QuotesListRoute({ ui, allowed }) {
-  return allowed ? <QuotesPage ui={ui} /> : <QuoteNoAccess ui={ui} />;
+  // Q8b: thanh trang con (Danh sách / Loại báo giá / Mặc định của tôi) chỉ hiện khi người dùng có thêm quyền tương ứng.
+  return allowed ? <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}><QuotesSubnav ui={ui} current="list" /><QuotesPage ui={ui} /></div> : <QuoteNoAccess ui={ui} />;
 }
