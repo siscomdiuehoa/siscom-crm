@@ -8,7 +8,7 @@
 --   (3) file nay; roi moi toi rollback cua migration cu hon (QUOTES_Q2_ROLLBACK ...).
 -- MOT transaction. KHOA TRUOC, KIEM HET, ROI MOI GO. KHONG BAO GIO tu xoa/sua du lieu nghiep vu hay nhat ky. TU CHOI (khong go gi) khi (muc 6.1):
 --   (1) con dong trong bat ky bang ai_run / ai_message / ai_tool_call / ai_approval / ai_conversation / ai_agent_version / ai_model / ai_budget,
---       hoac ai_agent khac DUNG hai dong nap san (them dong, dong goc da bi bat / tro phien ban / co nguoi sua);
+--       hoac ai_agent khac DUNG hai dong nap san (them dong, doi ten, dong goc da bi bat / tro phien ban / co nguoi sua / updated_at <> created_at);
 --   (2) con dong role_permission tren ma ai.* / knowledge.*, hoac con yeu cau dac quyen PENDING / APPROVED nham toi ma ai.* / knowledge.*;
 --   (3) (sau 2) khong con vai tro nao giu ma ai.* / knowledge.* => tra fn_auth_perm_class ve ban cu khong vi pham SoD; ma permission bi xoa o day;
 --   (4) co doi tuong NGOAI nhom R1 phu thuoc vao bang / kieu ai_* (khoa ngoai, view, cot dung enum ai_*) - vd bang R2 => rollback R2 truoc;
@@ -62,12 +62,23 @@ BEGIN
     END IF;
   END LOOP;
   IF v_list IS NOT NULL THEN RAISE EXCEPTION 'TU CHOI (1): con du lieu AI: % - xuat du lieu truoc, khong tu xoa.', v_list; END IF;
-  -- (1) ai_agent: dung hai dong nap san, nguyen trang
+  -- (1) ai_agent: dung hai dong nap san, NGUYEN TRANG tung truong (R12-R1-ROLLBACK-01): (ma, ten) dung cap migration muc 13 nap,
+  --     tat, chua tro phien ban, chua co nguoi sua, updated_at = created_at (chua tung UPDATE). Moi cot deu NOT NULL tru current_version_id /
+  --     updated_by (kiem bang IS NULL) => bieu thuc khong the ra UNKNOWN. Liet ke ma + truong lech trong thong bao.
   IF to_regclass('public.ai_agent') IS NOT NULL THEN
-    SELECT count(*) INTO n FROM public.ai_agent
-     WHERE NOT (code IN ('sales', 'knowledge') AND NOT is_enabled AND current_version_id IS NULL AND updated_by IS NULL);
+    SELECT count(*), string_agg(a.code || '[' || concat_ws(',',
+             CASE WHEN (a.code, a.name) NOT IN (('sales', 'Sales Agent'), ('knowledge', 'Knowledge Agent')) THEN 'ma/ten' END,
+             CASE WHEN a.is_enabled THEN 'da bat' END,
+             CASE WHEN a.current_version_id IS NOT NULL THEN 'phien ban' END,
+             CASE WHEN a.updated_by IS NOT NULL THEN 'nguoi sua' END,
+             CASE WHEN a.updated_at <> a.created_at THEN 'updated_at' END) || ']', ', ' ORDER BY a.code)
+      INTO n, v_list
+      FROM public.ai_agent a
+     WHERE NOT ((a.code, a.name) IN (('sales', 'Sales Agent'), ('knowledge', 'Knowledge Agent'))
+                AND NOT a.is_enabled AND a.current_version_id IS NULL AND a.updated_by IS NULL AND a.updated_at = a.created_at);
     IF n > 0 OR (SELECT count(*) FROM public.ai_agent) <> 2 THEN
-      RAISE EXCEPTION 'TU CHOI (1): ai_agent khong con dung hai dong nap san (them dong / da bat / da tro phien ban / da co nguoi sua).';
+      RAISE EXCEPTION 'TU CHOI (1): ai_agent khong con dung hai dong nap san (them dong / doi ten / da bat / da tro phien ban / da co nguoi sua / da UPDATE): %, tong % dong.',
+        coalesce(v_list, '-'), (SELECT count(*) FROM public.ai_agent);
     END IF;
   END IF;
   -- (2) quyen nghiep vu con cap + yeu cau dac quyen dang cho

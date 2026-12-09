@@ -5,6 +5,7 @@
 -- Tinh huong (-v r12_case=...):
 --   T7 (dieu kien 1): ai_model | ai_agent | ai_agent_version | ai_conversation | ai_run | ai_message | ai_tool_call | ai_approval | ai_budget
 --       => "TU CHOI (1): con du lieu AI: ... <bang>=n" (ai_agent: "TU CHOI (1): ai_agent khong con dung hai dong nap san")
+--       R12-R1-ROLLBACK-01: ai_agent_name (chi doi ten) => "... sales[ma/ten]"; ai_agent_touch (chi updated_at lech) => "... knowledge[updated_at]"
 --   T8 (dieu kien 2): role_permission => "TU CHOI (2): con 1 dong role_permission"; pcr => "TU CHOI (2): con 1 yeu cau dac quyen"
 --   dieu kien 4: outside_fk => "TU CHOI (4)"; dieu kien 5: newer_migration => "TU CHOI (5)"
 -- Du lieu gia: nhan vien is_demo, email example.invalid, model 'fake'. Khong goi nha cung cap nao.
@@ -24,7 +25,7 @@ DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261209000000_ai_foundation') THEN
     RAISE EXCEPTION 'Chua ap migration 20261209000000_ai_foundation.';
   END IF;
-  IF current_setting('r12rf.case') NOT IN ('ai_model', 'ai_agent', 'ai_agent_version', 'ai_conversation', 'ai_run', 'ai_message', 'ai_tool_call',
+  IF current_setting('r12rf.case') NOT IN ('ai_model', 'ai_agent', 'ai_agent_name', 'ai_agent_touch', 'ai_agent_version', 'ai_conversation', 'ai_run', 'ai_message', 'ai_tool_call',
        'ai_approval', 'ai_budget', 'role_permission', 'pcr', 'outside_fk', 'newer_migration') THEN
     RAISE EXCEPTION 'r12_case la: %', current_setting('r12rf.case');
   END IF;
@@ -70,6 +71,12 @@ BEGIN
   ELSIF c = 'ai_agent' THEN
     -- truong hop kho nhat: KHONG them dong, chi sua ten + nguoi sua cua dong nap san
     UPDATE public.ai_agent SET name = 'Sales Agent (da sua)', updated_by = e1 WHERE id = v_agent;
+  ELSIF c = 'ai_agent_name' THEN
+    -- R12-R1-ROLLBACK-01: CHI doi ten (khong nguoi sua, khong bat, khong phien ban) => van phai tu choi
+    UPDATE public.ai_agent SET name = 'Sales Agent v2' WHERE id = v_agent;
+  ELSIF c = 'ai_agent_touch' THEN
+    -- R12-R1-ROLLBACK-01: dong da tung bi UPDATE roi tra lai gia tri cu (chi con updated_at lech) => van phai tu choi
+    UPDATE public.ai_agent SET updated_at = created_at + interval '1 second' WHERE code = 'knowledge';
   ELSIF c IN ('role_permission', 'pcr') THEN
     INSERT INTO public.permission (id, code) VALUES (pm, 'ai.sales.use') ON CONFLICT (code) DO NOTHING;
     SELECT id INTO STRICT v_payload FROM (SELECT to_jsonb(id) AS id FROM public.permission WHERE code = 'ai.sales.use') s;

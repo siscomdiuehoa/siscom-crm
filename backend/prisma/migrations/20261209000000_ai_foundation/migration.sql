@@ -9,7 +9,13 @@
 -- Ma loi: moi RAISE cua trigger mang CONSTRAINT = '<MA>' (vd AI_RUN_CLOSED) de ung dung doi thanh ma loi co dinh. SQLSTATE 23001 (restrict_violation)
 --   cho bat bien / chieu trang thai; 23514 (check_violation) cho du lieu khong dat dieu kien; 42501 (insufficient_privilege) cho bang chi them (fn_block_mutation).
 -- Rollback viet san (KHONG tu chay; tu choi khi con du lieu / con ma ai.* / co doi tuong ngoai phu thuoc): backend/docs/AI_R1_ROLLBACK.sql.txt.
--- Ham dung CREATE OR REPLACE de ap lai sau rollback khong loi 42723. Khong co BEGIN/COMMIT tuong minh.
+-- Ham dung CREATE OR REPLACE de ap lai sau rollback khong loi 42723.
+-- Nguyen tu (review R12-R1-DB-02): `prisma migrate deploy` gui CA file trong MOT lenh nhieu cau (simple query) => PostgreSQL chay trong MOT
+--   transaction ngam: buoc nao loi (ke ca muc 15 tu choi khi admin giu ma ai.*) => huy het, khong de lai enum / bang / ham / trigger / dong nap
+--   san. CO Y KHONG dung BEGIN/COMMIT tuong minh: da thu - loi o muc 15 khi do bi che thanh "current transaction is aborted" (Prisma ghi
+--   so sach tiep trong transaction da hong), nguoi van hanh mat thong bao TU CHOI that. Chung minh moi lan CI: docs/AI_R1_ATOMIC_TEST.sql.txt
+--   (admin giu ma ai.* thu => migrate deploy loi dung thong bao muc 15 => khong con doi tuong ai_* nao, fn_auth_perm_class giu ban cu).
+--   Neu ap bang psql (khong qua Prisma): BAT BUOC `psql -1 -v ON_ERROR_STOP=1 -f migration.sql` (mot transaction).
 -- Migration nay KHONG lam AI chay: hai Agent tat, chua co model, chua co han muc GLOBAL (khong co han muc = tu choi chay, muc 3.9).
 
 -- 1. Enum
@@ -150,8 +156,10 @@ ALTER TABLE "ai_conversation" ADD CONSTRAINT "ai_conversation_agent_id_fkey" FOR
 ALTER TABLE "ai_conversation" ADD CONSTRAINT "ai_conversation_employee_id_fkey" FOREIGN KEY ("employee_id") REFERENCES "employee"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "ai_conversation"
   ADD CONSTRAINT ck_aic_title        CHECK (title IS NULL OR btrim(title) <> ''),
+  -- Ca cap cung rong hoac cung co (R12-R1-DB-03: subject_type IS NOT NULL tuong minh, tranh NULL IN (...) = UNKNOWN lot CHECK)
   ADD CONSTRAINT ck_aic_subject      CHECK ((subject_type IS NULL AND subject_id IS NULL)
-                                            OR (subject_type IN ('customer', 'contact', 'activity', 'opportunity', 'quote') AND subject_id IS NOT NULL)),
+                                            OR (subject_type IS NOT NULL AND subject_id IS NOT NULL
+                                                AND subject_type IN ('customer', 'contact', 'activity', 'opportunity', 'quote'))),
   ADD CONSTRAINT ck_aic_data_classes CHECK (public.fn_ai_data_classes_ok(data_classes)),
   ADD CONSTRAINT ck_aic_last_message CHECK (last_message_at >= created_at);
 
@@ -211,11 +219,14 @@ ALTER TABLE "ai_run"
                                              OR (status <> 'RUNNING' AND finished_at IS NOT NULL AND closed_by IS NOT NULL AND finished_at >= started_at)),
   -- Bo quet chi dong luot bang TIMED_OUT / ABANDONED (muc 3.6a)
   ADD CONSTRAINT ck_air_sweeper       CHECK (closed_by IS DISTINCT FROM 'SWEEPER' OR status IN ('TIMED_OUT', 'ABANDONED')),
-  -- Nhom cot doi soat: tat ca rong, hoac du ca bon (ghi chu khong rong), va chi tren luot da ket thuc (muc 3.6a)
+  -- Nhom cot doi soat: tat ca rong, hoac du ca nam (ghi chu khong rong), va chi tren luot da ket thuc (muc 3.6a).
+  -- R12-R1-DB-01: moi cot so IS NOT NULL tuong minh - thieu mot so thi CHECK phai SAI (khong duoc UNKNOWN roi lot, khoa luot vinh vien).
   ADD CONSTRAINT ck_air_reconciled    CHECK ((reconciled_at IS NULL AND reconciled_input_tokens IS NULL AND reconciled_output_tokens IS NULL
                                               AND reconciled_cost_micro_usd IS NULL AND reconcile_note IS NULL)
-                                             OR (status <> 'RUNNING' AND reconciled_at IS NOT NULL AND reconciled_input_tokens >= 0
-                                                 AND reconciled_output_tokens >= 0 AND reconciled_cost_micro_usd >= 0
+                                             OR (status <> 'RUNNING' AND reconciled_at IS NOT NULL
+                                                 AND reconciled_input_tokens IS NOT NULL AND reconciled_input_tokens >= 0
+                                                 AND reconciled_output_tokens IS NOT NULL AND reconciled_output_tokens >= 0
+                                                 AND reconciled_cost_micro_usd IS NOT NULL AND reconciled_cost_micro_usd >= 0
                                                  AND reconcile_note IS NOT NULL AND btrim(reconcile_note) <> ''));
 -- Moi cuoc tro chuyen toi da MOT luot dang chay (muc 3.6)
 CREATE UNIQUE INDEX "uq_ai_run_one_running_per_conversation" ON "ai_run"("conversation_id") WHERE status = 'RUNNING';
@@ -324,8 +335,10 @@ ALTER TABLE "ai_approval"
   ADD CONSTRAINT ck_aiap_decided      CHECK ((status IN ('APPROVED', 'REJECTED', 'EXECUTED', 'FAILED')) = (decided_by IS NOT NULL)
                                              AND (status IN ('APPROVED', 'REJECTED', 'EXECUTED', 'FAILED')) = (decided_at IS NOT NULL)),
   ADD CONSTRAINT ck_aiap_executed     CHECK ((status = 'EXECUTED') = (executed_at IS NOT NULL)),
+  -- Cap ket qua cung rong hoac cung co, va chi khi EXECUTED (R12-R1-DB-04: result_entity_type IS NOT NULL tuong minh, tranh NULL ~ ... = UNKNOWN)
   ADD CONSTRAINT ck_aiap_result       CHECK ((result_entity_type IS NULL AND result_entity_id IS NULL)
-                                             OR (status = 'EXECUTED' AND result_entity_type ~ '^[a-z][a-z0-9_]{0,39}$' AND result_entity_id IS NOT NULL)),
+                                             OR (status = 'EXECUTED' AND result_entity_type IS NOT NULL AND result_entity_id IS NOT NULL
+                                                 AND result_entity_type ~ '^[a-z][a-z0-9_]{0,39}$')),
   ADD CONSTRAINT ck_aiap_note         CHECK (decision_note IS NULL OR btrim(decision_note) <> '');
 
 -- 11. ai_budget (muc 3.9): han muc chi phi / so luot. Sua duoc; KHONG xoa (tat bang is_active). Migration KHONG dat con so nao.
@@ -427,7 +440,7 @@ CREATE TRIGGER trg_ai_conversation_guard BEFORE UPDATE ON ai_conversation FOR EA
 -- 12e. ai_run (muc 3.6, 3.6a):
 --   INSERT: chi RUNNING (chua co ket qua) hoac REFUSED_BUDGET (dong ngay, closed_by WORKER); khong mang san doi soat; luot thuoc DUNG chu cuoc tro
 --           chuyen; phien ban cau hinh thuoc DUNG Agent cua cuoc tro chuyen.
---   UPDATE: cot dinh danh (conversation_id, agent_version_id, employee_id, started_at, deadline_at, reserved_cost_micro_usd) bat bien; status chi
+--   UPDATE: cot dinh danh (conversation_id, agent_version_id, employee_id, started_at, deadline_at, reserved_cost_micro_usd, worker_id) bat bien; status chi
 --           di mot chieu RUNNING -> trang thai ket thuc; luot da ket thuc thi KHOA HAN, tru MOT lan ghi nhom cot doi soat khi chung con rong.
 CREATE OR REPLACE FUNCTION public.fn_ai_run_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 DECLARE v_owner uuid; v_agent uuid;
@@ -452,8 +465,10 @@ BEGIN
 
   IF NEW.id IS DISTINCT FROM OLD.id OR NEW.conversation_id IS DISTINCT FROM OLD.conversation_id OR NEW.agent_version_id IS DISTINCT FROM OLD.agent_version_id
      OR NEW.employee_id IS DISTINCT FROM OLD.employee_id OR NEW.started_at IS DISTINCT FROM OLD.started_at OR NEW.deadline_at IS DISTINCT FROM OLD.deadline_at
-     OR NEW.reserved_cost_micro_usd IS DISTINCT FROM OLD.reserved_cost_micro_usd THEN
-    RAISE EXCEPTION 'AI_RUN_IMMUTABLE: khong doi cuoc tro chuyen / cau hinh / nguoi hoi / luc bat dau / han chot / phan giu cho cua luot.' USING ERRCODE = 'restrict_violation', CONSTRAINT = 'AI_RUN_IMMUTABLE';
+     OR NEW.reserved_cost_micro_usd IS DISTINCT FROM OLD.reserved_cost_micro_usd OR NEW.worker_id IS DISTINCT FROM OLD.worker_id THEN
+    -- R12-R1-STATE-02: worker_id (tien trinh giu luot) BAT BIEN tu luc tao: khong co co che chuyen giao luot giua tien trinh trong R1 (muc 3.6a:
+    --   tien trinh chet => bo quet dong luot TIMED_OUT / ABANDONED, khong nhan lai). Moi lenh cua tien trinh deu loc theo worker_id cua chinh no.
+    RAISE EXCEPTION 'AI_RUN_IMMUTABLE: khong doi cuoc tro chuyen / cau hinh / nguoi hoi / luc bat dau / han chot / phan giu cho / tien trinh giu luot.' USING ERRCODE = 'restrict_violation', CONSTRAINT = 'AI_RUN_IMMUTABLE';
   END IF;
 
   IF OLD.status = 'RUNNING' THEN
@@ -538,10 +553,12 @@ BEGIN
   IF OLD.status = 'APPROVED' AND ROW(NEW.decided_by, NEW.decided_at, NEW.decision_note) IS DISTINCT FROM ROW(OLD.decided_by, OLD.decided_at, OLD.decision_note) THEN
     RAISE EXCEPTION 'AI_APPROVAL_IMMUTABLE: khong doi nguoi / luc / ghi chu duyet khi thuc thi.' USING ERRCODE = 'restrict_violation', CONSTRAINT = 'AI_APPROVAL_IMMUTABLE';
   END IF;
-  IF NEW.status IN ('APPROVED', 'REJECTED') AND OLD.expires_at <= now() THEN
+  -- R12-R1-STATE-01: so voi GIO THUC luc kiem (clock_timestamp), KHONG dung now() (= luc BAT DAU transaction): transaction mo truoc han
+  --   roi keo dai qua han van KHONG duyet duoc; va khong danh dau EXPIRED som khi transaction bat dau truoc han nhung han da qua.
+  IF NEW.status IN ('APPROVED', 'REJECTED') AND OLD.expires_at <= clock_timestamp() THEN
     RAISE EXCEPTION 'AI_APPROVAL_EXPIRED: de xuat da het han - khong duyet / tu choi duoc.' USING ERRCODE = 'restrict_violation', CONSTRAINT = 'AI_APPROVAL_EXPIRED';
   END IF;
-  IF NEW.status = 'EXPIRED' AND OLD.expires_at > now() THEN
+  IF NEW.status = 'EXPIRED' AND OLD.expires_at > clock_timestamp() THEN
     RAISE EXCEPTION 'AI_APPROVAL_NOT_EXPIRED: de xuat chua het han.' USING ERRCODE = 'restrict_violation', CONSTRAINT = 'AI_APPROVAL_NOT_EXPIRED';
   END IF;
   RETURN NEW;

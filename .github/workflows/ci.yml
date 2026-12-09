@@ -180,16 +180,23 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/ci/pg-temp-db.sh unsplit
-          # AI R1-2 (20261209000000_ai_foundation) moi nhat => rollback DAU chuoi, truoc Bao gia Q2. T7/T8: PHAI TU CHOI o 13 tinh huong (du lieu tung bang ai_*,
+          # AI R1-2 (20261209000000_ai_foundation) moi nhat => rollback DAU chuoi, truoc Bao gia Q2. T7/T8: PHAI TU CHOI o 15 tinh huong (du lieu tung bang ai_*,
           #   dong nap san bi sua, quyen / yeu cau dac quyen ai.*, doi tuong ngoai, migration moi hon) - RED mong doi; transaction ngoai huy => khong de lai du lieu thu
-          for c in ai_model ai_agent ai_agent_version ai_conversation ai_run ai_message ai_tool_call ai_approval ai_budget role_permission pcr outside_fk newer_migration; do
-            case "$c" in ai_agent) want='TU CHOI \(1\): ai_agent khong con dung' ;; role_permission) want='TU CHOI \(2\): con 1 dong role_permission' ;; pcr) want='TU CHOI \(2\): con 1 yeu cau dac quyen' ;;
+          for c in ai_model ai_agent ai_agent_name ai_agent_touch ai_agent_version ai_conversation ai_run ai_message ai_tool_call ai_approval ai_budget role_permission pcr outside_fk newer_migration; do
+            case "$c" in ai_agent) want='TU CHOI \(1\): ai_agent khong con dung' ;; ai_agent_name) want='TU CHOI \(1\): ai_agent khong con dung .*sales\[ma/ten\]' ;; ai_agent_touch) want='TU CHOI \(1\): ai_agent khong con dung .*knowledge\[updated_at\]' ;; role_permission) want='TU CHOI \(2\): con 1 dong role_permission' ;; pcr) want='TU CHOI \(2\): con 1 yeu cau dac quyen' ;;
               outside_fk) want='TU CHOI \(4\): .*FK zz_r12_rf_dep -> ai_agent' ;; newer_migration) want='TU CHOI \(5\): .*20991231000000_zz_r12_rf_moi_hon' ;; *) want="TU CHOI \\(1\\): con du lieu AI: (.*, )?$c=" ;; esac
             out="$(PGOPTIONS="-c r12rf.case=$c" bash scripts/ci/pg-sql-check.sh docs/AI_R1_ROLLBACK_REFUSE_TEST.sql.txt run app 2>&1)" && { echo "$out" | tail -8; echo "KHONG DAT: rollback phai TU CHOI (AI_R1_ROLLBACK_REFUSE_TEST $c)"; exit 1; }
             echo "$out" | grep -E "$want" >/dev/null || { echo "$out" | tail -20; echo "KHONG DAT: khong thay thong bao TU CHOI (AI_R1_ROLLBACK_REFUSE_TEST $c)"; exit 1; }
           done
-          echo 'DAT (RED mong doi): AI_R1_ROLLBACK_REFUSE_TEST.sql.txt - rollback tu choi o 13 tinh huong'
+          echo 'DAT (RED mong doi): AI_R1_ROLLBACK_REFUSE_TEST.sql.txt - rollback tu choi o 15 tinh huong'
           bash scripts/ci/pg-sql-check.sh docs/AI_R1_ROLLBACK.sql.txt run app
+          # AI R1-2 (review R12-R1-DB-02): migration NGUYEN TU - admin giu ma ai.* thu => migrate deploy loi o muc 15 (buoc cuoi) => khong con doi tuong
+          #   ai_* nao, fn_auth_perm_class giu ban cu; bai tu don (xoa dong migration loi + ma / vai tro thu) de chuoi rollback ben duoi chay tiep
+          PGOPTIONS='-c r12at.phase=setup' bash scripts/ci/pg-sql-check.sh docs/AI_R1_ATOMIC_TEST.sql.txt run app
+          out="$(npx prisma migrate deploy 2>&1)" && { echo "$out" | tail -8; echo 'KHONG DAT: migrate deploy phai loi khi admin giu ma ai.*'; exit 1; }
+          echo "$out" | grep -E 'TU CHOI: vai tro admin dang giu quyen ai' >/dev/null || { echo "$out" | tail -20; echo 'KHONG DAT: khong thay thong bao TU CHOI muc 15 (loi that bi che?)'; exit 1; }
+          PGOPTIONS='-c r12at.phase=check' bash scripts/ci/pg-sql-check.sh docs/AI_R1_ATOMIC_TEST.sql.txt res app
+          echo 'DAT (RED mong doi): migrate deploy ai_foundation loi o muc 15 va khong de lai doi tuong tao do'
           # Bao gia Q2 (20261125000000_quotes) moi nhat => rollback DAU chuoi, truoc P1. PHAI TU CHOI khi con bao gia (RED mong doi; transaction ngoai huy => khong de lai du lieu thu), roi chay sach khi chi co dong nap san
           out="$(bash scripts/ci/pg-sql-check.sh docs/QUOTES_Q2_ROLLBACK_REFUSE_TEST.sql.txt run app 2>&1)" && { echo "$out" | tail -8; echo 'KHONG DAT: rollback phai TU CHOI (QUOTES_Q2_ROLLBACK_REFUSE_TEST)'; exit 1; }
           echo "$out" | grep -E 'TU CHOI: con 1 dong quote ' >/dev/null || { echo "$out" | tail -20; echo 'KHONG DAT: khong thay thong bao TU CHOI (QUOTES_Q2_ROLLBACK_REFUSE_TEST)'; exit 1; }
@@ -268,14 +275,14 @@ jobs:
       - name: B1.4 Remember Me - rollback (migrator) => V3 => VERIFY PASS; migrate deploy (migrator) => VERIFY FAIL B1f (quyen mac dinh) => V3 => PASS app + auth + cau truc
         run: |
           set -euo pipefail
-          # AI R1-2: moi nhat => rollback DAU chuoi, truoc Bao gia Q2 (bang chu so huu sau tach role). T7/T8: 13 tinh huong PHAI TU CHOI (RED mong doi), roi chay sach
-          for c in ai_model ai_agent ai_agent_version ai_conversation ai_run ai_message ai_tool_call ai_approval ai_budget role_permission pcr outside_fk newer_migration; do
-            case "$c" in ai_agent) want='TU CHOI \(1\): ai_agent khong con dung' ;; role_permission) want='TU CHOI \(2\): con 1 dong role_permission' ;; pcr) want='TU CHOI \(2\): con 1 yeu cau dac quyen' ;;
+          # AI R1-2: moi nhat => rollback DAU chuoi, truoc Bao gia Q2 (bang chu so huu sau tach role). T7/T8: 15 tinh huong PHAI TU CHOI (RED mong doi), roi chay sach
+          for c in ai_model ai_agent ai_agent_name ai_agent_touch ai_agent_version ai_conversation ai_run ai_message ai_tool_call ai_approval ai_budget role_permission pcr outside_fk newer_migration; do
+            case "$c" in ai_agent) want='TU CHOI \(1\): ai_agent khong con dung' ;; ai_agent_name) want='TU CHOI \(1\): ai_agent khong con dung .*sales\[ma/ten\]' ;; ai_agent_touch) want='TU CHOI \(1\): ai_agent khong con dung .*knowledge\[updated_at\]' ;; role_permission) want='TU CHOI \(2\): con 1 dong role_permission' ;; pcr) want='TU CHOI \(2\): con 1 yeu cau dac quyen' ;;
               outside_fk) want='TU CHOI \(4\): .*FK zz_r12_rf_dep -> ai_agent' ;; newer_migration) want='TU CHOI \(5\): .*20991231000000_zz_r12_rf_moi_hon' ;; *) want="TU CHOI \\(1\\): con du lieu AI: (.*, )?$c=" ;; esac
             out="$(PGOPTIONS="-c r12rf.case=$c" bash scripts/ci/pg-sql-check.sh docs/AI_R1_ROLLBACK_REFUSE_TEST.sql.txt run migrator 2>&1)" && { echo "$out" | tail -8; echo "KHONG DAT: rollback phai TU CHOI (AI_R1_ROLLBACK_REFUSE_TEST $c)"; exit 1; }
             echo "$out" | grep -E "$want" >/dev/null || { echo "$out" | tail -20; echo "KHONG DAT: khong thay thong bao TU CHOI (AI_R1_ROLLBACK_REFUSE_TEST $c)"; exit 1; }
           done
-          echo 'DAT (RED mong doi): AI_R1_ROLLBACK_REFUSE_TEST.sql.txt - rollback tu choi o 13 tinh huong (migrator)'
+          echo 'DAT (RED mong doi): AI_R1_ROLLBACK_REFUSE_TEST.sql.txt - rollback tu choi o 15 tinh huong (migrator)'
           bash scripts/ci/pg-sql-check.sh docs/AI_R1_ROLLBACK.sql.txt run migrator
           # Bao gia Q2: moi nhat => rollback DAU chuoi, truoc P1 (bang chu so huu sau tach role). PHAI TU CHOI khi con bao gia (RED mong doi), roi chay sach
           out="$(bash scripts/ci/pg-sql-check.sh docs/QUOTES_Q2_ROLLBACK_REFUSE_TEST.sql.txt run migrator 2>&1)" && { echo "$out" | tail -8; echo 'KHONG DAT: rollback phai TU CHOI (QUOTES_Q2_ROLLBACK_REFUSE_TEST)'; exit 1; }
@@ -419,27 +426,27 @@ jobs:
           npm run test:e2e:customers
         env:
           CONCURRENCY_ROUNDS: "20"
-      - name: B1.4 P3b/P3c + B3 A3 + Sales S3 - dien tap rollback quyen (V1 => FAIL; V2 => FAIL muc G; V4 = rollback S3 => FAIL B1s + E5s; V3 = rollback A3 => FAIL B1 + E5 + B1s + E5s; V5 lai => PASS app + auth)
+      - name: B1.4 P3b/P3c + B3 A3 + Sales S3 - dien tap rollback quyen (V1 => FAIL; V2 => FAIL muc G; V4 = rollback S3 => FAIL B1s + E5s + B1ai; V3 = rollback A3 => FAIL B1 + E5 + B1s + E5s + B1ai; V5 lai => PASS app + auth)
         run: |
           set -euo pipefail
           bash scripts/ci/pg-temp-db.sh grants v1
           bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY.sql.txt fail app
           bash scripts/ci/pg-temp-db.sh grants v2
           bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY.sql.txt fail app
-          # Sales S3: V4 la duong rollback cua V5 => VERIFY phai FAIL dung 2 muc B1s + E5s (app mat ghi opportunity / opportunity_change: catalog + probe), VERIFY_AUTH van PASS
+          # Sales S3: V4 la duong rollback cua V5 => VERIFY phai FAIL dung 3 muc B1s + E5s (app mat ghi opportunity / opportunity_change: catalog + probe)
+          #   + B1ai (AI R1-2, review R12-R1-CI-01: V4 khong co muc 2f => app mat quyen tren 9 bang ai_*), VERIFY_AUTH van PASS
           bash scripts/ci/pg-temp-db.sh grants v4
-          out="$(bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY.sql.txt res app 2>&1)" && { echo "$out" | tail -5; echo 'KHONG DAT: VERIFY phai FAIL (B1s + E5s) sau khi rollback ve V4'; exit 1; } || true
-          echo "$out" | grep -E '^B1s .*KHONG DAT' >/dev/null || { echo "$out" | tail -20; echo 'KHONG DAT: khong thay B1s bi bat sau V4'; exit 1; }
-          echo "$out" | grep -E '^E5s .*KHONG DAT' >/dev/null || { echo "$out" | tail -20; echo 'KHONG DAT: khong thay E5s bi bat sau V4'; exit 1; }
-          echo "$out" | grep -E '^FAIL\|2$' >/dev/null || { echo "$out" | grep -E 'KHONG DAT|FAIL'; echo 'KHONG DAT: sau V4 chi duoc FAIL dung 2 muc (B1s + E5s)'; exit 1; }
-          echo 'DAT (RED mong doi): rollback V5 -> V4 => VERIFY bat B1s + E5s (app mat ghi Sales), khong muc nao khac'
+          out="$(bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY.sql.txt res app 2>&1)" && { echo "$out" | tail -5; echo 'KHONG DAT: VERIFY phai FAIL (B1s + E5s + B1ai) sau khi rollback ve V4'; exit 1; } || true
+          for m in B1s E5s B1ai; do echo "$out" | grep -E "^$m .*KHONG DAT" >/dev/null || { echo "$out" | tail -20; echo "KHONG DAT: khong thay $m bi bat sau V4"; exit 1; }; done
+          echo "$out" | grep -E '^FAIL\|3$' >/dev/null || { echo "$out" | grep -E 'KHONG DAT|FAIL'; echo 'KHONG DAT: sau V4 chi duoc FAIL dung 3 muc (B1s + E5s + B1ai)'; exit 1; }
+          echo 'DAT (RED mong doi): rollback V5 -> V4 => VERIFY bat B1s + E5s (app mat ghi Sales) + B1ai (mat quyen AI), khong muc nao khac'
           bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY_AUTH.sql.txt res su
-          # B3 A3: V3 la duong rollback cua V4 => them B1 + E5 (app mat ghi activity) => FAIL dung 4 muc B1 + E5 + B1s + E5s
+          # B3 A3: V3 la duong rollback cua V4 => them B1 + E5 (app mat ghi activity) => FAIL dung 5 muc B1 + E5 + B1s + E5s + B1ai
           bash scripts/ci/pg-temp-db.sh grants v3
           out="$(bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY.sql.txt res app 2>&1)" && { echo "$out" | tail -5; echo 'KHONG DAT: VERIFY phai FAIL sau khi rollback ve V3'; exit 1; } || true
-          for m in B1 E5 B1s E5s; do echo "$out" | grep -E "^$m .*KHONG DAT" >/dev/null || { echo "$out" | tail -20; echo "KHONG DAT: khong thay $m bi bat sau V3"; exit 1; }; done
-          echo "$out" | grep -E '^FAIL\|4$' >/dev/null || { echo "$out" | grep -E 'KHONG DAT|FAIL'; echo 'KHONG DAT: sau V3 chi duoc FAIL dung 4 muc (B1 + E5 + B1s + E5s)'; exit 1; }
-          echo 'DAT (RED mong doi): rollback ve V3 => VERIFY bat B1 + E5 + B1s + E5s, khong muc nao khac'
+          for m in B1 E5 B1s E5s B1ai; do echo "$out" | grep -E "^$m .*KHONG DAT" >/dev/null || { echo "$out" | tail -20; echo "KHONG DAT: khong thay $m bi bat sau V3"; exit 1; }; done
+          echo "$out" | grep -E '^FAIL\|5$' >/dev/null || { echo "$out" | grep -E 'KHONG DAT|FAIL'; echo 'KHONG DAT: sau V3 chi duoc FAIL dung 5 muc (B1 + E5 + B1s + E5s + B1ai)'; exit 1; }
+          echo 'DAT (RED mong doi): rollback ve V3 => VERIFY bat B1 + E5 + B1s + E5s + B1ai, khong muc nao khac'
           bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY_AUTH.sql.txt res su
           bash scripts/ci/pg-temp-db.sh grants v5
           bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY.sql.txt res app
