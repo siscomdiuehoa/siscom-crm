@@ -141,6 +141,11 @@ export class SaveQuoteDraftDto {
   @SkipIfBlank() @Trim() @IsString() @MaxLength(2000)
   note?: string | null;
 
+  // Cấu hình tính giá của bản nháp (mục 28): CHỈ ba ô { factor, exchangeRate, calcUsdPerM2 } (chuỗi thập phân), gộp lên bản chép của phiên bản.
+  // Không gửi = giữ nguyên. Khoá khác / giá trị sai / phiên bản không có cấu hình => 400 (kiểm ở service, quotes.pricing.ts).
+  @SkipIfUndefined() @IsObject({ message: 'pricing phải là đối tượng { factor, exchangeRate, calcUsdPerM2 }' })
+  pricing?: Record<string, unknown>;
+
   @IsArray({ message: 'lines phải là mảng' }) @ArrayMaxSize(300, { message: 'Tối đa 300 dòng mỗi phiên bản.' })
   @ValidateNested({ each: true }) @Type(() => QuoteLineDto)
   lines!: QuoteLineDto[];
@@ -212,6 +217,16 @@ class TemplateFieldsDto {
   @ValidateNested({ each: true }) @Type(() => TemplateColumnDto)
   columns?: TemplateColumnDto[];
 
+  // Cấu hình tính giá (mục 28): đối tượng đúng 11 khoá hoặc null. Thêm: không gửi / null = không có. Sửa: không gửi = giữ nguyên, null = bỏ cấu hình.
+  // Hình dạng, mẫu số thập phân và khoá cột kiểm ở service (quotes.pricing.ts) để báo lỗi theo trường `pricing.<tên>`.
+  @SkipIfNil() @IsObject({ message: 'pricing phải là đối tượng cấu hình tính giá hoặc null' })
+  pricing?: Record<string, unknown> | null;
+
+  // Hàng mặc định (mục 32): đối tượng { rows, lines } hoặc null. Thêm: không gửi / null = không có. Sửa: không gửi = giữ nguyên, null = bỏ.
+  // Hình dạng, giới hạn và từng hàng điền sẵn kiểm ở service (quotes.starter.ts) để báo lỗi theo trường `starter.<tên>` / `starter.lines[i].<tên>`.
+  @SkipIfNil() @IsObject({ message: 'starter phải là đối tượng { rows, lines } hoặc null' })
+  starter?: Record<string, unknown> | null;
+
   @SkipIfUndefined() @IsBoolean({ message: 'isActive phải là true hoặc false' })
   isActive?: boolean;
 
@@ -250,4 +265,20 @@ export class MyDefaultsDto {
 
   @SkipIfUndefined() @IsString() @MaxLength(2000)
   paymentInfo?: string;
+}
+
+// PUT /quotes/my-template-defaults/:templateId (mục 29) — LUÔN của chính người gọi, cho MỘT loại báo giá. Thay toàn bộ: không gửi = để trống ('').
+// Độ dài như các ô cùng tên của bản nháp (SaveQuoteDraftDto) và của cột quote_version. Ghi chú nội bộ được bỏ khoảng trắng hai đầu như ở bản nháp.
+export class MyTemplateDefaultsDto {
+  @SkipIfUndefined() @IsString() @MaxLength(300)
+  intro?: string;
+
+  @SkipIfUndefined() @IsString() @MaxLength(4000)
+  terms?: string;
+
+  @SkipIfUndefined() @IsString() @MaxLength(2000)
+  paymentInfo?: string;
+
+  @SkipIfUndefined() @Trim() @IsString() @MaxLength(2000)
+  note?: string;
 }

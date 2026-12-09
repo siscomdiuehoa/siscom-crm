@@ -67,6 +67,13 @@ describe('Báo giá Q7 — model giao diện', () => {
     const r = previewTotals([{ kind: 'ITEM', quantity: '1,5a', unitPriceVnd: '100' }, { kind: 'ITEM', quantity: '1', unitPriceVnd: '100' }], 'QUOTE', 10);
     assert.deepEqual([r.ok, r.amounts, r.subtotal], [false, [null, '100'], '100']);
   });
+  it('tạm tính: chưa chọn VAT => thành tiền (SL × đơn giá) VẪN hiện và vào tổng trước VAT; không có tiền thuế; ok=false (Owner 07/12/2026)', () => {
+    const it = (q, p, vat) => ({ kind: 'ITEM', quantity: q, unitPriceVnd: p, vatPercent: vat });
+    const r = previewTotals([it('2', '1000'), it('1', '500')], 'QUOTE', null);
+    assert.deepEqual([r.ok, r.amounts, r.subtotal, r.vat8, r.vat10, r.total], [false, ['2000', '500'], '2500', '0', '0', '2500']);
+    const l = previewTotals([it('2', '1000', 8), it('1', '500', null)], 'LINE');
+    assert.deepEqual([l.ok, l.amounts, l.base8, l.subtotal, l.vat8, l.total], [false, ['2000', '500'], '2000', '2500', '160', '2660']);
+  });
   it('kiểm tại chỗ: lỗi theo đúng khoá của máy chủ (lines[i].field), không lặp lại giá trị', () => {
     const errs = validateDraft({ vatMode: 'QUOTE', vatPercent: 10, lines: [
       { kind: 'ITEM', description: 'A', quantity: '1.0005', unitPriceVnd: '1' },
@@ -109,12 +116,13 @@ describe('Báo giá Q7 — model giao diện', () => {
     assert.equal(f.lines[1].unitPriceVnd, '100');
     assert.equal(f.lines[1].costPriceVnd, '90');
     assert.equal(f.clientCompany, 'C');
-    // Q7-R1-03 (Owner chốt 26/11/2026): chưa có dòng hàng => ô VAT để TRỐNG, người soạn phải chọn; không lấy VAT của loại hiện tại
-    assert.equal(fromVersion({ ...v, lines: [] }).vatPercent, null);
-    assert.equal(fromVersion({ ...v, lines: [] }, 8).vatPercent, null);
-    const noVat = { ...fromVersion({ ...v, lines: [] }), lines: [{ ...emptyLine(), description: 'Ống', quantity: '1', unitPriceVnd: '100' }] };
-    assert.equal(validateDraft(noVat).vatPercent, 'Chọn mức VAT cho cả báo giá.');
-    assert.equal(toSaveBody({ ...fromVersion({ ...v, lines: [] }) }, 2).vatPercent, null);   // lưu phần đầu khi chưa có dòng: không tự điền VAT
+    // Owner 07/12/2026 (thay Q7-R1-03 của 26/11): chưa có dòng hàng => VAT cho cả báo giá MẶC ĐỊNH 10 %, sửa được; không lấy VAT của loại hiện tại
+    assert.equal(fromVersion({ ...v, lines: [] }).vatPercent, 10);
+    assert.equal(fromVersion({ ...v, lines: [] }, 8).vatPercent, 10);
+    assert.equal(fromVersion({ ...v, vatMode: 'LINE', lines: [] }).vatPercent, null, 'loại theo từng dòng: không có VAT chung');
+    assert.equal(toSaveBody({ ...fromVersion({ ...v, lines: [] }) }, 2).vatPercent, 10);
+    const cleared = { ...fromVersion({ ...v, lines: [] }), vatPercent: null, lines: [{ ...emptyLine(), description: 'Ống', quantity: '1', unitPriceVnd: '100' }] };
+    assert.equal(validateDraft(cleared).vatPercent, 'Chọn mức VAT cho cả báo giá.', 'bỏ chọn rồi lưu dòng hàng vẫn bị chặn');
   });
   it('emptyLine, moveLine, nhãn trạng thái', () => {
     assert.deepEqual(emptyLine('SECTION'), { kind: 'SECTION', description: '', unit: '', note: '', extra: {}, quantity: '', unitPriceVnd: '', vatPercent: null, costPriceVnd: '' });

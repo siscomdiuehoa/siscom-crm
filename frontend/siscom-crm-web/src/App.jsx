@@ -20,6 +20,7 @@ import { parseOpportunitiesRoute, canSeeOpportunities } from './features/opportu
 import { AccountsRoute } from './features/accounts/AccountsPage.jsx';
 import { QuoteRoute } from './features/quotes/QuoteView.jsx';
 import { QuotesListRoute } from './features/quotes/QuotesPage.jsx';
+import { QuoteNewRoute } from './features/quotes/QuoteNewPage.jsx';
 import { QuotePrintRoute } from './features/quotes/QuotePrint.jsx';
 import { MyQuoteDefaultsRoute, QuoteTemplatesRoute } from './features/quotes/QuoteSetup.jsx';
 import { parseQuotesRoute, quotesNav } from './features/quotes/quotesModel.js';
@@ -205,6 +206,7 @@ function SiscomCrmApp({ session = null, customerApi = undefined } = {}) {
     // Q8b: trang con — "Loại báo giá" cần quote.template; "Mặc định của tôi" cần quote.create. Không có quyền => "không có quyền", không gọi máy chủ.
     if (route.sub === 'templates') body = <QuoteTemplatesRoute ui={ui} allowed={!!(CUSTOMER_API.quotes && API_CAN('quote.template'))} />;
     else if (route.sub === 'my-defaults') body = <MyQuoteDefaultsRoute ui={ui} allowed={!!(CUSTOMER_API.quotes && API_CAN('quote.create'))} />;
+    else if (route.create) body = <QuoteNewRoute ui={ui} allowed={allowed} />;
     else body = !route.id ? <QuotesListRoute ui={ui} allowed={allowed} /> : route.print ? <QuotePrintRoute ui={ui} id={route.id} no={route.print} allowed={allowed} /> : <QuoteRoute ui={ui} id={route.id} allowed={allowed} />;
   }
   else if (route.page === 'accounts' && API_ON) { title = 'Tài khoản'; crumbs = ['SISCOM CRM', 'Vận hành', 'Tài khoản']; body = <AccountsRoute ui={ui} allowed={!!ACCOUNTS} />; }

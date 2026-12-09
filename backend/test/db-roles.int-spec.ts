@@ -204,6 +204,18 @@ d('B1.4 P3 — S1 tách role: siscom_app chỉ DML, siscom_migrator chủ sở h
     await prisma.$executeRawUnsafe('DELETE FROM public.quote_version WHERE false');
   });
 
+  it('Mặc định theo loại báo giá (APP_GRANTS_V5 mục 2e, mục 29): app SELECT + INSERT + UPDATE quote_user_template_default; DELETE / TRUNCATE bị 42501; siscom_auth không có quyền nào', async () => {
+    const r = await prisma.$queryRaw<{ sel: boolean; ins: boolean; upd: boolean; del: boolean; trunc: boolean; auth: boolean }[]>`
+      SELECT has_table_privilege('siscom_app', 'public.quote_user_template_default', 'SELECT') AS sel, has_table_privilege('siscom_app', 'public.quote_user_template_default', 'INSERT') AS ins,
+             has_table_privilege('siscom_app', 'public.quote_user_template_default', 'UPDATE') AS upd, has_table_privilege('siscom_app', 'public.quote_user_template_default', 'DELETE') AS del,
+             has_table_privilege('siscom_app', 'public.quote_user_template_default', 'TRUNCATE') AS trunc, has_any_column_privilege('siscom_auth', 'public.quote_user_template_default', 'SELECT') AS auth`;
+    expect(r).toEqual([{ sel: true, ins: true, upd: true, del: false, trunc: false, auth: false }]);
+    await prisma.$executeRawUnsafe('INSERT INTO public.quote_user_template_default (employee_id, template_id) SELECT gen_random_uuid(), gen_random_uuid() WHERE false');
+    await prisma.$executeRawUnsafe('UPDATE public.quote_user_template_default SET intro = intro, terms = terms, payment_info = payment_info, note = note, updated_at = updated_at WHERE false');
+    expect(await appTry('DELETE FROM public.quote_user_template_default WHERE false')).toBe('42501');
+    expect(await appTry('TRUNCATE public.quote_user_template_default')).toBe('42501');
+  });
+
   it('siscom_app không tự nâng quyền: GRANT cho chính mình (PostgreSQL chỉ WARNING, không lỗi) KHÔNG có hiệu lực; đổi chủ sở hữu/role/SET ROLE bị 42501', async () => {
     // GRANT bởi role không sở hữu và không có grant option: PostgreSQL trả "no privileges were granted" (WARNING) và thoát 0 —
     // nên kiểm HIỆU QUẢ (quyền sau đó vẫn không có), không kiểm mã lỗi. Thử ngoài transaction để chắc không có gì "dính" lại.
