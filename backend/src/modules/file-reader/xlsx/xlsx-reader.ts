@@ -272,7 +272,15 @@ async function readSheet(zip: SafeZip, path: string, sheetName: string, ctx: She
       } else if (cell && n === 'f') cell.f = true;
       else if (cell && n === 'rPh') phonetic++;
       else if (cell && n === 't' && cell.t === 'inlineStr') capture = 't';
-      else if (n === 'mergeCell' && a.ref) sheet.merges.push(String(a.ref));
+      else if (n === 'dimension' && a.ref) {
+        // Vùng dữ liệu tự khai vượt trần: không từ chối cả tệp, chỉ đọc phần trong trần và LUÔN gắn cảnh báo cắt bớt,
+        // kể cả khi mọi ô thật đều nằm trong trần (C.2.5 điểm 1a, quyết định Q1 của Owner; PR282-R2-DOC-01).
+        // Chỉ dùng để cảnh báo; không cấp phát hay lặp theo kích thước khai báo.
+        const parts = String(a.ref).split(':');
+        const end = parts.length <= 2 ? parseRef(parts[parts.length - 1]) : null;
+        if (end && end.row > LIMITS.maxRowsPerSheet) warnings.add('ROWS_TRUNCATED', sheetName);
+        if (end && end.col >= LIMITS.maxColumnsPerSheet) warnings.add('COLUMNS_TRUNCATED', sheetName);
+      } else if (n === 'mergeCell' && a.ref) sheet.merges.push(String(a.ref));
       else if (n === 'col' && truthy(a.hidden)) {
         const min = Math.max(1, Number(a.min) || 1);
         const max = Math.min(LIMITS.maxColumnsPerSheet, Number(a.max) || min);

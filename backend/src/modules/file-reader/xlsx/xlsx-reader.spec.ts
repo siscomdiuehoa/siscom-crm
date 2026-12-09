@@ -269,6 +269,47 @@ describe('bộ đọc Excel', () => {
       expect(tables(x)[0].source.range).toBe('A1:A1');
       expect(codes(x)).toEqual(expect.arrayContaining(['ROWS_TRUNCATED', 'MERGE_CLIPPED']));
     });
+
+    // PR282-R2-DOC-01 / C.2.5 điểm 1a: tệp CHỈ khai vùng dữ liệu vượt trần ở thẻ dimension, mọi hàng, ô, vùng gộp thật
+    // đều trong trần, vẫn phải có cảnh báo cắt bớt; dữ liệu thật đọc đủ.
+    const declared = (ref: string): Buffer =>
+      makeXlsx({
+        sheets: [
+          {
+            name: 'S',
+            rows: [],
+            rawXml:
+              `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="${ref}"/><sheetData>` +
+              `${row(1, [str('A1', 'Tên hàng'), str('B1', 'Số lượng')])}${row(2, [str('A2', 'Quạt'), num('B2', 2)])}</sheetData>` +
+              '<mergeCells><mergeCell ref="C1:D1"/></mergeCells></worksheet>',
+          },
+        ],
+      });
+    const truncation = (x: Awaited<ReturnType<typeof read>>): string[] =>
+      codes(x).filter((c) => ['ROWS_TRUNCATED', 'COLUMNS_TRUNCATED', 'CELLS_TRUNCATED', 'MERGE_CLIPPED'].includes(c)).sort();
+
+    it.each([
+      ['A1:XFD1048576', ['COLUMNS_TRUNCATED', 'ROWS_TRUNCATED']],
+      ['A1:B5001', ['ROWS_TRUNCATED']],
+      ['A1:CW2', ['COLUMNS_TRUNCATED']],
+      ['$A$1:$XFD$1048576', ['COLUMNS_TRUNCATED', 'ROWS_TRUNCATED']],
+      ['XFD1048576', ['COLUMNS_TRUNCATED', 'ROWS_TRUNCATED']],
+    ])('chỉ thẻ dimension khai %p vượt trần: dữ liệu thật đọc đủ, có cảnh báo %p', async (ref, expected) => {
+      const x = await read(declared(ref));
+      const t = tables(x)[0];
+      expect(t.rows.map((r) => r.cells.map((c) => c.text))).toEqual([
+        ['Tên hàng', 'Số lượng'],
+        ['Quạt', '2'],
+      ]);
+      expect(truncation(x)).toEqual(expected);
+      for (const w of x.warnings.filter((w) => expected.includes(w.code))) expect(w).toEqual({ code: w.code, where: 'S', count: 1 });
+    });
+
+    it.each(['A1:CV5000', 'A1:B2', 'A1', '', 'rác', 'A1:'])('thẻ dimension %p trong trần hoặc không đọc được: không có cảnh báo cắt bớt, không lỗi', async (ref) => {
+      const x = await read(declared(ref));
+      expect(tables(x)[0].rows).toHaveLength(2);
+      expect(truncation(x)).toEqual([]);
+    });
   });
 
   describe('tệp không an toàn hoặc không đọc được', () => {
