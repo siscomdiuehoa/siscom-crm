@@ -41,6 +41,15 @@ export function QuotePrint({ ui, id, no = 'latest' }) {
     const prev = document.title; document.title = fileName;
     return () => { document.title = prev; };
   }, [fileName]);
+  // Con dấu công ty (mục 30): chỉ bản ĐÃ GỬI mới có — bản nháp không hỏi máy chủ. Chỉ nhận đúng dạng ảnh PNG nhúng; lỗi / không có => in không dấu.
+  const wantSeal = !!v && v.status !== 'DRAFT';
+  const [seal, setSeal] = React.useState(null);
+  React.useEffect(() => {
+    if (!wantSeal) return undefined;
+    let live = true;
+    ctl.companySeal().then((r) => { const s = r.ok && r.data ? r.data.image : null; if (live && typeof s === 'string' && s.startsWith('data:image/png;base64,')) setSeal(s); });
+    return () => { live = false; };
+  }, [ctl, wantSeal]);
   const back = <Button variant="ghost" size="sm" icon="arrow-left" onClick={() => ui.navigate('/quotes/' + id)}>Quay lại báo giá</Button>;
   if (st.status === 'loading') return <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}><div>{back}</div><div role="status" className="sg-card sg-solid" style={{ padding: 20 }}>Đang tải báo giá…</div></div>;
   if (st.status === 'error') return <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}><div>{back}</div><ApiErrorBox error={st.error} onRetry={load} /></div>;
@@ -64,7 +73,7 @@ export function QuotePrint({ ui, id, no = 'latest' }) {
       </div>
       <div style={{ overflowX: 'auto' }}>
         <div className="qp-sheet" style={{ background: '#fff', color: '#000', position: 'relative', boxSizing: 'border-box', width: layout.landscape ? '297mm' : '210mm', maxWidth: 'none', minHeight: layout.landscape ? '210mm' : '297mm', padding: '12mm', margin: '0 auto', border: '1px solid #c8c8c8', boxShadow: '0 2px 12px rgba(0,0,0,0.12)' }}>
-          <L.Sheet v={v} layout={layout} />
+          <L.Sheet v={v} layout={layout} seal={wantSeal ? seal : null} />
         </div>
       </div>
     </div>

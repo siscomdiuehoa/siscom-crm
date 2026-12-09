@@ -238,7 +238,7 @@ describe('loại báo giá và mặc định cá nhân (C12)', () => {
     expect(items.some((x) => x.id === tplOff)).toBe(false);
     expect(items.every((x) => x.isActive)).toBe(true);
     expect(r.body.data.canManage).toBe(false);
-    expect(Object.keys(items.find((x) => x.id === tpl)!).sort()).toEqual(['code', 'columns', 'defaultTerms', 'defaultValidDays', 'defaultVat', 'id', 'intro', 'isActive', 'name', 'sortOrder', 'title', 'vatMode', 'version']);
+    expect(Object.keys(items.find((x) => x.id === tpl)!).sort()).toEqual(['code', 'columns', 'defaultTerms', 'defaultValidDays', 'defaultVat', 'id', 'intro', 'isActive', 'name', 'pricing', 'sortOrder', 'starter', 'title', 'vatMode', 'version']);
     expect(err(await a('salesA').get(Q + '/templates?all=1'))).toEqual({ s: 403, code: 'FORBIDDEN' });
     const all = await a('crmAdmin').get(Q + '/templates?all=1');
     expect((all.body.data.items as Array<{ id: string }>).some((x) => x.id === tplOff)).toBe(true);
@@ -275,7 +275,9 @@ describe('GET /opportunities/:id/quotes/defaults — giá trị điền sẵn', 
     expect(d).toMatchObject({ intro: 'Kính gửi', terms: 'Điều khoản thử', vatPercent: 8, printTemplate: 'siscom-v1', paymentInfo: 'TK thử của A ' + TAG });
     expect(d.template).toMatchObject({ id: tpl, columns: COLS });
     expect((new Date(d.validUntil).getTime() - new Date(d.quoteDate).getTime()) / 86_400_000).toBe(20);
-    expect(Object.keys(d).sort()).toEqual(['client', 'intro', 'paymentInfo', 'printTemplate', 'projectName', 'quoteDate', 'quoter', 'template', 'terms', 'validUntil', 'vatPercent']);
+    // mục 29: chưa có mặc định theo loại => note null, ba ô còn lại như cũ
+    expect(d.note).toBeNull();
+    expect(Object.keys(d).sort()).toEqual(['client', 'intro', 'note', 'paymentInfo', 'printTemplate', 'projectName', 'quoteDate', 'quoter', 'template', 'terms', 'validUntil', 'vatPercent']);
   });
   it('chỉ xem (không phụ trách cơ hội) / Kế toán => 403; ngoài phạm vi => 404; cơ hội không mở => 422; loại đã ngừng => 422; loại không tồn tại => 404; thiếu templateId => 400', async () => {
     expect(err(await get('salesA', o3.id))).toEqual({ s: 403, code: 'FORBIDDEN' });

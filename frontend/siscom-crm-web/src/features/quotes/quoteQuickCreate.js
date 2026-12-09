@@ -75,12 +75,13 @@ export async function runQuickCreate(ctl, form) {
 // nên thấy ô giá vốn (mục 7.3). today (YYYY-MM-DD, trang truyền ngày hôm nay theo giờ Việt Nam): ngày báo giá = hôm nay, hiệu lực đến = hôm nay +
 // số ngày hiệu lực của loại (không ghi => 15) — đúng cách máy chủ điền, nhưng người dùng thấy và sửa được ngay trên trang.
 export const DEFAULT_VALID_DAYS = 15;
+import { starterOf } from './quoteSheet.js';
 export const addDays = (ymd, n) => { const ms = Date.parse(String(ymd || '') + 'T00:00:00Z'); return Number.isFinite(ms) ? new Date(ms + n * 864e5).toISOString().slice(0, 10) : ''; };
 export function draftFromTemplate(tpl, today = null) {
   const x = tpl || {};
   const validDays = Number.isInteger(x.defaultValidDays) && x.defaultValidDays > 0 ? x.defaultValidDays : DEFAULT_VALID_DAYS;
   return { versionNo: 1, status: 'DRAFT', vatMode: x.vatMode === 'LINE' ? 'LINE' : 'QUOTE', costVisible: true, columns: Array.isArray(x.columns) ? x.columns : [],
-    quoteDate: today || null, validUntil: today ? addDays(today, validDays) || null : null, validDays, projectName: null, client: {}, quoter: {}, intro: x.intro || '', terms: x.defaultTerms || '', paymentInfo: '', note: '', lines: [] };
+    quoteDate: today || null, validUntil: today ? addDays(today, validDays) || null : null, validDays, projectName: null, client: {}, quoter: {}, intro: x.intro || '', terms: x.defaultTerms || '', paymentInfo: '', note: '', lines: [], pricing: x.pricing || null, starter: starterOf(x) };
 }
 
 // Các ô chữ của biểu mẫu soạn mà máy chủ có thể đã điền sẵn.
@@ -91,6 +92,7 @@ const TEXT_KEYS = ['quoteDate', 'validUntil', 'clientName', 'clientContact', 'cl
 export function mergeDraft(server, user) {
   const out = { ...server, vatPercent: user.vatPercent, lines: user.lines || [] };
   for (const k of TEXT_KEYS) if (t(user[k]) !== '') out[k] = user[k];
+  if (user.pricing) out.pricing = user.pricing;   // tham số tính giá người dùng đã sửa trên trang (mục 28)
   return out;
 }
 const sameForm = (a, b) => JSON.stringify(a) === JSON.stringify(b);

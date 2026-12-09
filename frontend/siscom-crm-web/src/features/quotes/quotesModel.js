@@ -2,6 +2,8 @@
 // Tiền và số lượng luôn là CHUỖI (API trả chuỗi vì tổng có thể vượt số nguyên an toàn của JavaScript); mọi phép tính dùng BigInt, không Number.
 // Tạm tính ở đây CHỈ để người soạn thấy ngay; số chính thức luôn là số máy chủ trả về sau khi lưu (máy chủ bỏ qua mọi tổng của trình duyệt).
 
+import { SALE_KEYS, normParam, pricingOf, validatePricing, regroupable, oneCharEdit } from './quotePricing.js';
+
 const QTY_RE = /^([0-9]{1,6})(?:\.([0-9]{1,3}))?$/;
 const VND_RE = /^[0-9]{1,12}$/;
 export const MAX_LINES = 300;
@@ -19,11 +21,21 @@ export function normQty(s) {
 // không âm thầm hiểu thành 15.
 export function normVnd(s) {
   const t = String(s == null ? '' : s).trim();
-  return /^\d{1,3}([.,\s]\d{3})+$/.test(t) ? t.replace(/[.,\s]/g, '') : t;
+  return /^[1-9]\d{0,2}([.,\s]\d{3})+$/.test(t) ? t.replace(/[.,\s]/g, '') : t;   // '0.500' không phải nhóm nghìn (PR278-R1-BIZ-01)
 }
 
 // Nhóm nghìn trên CHUỖI chữ số (không qua Number).
 const group = (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+// Ô tiền KHI ĐANG GÕ (Owner 04/12/2026 — quy tắc cho mọi ô tiền): '15000' => '15.000'. prev = giá trị ngay trước của ô.
+// PR278-R1-BIZ-01: dấu chấm sai nhóm nghìn ('1.5', '12.34' khi dán / gõ cả chuỗi) => GIỮ NGUYÊN để bước kiểm dữ liệu báo lỗi, không âm thầm thành 15 / 1234.
+export function liveVnd(s, prev, typed = false) {
+  const raw = String(s == null ? '' : s); const t = raw.replace(/\s/g, '');
+  if (!/^[\d.]+$/.test(t)) return raw;
+  const p = prev == null ? null : String(prev).replace(/\s/g, '');
+  if (!regroupable(t, p, typed ? oneCharEdit(p, t) : null)) return raw;
+  const d = t.replace(/\./g, '');
+  return d === '' ? raw : group(d.replace(/^0+(?=\d)/, ''));
+}
 export function fmtVnd(v) {
   if (v === null || v === undefined || v === '') return '—';
   const s = String(v); const neg = s.startsWith('-');
@@ -40,19 +52,20 @@ const qtyOf = (s) => { const m = QTY_RE.exec(normQty(s)); if (!m) return null; c
 const vndOf = (s) => { const t = normVnd(s); return VND_RE.test(t) ? BigInt(t) : null; };
 const vatOf = (base, p) => (base * BigInt(p) + 50n) / 100n;
 
-// Tạm tính (cùng công thức với máy chủ, mục 6). vatMode QUOTE: mọi dòng hàng dùng topVat. Dòng còn sai => thành tiền null, không tính, ok=false.
+// Tạm tính (cùng công thức với máy chủ, mục 6). vatMode QUOTE: mọi dòng hàng dùng topVat. Dòng sai số lượng / đơn giá => thành tiền null, không tính, ok=false.
+// Chưa chọn VAT (Owner 07/12/2026): thành tiền = SL × đơn giá VẪN hiện và vào tổng trước VAT, chỉ không có tiền thuế; ok=false.
 export function previewTotals(lines, vatMode, topVat) {
-  let base8 = 0n; let base10 = 0n; let ok = true;
+  let base8 = 0n; let base10 = 0n; let baseNoVat = 0n; let ok = true;
   const amounts = (lines || []).map((l) => {
     if (l.kind !== 'ITEM') return null;
     const q = qtyOf(l.quantity); const p = vndOf(l.unitPriceVnd);
     const vat = vatMode === 'QUOTE' ? topVat : l.vatPercent;
-    if (q === null || p === null || (vat !== 8 && vat !== 10)) { ok = false; return null; }
+    if (q === null || p === null) { ok = false; return null; }
     const a = (q * p + 500n) / 1000n;
-    if (vat === 8) base8 += a; else base10 += a;
+    if (vat === 8) base8 += a; else if (vat === 10) base10 += a; else { baseNoVat += a; ok = false; }
     return a.toString();
   });
-  const subtotal = base8 + base10;
+  const subtotal = base8 + base10 + baseNoVat;
   if (subtotal > MAX_SUBTOTAL) ok = false;
   const vat8 = vatOf(base8, 8); const vat10 = vatOf(base10, 10);
   return { ok, base8: base8.toString(), base10: base10.toString(), vat8: vat8.toString(), vat10: vat10.toString(), subtotal: subtotal.toString(), total: (subtotal + vat8 + vat10).toString(), amounts };
@@ -73,7 +86,7 @@ export function previewMargin(lines, amounts) {
 
 // Kiểm tại chỗ (máy chủ vẫn kiểm lại đầy đủ). Khoá lỗi trùng khoá của máy chủ (lines[i].field) để một chỗ hiển thị cho cả hai. Không lặp lại giá trị.
 export function validateDraft(f) {
-  const e = {};
+  const e = { ...validatePricing(f.pricing) };   // tham số tính giá (mục 28) — chỉ có ở loại báo giá có cấu hình
   const lines = f.lines || [];
   if (lines.length > MAX_LINES) { e.lines = 'Tối đa ' + MAX_LINES + ' dòng mỗi phiên bản.'; return e; }
   if (f.vatMode === 'QUOTE' && f.vatPercent !== 8 && f.vatPercent !== 10 && lines.some((l) => l.kind === 'ITEM')) e.vatPercent = 'Chọn mức VAT cho cả báo giá.';
@@ -110,6 +123,8 @@ export function toSaveBody(f, version) {
     if (Object.keys(extra).length) o.extra = extra;
     return o;
   });
+  // Tham số tính giá người lập đã sửa (mục 28): chỉ gửi ba ô sửa được; máy chủ gộp vào bản chép cấu hình của phiên bản.
+  if (f.pricing) { b.pricing = {}; for (const k of SALE_KEYS) b.pricing[k] = normParam(f.pricing[k], k); }
   return b;
 }
 
@@ -117,20 +132,22 @@ export const emptyLine = (kind = 'ITEM') => ({ kind, description: '', unit: '', 
 export const moveLine = (arr, i, d) => { const j = i + d; if (j < 0 || j >= arr.length) return arr; const n = arr.slice(); [n[i], n[j]] = [n[j], n[i]]; return n; };
 
 // Phiên bản của API => biểu mẫu soạn. Loại "một mức VAT": mức chung = mức của dòng hàng đầu (bản chép trong phiên bản);
-// chưa có dòng hàng => ĐỂ TRỐNG, người soạn phải chọn — không lấy VAT mặc định của loại hiện tại vì loại có thể đã sửa / ngừng dùng (Q7-R1-03, Owner chốt 26/11/2026).
+// chưa có dòng hàng => MẶC ĐỊNH 10 % (DEFAULT_VAT, Owner chốt 07/12/2026, thay quy tắc "để trống" Q7-R1-03 của 26/11); người soạn sửa được. Không lấy VAT của loại hiện tại vì loại có thể đã sửa / ngừng dùng.
+export const DEFAULT_VAT = 10;
 export function fromVersion(v) {
   const items = (v.lines || []).filter((l) => l.kind === 'ITEM');
   const c = v.client || {}; const q = v.quoter || {};
   return {
-    vatMode: v.vatMode, costVisible: !!v.costVisible, vatPercent: v.vatMode === 'QUOTE' && items[0] ? items[0].vatPercent : null,
+    vatMode: v.vatMode, costVisible: !!v.costVisible, vatPercent: v.vatMode === 'QUOTE' ? (items[0] ? items[0].vatPercent : DEFAULT_VAT) : null,
     quoteDate: v.quoteDate || '', validUntil: v.validUntil || '',
     clientName: c.name || '', clientContact: c.contact || '', clientCompany: c.company || '', clientPhone: c.phone || '', clientEmail: c.email || '', clientAddress: c.address || '',
     projectName: v.projectName || '', quoterName: q.name || '', quoterTitle: q.title || '', quoterPhone: q.phone || '', quoterEmail: q.email || '',
     intro: v.intro || '', terms: v.terms || '', paymentInfo: v.paymentInfo || '', note: v.note || '',
+    pricing: pricingOf(v),
     lines: (v.lines || []).map((l) => ({
       kind: l.kind, description: l.description || '', unit: l.unit || '', note: l.note || '', extra: { ...(l.extra || {}) },
-      quantity: l.quantity == null ? '' : fmtQty(l.quantity).replace(/\./g, ''), unitPriceVnd: l.unitPriceVnd == null ? '' : String(l.unitPriceVnd),
-      vatPercent: l.vatPercent == null ? null : l.vatPercent, costPriceVnd: l.costPriceVnd == null ? '' : String(l.costPriceVnd),
+      quantity: l.quantity == null ? '' : fmtQty(l.quantity).replace(/\./g, ''), unitPriceVnd: l.unitPriceVnd == null ? '' : liveVnd(l.unitPriceVnd),
+      vatPercent: l.vatPercent == null ? null : l.vatPercent, costPriceVnd: l.costPriceVnd == null ? '' : liveVnd(l.costPriceVnd),
     })),
   };
 }
@@ -153,6 +170,14 @@ export const LIST_STATE_FILTERS = [
 ];
 export const LIST_SORTS = [{ value: 'updatedAt:desc', label: 'Mới cập nhật' }, { value: 'createdAt:desc', label: 'Mới tạo' }, { value: 'code:asc', label: 'Theo mã' }];
 export const LIST_PAGE_SIZE = 20;
+// Kiểu xem Kanban của trang danh sách (Owner 04/12/2026): mỗi trạng thái một cột, thứ tự cố định; trong cột giữ thứ tự máy chủ trả (mới nhất trước).
+// Báo giá chưa có phiên bản (hoặc trạng thái lạ) nằm ở cột Nháp. Chỉ để XEM — đổi trạng thái vẫn làm trong trang báo giá (gửi / chốt có kiểm riêng).
+export const KANBAN_STATES = ['DRAFT', 'SENT', 'EXPIRED', 'ACCEPTED', 'REJECTED'];
+export function groupQuotesByState(items) {
+  const cols = KANBAN_STATES.map((state) => ({ state, ...STATE_META[state], items: [] }));
+  for (const q of items || []) { const i = KANBAN_STATES.indexOf(q && q.latest ? q.latest.state : 'DRAFT'); cols[i < 0 ? 0 : i].items.push(q); }
+  return cols;
+}
 // Chỉ gửi tham số máy chủ nhận (tham số lạ => 400). Từ khoá dưới 2 ký tự không gửi. Không có lọc / sắp xếp theo giá vốn (mục 7.2).
 export function buildQuoteListQuery(f = {}) {
   const q = {};
@@ -202,3 +227,9 @@ export function printLayout(v, quoteCode = '') {
     codeLabel: (v.codeSnapshot || quoteCode) + (v.versionNo > 1 ? ' (v' + v.versionNo + ')' : ''),
   };
 }
+
+// Sự kiện nhập là GÕ / XOÁ từng ký tự (không phải dán, kéo thả, sửa nhiều ký tự)? Dựa vào inputType thật của trình duyệt (PR278-R1-BIZ-01, R2).
+export const isTypedInput = (e) => {
+  const t = e && e.nativeEvent ? e.nativeEvent.inputType : undefined;
+  return t === 'insertText' || t === 'deleteContentBackward' || t === 'deleteContentForward';
+};

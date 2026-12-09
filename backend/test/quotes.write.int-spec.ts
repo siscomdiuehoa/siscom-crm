@@ -4,7 +4,7 @@
 import type { INestApplication } from '@nestjs/common';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { as, leaks, makeApp, TestApp } from './helpers/test-app';
-import { assertTestConnection, createTestPrisma } from './helpers/test-db';
+import { assertTestConnection, caught, createTestPrisma } from './helpers/test-db';
 import { ensureFixtures, Fixtures, makeContact, makeCustomer, makeOpportunity, uniq } from './helpers/fixtures';
 
 const Q = '/api/v1/quotes';
@@ -16,9 +16,12 @@ const a = (who?: string, app: INestApplication = t.app) => as(app, who);
 const err = (r: { status: number; body: { error?: { code?: string } } }) => ({ s: r.status, code: r.body.error?.code });
 type Ref = { id: string; code: string };
 let cA: Ref; let cB: Ref; let o1: Ref; let o2: Ref; let o3: Ref; let oHold: Ref;
-let tpl = ''; let tplLine = ''; let tplOff = '';
+let tpl = ''; let tplLine = ''; let tplOff = ''; let tplPriced = '';
 const TAG = 'Q5W' + uniq().replace(/[^a-z0-9]/gi, '');
 const COLS = [{ key: 'dk', label: 'Đường kính', unit: 'mm' }];
+// Loại có cấu hình tính giá (mục 28). Số BỊA để kiểm — không phải giá thật.
+const COLS2 = [...COLS, { key: 'dai', label: 'Chiều dài', unit: 'm' }];
+const PRICING = { kind: 'DUCT_AREA', diameterKey: 'dk', lengthKey: 'dai', pi: '3.14', extraLengthM: '0.5', calcUsdPerM2: '4', exchangeRate: '20000', factor: '2', costUsdPerM2: '3', bulkCostUsdPerM2: '2.5', bulkThresholdUsd: '1000' };
 const create = (who: string, oppId: string, body: object) => a(who).post(O + '/' + oppId + '/quotes', body);
 const save = (who: string, id: string, no: number, body: object) => a(who).put(Q + '/' + id + '/versions/' + no, body);
 const ITEM = (quantity: string, unitPriceVnd: string, extra: Record<string, unknown> = {}) => ({ kind: 'ITEM', description: 'Hàng ' + quantity + '×' + unitPriceVnd, unit: 'cái', quantity, unitPriceVnd, ...extra });
@@ -60,6 +63,7 @@ beforeAll(async () => {
   oHold = await makeOpportunity(prisma, fx, { customerId: cA.id, ownerId: fx.empA, status: 'ON_HOLD' });
   tpl = (await prisma.quoteTemplate.create({ data: { code: 'zw-' + TAG.toLowerCase(), name: 'Ống gió ' + TAG, title: 'BẢNG BÁO GIÁ ỐNG GIÓ', intro: 'Kính gửi Quý khách', defaultTerms: 'Điều khoản thử', defaultValidDays: 20, defaultVat: 10, columns: COLS }, select: { id: true } })).id;
   tplLine = (await prisma.quoteTemplate.create({ data: { code: 'zw-line-' + TAG.toLowerCase(), name: 'VAT theo dòng ' + TAG, title: 'BÁO GIÁ', vatMode: 'LINE', defaultVat: 8 }, select: { id: true } })).id;
+  tplPriced = (await prisma.quoteTemplate.create({ data: { code: 'zw-gia-' + TAG.toLowerCase(), name: 'Ống gió vải có tính giá ' + TAG, title: 'BẢNG BÁO GIÁ ỐNG GIÓ VẢI', columns: COLS2, pricing: PRICING }, select: { id: true } })).id;
   tplOff = (await prisma.quoteTemplate.create({ data: { code: 'zw-off-' + TAG.toLowerCase(), name: 'Đã ngừng ' + TAG, title: 'X', isActive: false }, select: { id: true } })).id;
 });
 afterAll(async () => { await t.app.close(); await prisma.$disconnect(); });
@@ -298,5 +302,90 @@ describe('POST /quotes/:id/versions — tạo bản mới; DELETE nháp; DELETE 
     expect({ v1: v1!.itemName, v2: v2!.itemName }).toEqual({ v1: d.itemName, v2: 'Hạng mục đổi sau khi gửi' });
     expect(v2).toMatchObject({ client: { company: 'Khách của v1' }, terms: 'Điều khoản của v1', subtotalVnd: '2100' });
     expect(String(v2!.suggestedFileName)).toMatch(/HangMucDoiSauKhiGui/);
+  });
+});
+
+describe('Cấu hình tính giá trên báo giá (mục 28): chép từ loại, gộp ba ô ở bản nháp, chép sang bản mới, khoá sau khi gửi', () => {
+  const fieldsOf = (r: { body: { error?: { details?: Array<{ field: string }> } } }) => (r.body.error?.details ?? []).map((d) => d.field).sort();
+  it('lập báo giá: phiên bản 1 chép pricing của loại; loại không có cấu hình => null; sửa loại sau đó không đổi bản chép', async () => {
+    const d = await freshQuote('salesA', o1, tplPriced);
+    expect(latest(d).pricing).toEqual(PRICING);
+    expect(latest(await freshQuote()).pricing).toBeNull();
+    const row = await prisma.quoteTemplate.findUniqueOrThrow({ where: { id: tplPriced }, select: { version: true } });
+    expect((await a('crmAdmin').patch(Q + '/templates/' + tplPriced, { version: row.version, pricing: { ...PRICING, factor: '9' } })).status).toBe(200);
+    try {
+      expect(((await a('salesA').get(Q + '/' + d.id)).body.data as Detail).versions[0]!.pricing).toEqual(PRICING);
+    } finally {
+      await prisma.quoteTemplate.update({ where: { id: tplPriced }, data: { pricing: PRICING } });
+    }
+  });
+  it('lưu nháp: gộp factor / exchangeRate / calcUsdPerM2; không gửi => giữ nguyên; tám trường còn lại không đổi được; máy chủ KHÔNG tự tính đơn giá', async () => {
+    t.audit.entries.length = 0;
+    const d = await freshQuote('salesA', o1, tplPriced);
+    const line = ITEM('2', '123456', { extra: { dk: '400', dai: '10' } });
+    const r = await save('salesA', d.id, 1, { version: 1, vatPercent: 10, pricing: { factor: '2.5', exchangeRate: '21000' }, lines: [line] });
+    expect(r.status).toBe(200);
+    const v = latest(r.body.data as Detail);
+    expect(v.pricing).toEqual({ ...PRICING, factor: '2.5', exchangeRate: '21000' });
+    expect(v.lines[0]).toMatchObject({ unitPriceVnd: '123456', amountVnd: '246912' });   // đơn giá là giá trị người lập gửi
+    expect(t.audit.entries.filter((e) => e.action === 'quote.version.save').map((e) => e.changes)).toEqual([{ versionNo: 1, lineCount: 1, pricing: '(đã thay đổi)' }]);
+    expect(JSON.stringify(t.audit.entries)).not.toMatch(/21000|"2\.5"/);
+    const keep = await save('salesA', d.id, 1, { version: 2, vatPercent: 10, lines: [line] });
+    expect(latest(keep.body.data as Detail).pricing).toEqual({ ...PRICING, factor: '2.5', exchangeRate: '21000' });
+    const third = await save('salesA', d.id, 1, { version: 3, vatPercent: 10, pricing: { calcUsdPerM2: '4.25' }, lines: [line] });
+    expect(latest(third.body.data as Detail).pricing).toEqual({ ...PRICING, factor: '2.5', exchangeRate: '21000', calcUsdPerM2: '4.25' });
+  });
+  it('lưu nháp: khoá ngoài ba ô / khoá lạ / số sai dạng / bằng 0 / null / mảng => 400, KHÔNG lưu gì', async () => {
+    const d = await freshQuote('salesA', o1, tplPriced);
+    const bad: Array<[string, unknown, string[] | null]> = [
+      ['costUsdPerM2', { costUsdPerM2: '1' }, ['pricing.costUsdPerM2']], ['pi', { factor: '3', pi: '3' }, ['pricing.pi']], ['diameterKey', { diameterKey: 'dai' }, ['pricing.diameterKey']],
+      ['kind', { kind: 'DUCT_AREA' }, ['pricing.kind']], ['khoá lạ', { factor: '3', bimat: '1' }, ['pricing']], ['số JSON', { factor: 3 }, ['pricing.factor']],
+      ['5 chữ số thập phân', { exchangeRate: '1.00005' }, ['pricing.exchangeRate']], ['bằng 0', { calcUsdPerM2: '0' }, ['pricing.calcUsdPerM2']], ['null', null, null], ['mảng', [], null],
+    ];
+    for (const [why, pricing, fields] of bad) {
+      const r = await save('salesA', d.id, 1, { version: 1, vatPercent: 10, pricing, lines: [ITEM('1', '100')] });
+      expect({ why, s: r.status }).toEqual({ why, s: 400 });
+      if (fields) expect({ why, code: r.body.error?.code, fields: fieldsOf(r) }).toEqual({ why, code: 'VALIDATION_FAILED', fields });
+      expect(JSON.stringify(r.body)).not.toMatch(/bimat|1\.00005/);
+    }
+    const db = await prisma.quoteVersion.findFirstOrThrow({ where: { quoteId: d.id, versionNo: 1 }, select: { pricing: true, _count: { select: { lines: true } } } });
+    expect({ pricing: db.pricing, n: db._count.lines }).toEqual({ pricing: PRICING, n: 0 });
+    expect((await prisma.quote.findUniqueOrThrow({ where: { id: d.id }, select: { version: true } })).version).toBe(1);
+  });
+  it('phiên bản không có bản chép cấu hình mà thân yêu cầu có pricing => 400 (kể cả đối tượng rỗng)', async () => {
+    const d = await freshQuote();
+    const r = await save('salesA', d.id, 1, { version: 1, vatPercent: 10, pricing: { factor: '2' }, lines: [] });
+    expect({ ...err(r), fields: fieldsOf(r) }).toEqual({ s: 400, code: 'VALIDATION_FAILED', fields: ['pricing'] });
+    expect((await save('salesA', d.id, 1, { version: 1, vatPercent: 10, pricing: {}, lines: [] })).status).toBe(400);
+    expect((await save('salesA', d.id, 1, { version: 1, vatPercent: 10, lines: [] })).status).toBe(200);
+  });
+  it('tạo bản mới: chép pricing của PHIÊN BẢN NGUỒN (không lấy lại từ loại); phiên bản đã gửi bị khoá pricing ở tầng DB', async () => {
+    const d = await freshQuote('salesA', o1, tplPriced);
+    await save('salesA', d.id, 1, { version: 1, vatPercent: 10, pricing: { factor: '3' }, lines: [ITEM('1', '100')] });
+    await markSent(d.id, 1);
+    const r = await a('salesA').post(Q + '/' + d.id + '/versions', { version: 2 });
+    expect(r.status).toBe(201);
+    const nd = r.body.data as Detail;
+    expect(nd.versions.map((v) => [v.versionNo, v.status, (v.pricing as { factor: string }).factor])).toEqual([[1, 'SENT', '3'], [2, 'DRAFT', '3']]);
+    expect(latest(nd).pricing).toEqual({ ...PRICING, factor: '3' });
+    // Đã gửi: API từ chối sửa; ghi thẳng bằng SQL cũng bị trigger R-Q2a chặn (đổi giá trị lẫn đặt về NULL).
+    expect(err(await save('salesA', d.id, 1, { version: nd.version, vatPercent: 10, pricing: { factor: '4' }, lines: [ITEM('1', '100')] }))).toEqual({ s: 409, code: 'QUOTE_VERSION_LOCKED' });
+    const v1 = await prisma.quoteVersion.findFirstOrThrow({ where: { quoteId: d.id, versionNo: 1 }, select: { id: true } });
+    for (const e of [
+      await caught(prisma.$executeRaw`UPDATE quote_version SET pricing = jsonb_set(pricing, '{factor}', '"4"') WHERE id = ${v1.id}::uuid`),
+      await caught(prisma.$executeRaw`UPDATE quote_version SET pricing = NULL WHERE id = ${v1.id}::uuid`),
+    ]) expect(String((e as { message?: string }).message)).toMatch(/QUOTE_VERSION_LOCKED/);
+    expect((await prisma.quoteVersion.findUniqueOrThrow({ where: { id: v1.id }, select: { pricing: true } })).pricing).toEqual({ ...PRICING, factor: '3' });
+    // Bản nháp (v2) vẫn sửa được ba ô.
+    const ok = await save('salesA', d.id, 2, { version: nd.version, vatPercent: 10, pricing: { factor: '3.5' }, lines: [ITEM('1', '100')] });
+    expect((ok.body.data as Detail).versions.map((v) => (v.pricing as { factor: string }).factor)).toEqual(['3', '3.5']);
+  });
+  it('DB (CHECK ck_qv_pricing) chặn bản nháp nhận cấu hình sai ghi thẳng bằng SQL', async () => {
+    const d = await freshQuote('salesA', o1, tplPriced);
+    const v1 = await prisma.quoteVersion.findFirstOrThrow({ where: { quoteId: d.id, versionNo: 1 }, select: { id: true } });
+    for (const bad of [{ ...PRICING, la: '1' }, { ...PRICING, exchangeRate: '1.00005' }, { ...PRICING, diameterKey: 'khac' }]) {
+      const e = await caught(prisma.$executeRaw`UPDATE quote_version SET pricing = ${JSON.stringify(bad)}::jsonb WHERE id = ${v1.id}::uuid`);
+      expect(String((e as { message?: string }).message)).toMatch(/ck_qv_pricing|23514/);
+    }
   });
 });

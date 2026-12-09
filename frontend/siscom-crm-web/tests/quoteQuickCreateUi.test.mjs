@@ -5,7 +5,7 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import React from 'react';
-import { installDom, text, findAll, byTag, buttonByText, inputByLabel, click, type } from './helpers/miniDom.mjs';
+import { installDom, text, findAll, byTag, buttonByText, inputByLabel, click, type, typeAs } from './helpers/miniDom.mjs';
 
 const BASE = 'http://127.0.0.1:3000/api/v1';
 const ON = { VITE_CRM_API_ENABLED: 'true', VITE_CRM_API_BASE: BASE };
@@ -17,6 +17,11 @@ const META = { stages: [{ id: 's1', code: 'PROSPECTING', label: 'Tiếp cận', 
   types: [{ id: 't-supply', code: 'SUPPLY', label: 'Cung cấp thiết bị, vật tư', requiresProject: false }, { id: 't-install', code: 'INSTALLATION', label: 'Thi công', requiresProject: true }] };
 const tplOf = (id, code, name, over = {}) => ({ id, code, name, title: 'BẢNG BÁO GIÁ', intro: 'Kính gửi Quý khách', defaultTerms: 'Giá chưa gồm vận chuyển', defaultValidDays: 15, defaultVat: 8, vatMode: 'QUOTE', columns: [], isActive: true, sortOrder: 1, version: 1, ...over });
 const TPL = [tplOf('t-gio', 'ong-gio', 'Ống gió vải', { columns: [{ key: 'dk', label: 'Đường kính', unit: 'mm' }] }), tplOf('t-gas', 'gas', 'Gas lạnh')];
+// Loại có cấu hình tự tính giá (mục 28) — số GIẢ, chỉ để kiểm phép tính.
+const PCOLS = [{ key: 'dk', label: 'Đường kính', unit: 'mm' }, { key: 'dai', label: 'Chiều dài', unit: 'm' }];
+const PCFG = { kind: 'DUCT_AREA', diameterKey: 'dk', lengthKey: 'dai', pi: '3.14', extraLengthM: '0.5', calcUsdPerM2: '4', exchangeRate: '20000', factor: '2', costUsdPerM2: '3', bulkCostUsdPerM2: '2.5', bulkThresholdUsd: '1000' };
+TPL.push(tplOf('t-san', 'co-hang-san', 'Có hàng sẵn', { starter: { rows: 6, lines: [{ description: 'Phụ kiện mẫu', unit: 'm', unitPriceVnd: '12345', vatPercent: null }] } }));
+TPL.push(tplOf('t-tinh', 'ong-tinh-gia', 'Ống tự tính giá', { columns: PCOLS, pricing: PCFG }));
 const QID = '11111111-0000-4000-8000-000000000001';
 // Ngày theo giờ Việt Nam, cùng cách tính với trang (todayVN) — máy chủ thật cũng điền hôm nay và hôm nay + số ngày hiệu lực của loại.
 const plus = (ymd, n) => new Date(Date.parse(ymd + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
@@ -32,7 +37,7 @@ const opp = (n, over = {}) => ({ id: OID(n), code: 'CH-000' + n, title: 'Cơ h�
 const page = (items) => res(200, { data: { items, page: 1, pageSize: 20, total: items.length, totalPages: items.length ? 1 : 0 } });
 
 const server = ({ opps = [], quoteWrite = (n, oppId) => res(201, { data: created(oppId) }), saveWrite = () => res(200, { data: created(ONEW, { version: 2 }) }),
-  customerWrite = (body) => res(201, { data: { id: CNEW, code: 'KH-00099', name: body.name, phone: body.phone || null, owner: { id: ME, fullName: 'Tôi' }, tags: [], version: 1 } }), defaults = null,
+  tdefaults = {}, customerWrite = (body) => res(201, { data: { id: CNEW, code: 'KH-00099', name: body.name, phone: body.phone || null, owner: { id: ME, fullName: 'Tôi' }, tags: [], version: 1 } }), defaults = null,
   contactWrite = (body) => res(201, { data: { id: 'k-new', code: 'LH-9', fullName: body.fullName, phone: body.phone || null, email: null, isPrimary: true, version: 1 } }),
   oppWrite = (n, body) => res(201, { data: opp(7, { id: ONEW, code: 'CH-0077', title: body.title }) }) } = {}) => {
   const calls = [];
@@ -43,13 +48,14 @@ const server = ({ opps = [], quoteWrite = (n, oppId) => res(201, { data: created
     if (method === 'POST' && /^\/customers\/[^/]+\/contacts$/.test(p)) return contactWrite(body);
     if (method === 'POST' && p === '/opportunities') return oppWrite(calls.filter((c) => c.method === 'POST' && c.p === p).length, body);
     if (method === 'POST' && /^\/opportunities\/[^/]+\/quotes$/.test(p)) return quoteWrite(calls.filter((c) => c.method === 'POST' && c.p === p).length, p.split('/')[2]);
-    if (method === 'PUT' && /^\/quotes\/[^/]+\/versions\/1$/.test(p)) return saveWrite(calls.filter((c) => c.method === 'PUT').length);
+    if (method === 'PUT' && /^\/quotes\/[^/]+\/versions\/1$/.test(p)) return saveWrite(calls.filter((c) => c.method === 'PUT' && /versions/.test(c.p)).length, body);
     if (p === '/opportunities/meta') return res(200, { data: META });
     if (p === '/customers') return res(200, { data: { items: /moi|mới/i.test(u.searchParams.get('search') || '') ? [] : [{ id: CID, code: 'KH-1', name: 'Công ty A', shortName: 'Cty A', version: 1 }], page: 1, pageSize: 8, total: 1, totalPages: 1 } });
     if (p === '/customers/' + CID + '/opportunities') return page(opps);
     if (p === '/customers/' + CID) return res(200, { data: { id: CID, code: 'KH-1', name: 'Công ty A', shortName: 'Cty A', phone: '028 1111', email: 'cty@example.test', address: 'Số 1 Đường X', owner: { id: ME, fullName: 'Tôi' }, tags: [], version: 1 } });
     if (p === '/customers/' + CID + '/contacts') return res(200, { data: { items: [{ id: 'k1', code: 'LH-1', fullName: 'Chị Bình', phone: '0900000001', email: null, isPrimary: true, version: 1 }] } });
     if (p === '/quotes/my-defaults') return method === 'PUT' ? res(200, { data: { saved: true, ...body, updatedAt: null } }) : defaults ? res(200, { data: defaults }) : res(404, { error: { code: 'NOT_FOUND', message: 'x' } });
+    if (/^\/quotes\/my-template-defaults\/[^/]+$/.test(p)) { const id = p.split('/')[3]; return method === 'PUT' ? res(200, { data: { saved: true, templateId: id, ...body, updatedAt: null } }) : res(200, { data: tdefaults[id] ? { saved: true, templateId: id, updatedAt: null, ...tdefaults[id] } : { saved: false, templateId: id, intro: '', terms: '', paymentInfo: '', note: '', updatedAt: null } }); }
     if (p === '/quotes/templates') return res(200, { data: { items: TPL, canManage: false } });
     if (p === '/quotes') return page([]);
     return res(404, { error: { code: 'NOT_FOUND', message: 'x' } });
@@ -221,6 +227,27 @@ describe('Báo giá — trang "Tạo báo giá"', () => {
       await press(m.container, /^Lưu báo giá$/);
       const sv = f.writes().find((c) => /\/versions\/1$/.test(c.p)); assert.ok(sv, 'có lưu nội dung');
       assert.deepEqual(sv.body.lines.map((l) => [l.description, l.unit, l.quantity, l.unitPriceVnd]), [['Ống D300', 'm', '2', '100000'], ['Co 90', 'cái', '1', '50000']]);
+    } finally { await m.unmount(); }
+  });
+
+  it('loại báo giá có hàng mặc định (mục 32): bảng mở đúng số hàng của loại, hàng điền sẵn ở cuối; "Thêm dòng hàng" chèn lên trên nó; lưu gửi hàng điền sẵn khi đã nhập số lượng', async () => {
+    const f = server({ opps: [opp(1)] }); const m = await openPage(f);
+    try {
+      const rowInputs = () => findAll(m.container, (e) => e.tagName === 'INPUT' && /^Dòng \d+: Nội dung$/.test(e.attributes['aria-label'] || ''));
+      const cell = (label) => findAll(m.container, (e) => e.tagName === 'INPUT' && e.attributes['aria-label'] === label)[0];
+      const put = async (label, v) => { const el = cell(label); assert.ok(el, 'có ô ' + label); await doAct(() => type(el, v)); };
+      await pickField(m.container, /Loại báo giá/, /Có hàng sẵn/);
+      assert.equal(rowInputs().length, 6);
+      assert.match(text(m.container), /Dòng hàng \(0 \/ 300\)/, 'hàng điền sẵn chưa có số lượng => chưa tính là dòng đã nhập');
+      await press(m.container, /^Thêm dòng hàng$/);
+      assert.equal(rowInputs().length, 7);
+      await chooseCustomer(m.container); await fill(m.container, /Hạng mục/, 'Ống gió');
+      await put('Dòng 6: Nội dung', 'Ống D300'); await put('Dòng 6: ĐVT', 'm'); await put('Dòng 6: Số lượng', '2'); await put('Dòng 6: Đơn giá', '100000');
+      await put('Dòng 7: Số lượng', '3');
+      await pickField(m.container, /VAT cho cả báo giá/, /8/);
+      await press(m.container, /^Lưu báo giá$/);
+      const sv = f.writes().find((c) => /\/versions\/1$/.test(c.p)); assert.ok(sv, 'có lưu nội dung');
+      assert.deepEqual(sv.body.lines.map((l) => [l.description, l.unit, l.quantity, l.unitPriceVnd]), [['Ống D300', 'm', '2', '100000'], ['Phụ kiện mẫu', 'm', '3', '12345']]);
     } finally { await m.unmount(); }
   });
 
@@ -573,4 +600,132 @@ describe('Báo giá — trang "Tạo báo giá"', () => {
       const m2 = await openPage(f); try { await press(m2.container, /^Tôi đã kiểm tra, cho phép lưu lại$/); } finally { await m2.unmount(); }
     } finally { w.addEventListener = prevAdd; w.removeEventListener = prevRemove; }
   });
+
+describe('Tạo báo giá — khối câu chào / điều khoản: bố cục và ghi nhớ theo loại báo giá (mục 29)', () => {
+  const SAVED = { intro: 'Chào theo gas', terms: 'Điều khoản gas', paymentInfo: 'TK gas', note: 'Nội bộ gas' };
+  const four = (d) => [inputByLabel(d, /^Câu chào/).value, inputByLabel(d, /^Điều khoản/).value, inputByLabel(d, /^Thông tin tài khoản/).value, inputByLabel(d, /^Ghi chú nội bộ/).value];
+  it('bố cục: Điều khoản trước; Thông tin tài khoản và Ghi chú nội bộ cùng một hàng; Câu chào ở dưới cùng của khối; có ghi chú về việc ghi nhớ theo loại', async () => {
+    const f = server(); const m = await openPage(f);
+    try {
+      const d = m.container; await pickField(d, /Loại báo giá/, /Gas lạnh/);
+      const labels = byTag(d, 'label').map((l) => text(l));
+      const at = (re) => labels.findIndex((x) => re.test(x));
+      const order = [at(/^Điều khoản/), at(/^Thông tin tài khoản/), at(/^Ghi chú nội bộ/), at(/^Câu chào/), at(/^Báo giá bởi/)];
+      assert.ok(order.every((x) => x >= 0), 'đủ các ô');
+      assert.deepEqual(order, order.slice().sort((a, b) => a - b));
+      const row = findAll(d, (e) => e.attributes['data-row'] === 'payment-note')[0];
+      assert.ok(row, 'có hàng chung'); assert.deepEqual(byTag(row, 'label').map((l) => text(l)), ['Thông tin tài khoản', 'Ghi chú nội bộ (không in)']);
+      assert.match(text(d), /ghi nhớ riêng cho loại báo giá/);
+    } finally { await m.unmount(); }
+  });
+  it('chọn loại đã có mặc định của tôi => bốn ô tự điền theo loại đó; loại chưa có => lấy câu chào / điều khoản của loại', async () => {
+    const f = server({ tdefaults: { 't-gas': SAVED } }); const m = await openPage(f);
+    try {
+      const d = m.container;
+      await pickField(d, /Loại báo giá/, /Gas lạnh/);
+      assert.deepEqual(four(d), ['Chào theo gas', 'Điều khoản gas', 'TK gas', 'Nội bộ gas']);
+      await pickField(d, /Loại báo giá/, /Ống gió vải/);
+      assert.deepEqual(four(d), ['Kính gửi Quý khách', 'Giá chưa gồm vận chuyển', '', '']);
+      await pickField(d, /Loại báo giá/, /Gas lạnh/);
+      assert.deepEqual(four(d), ['Chào theo gas', 'Điều khoản gas', 'TK gas', 'Nội bộ gas'], 'đổi qua lại vẫn đúng theo từng loại');
+    } finally { await m.unmount(); }
+  });
+  it('sửa một ô trong khối rồi lưu báo giá => tự ghi nhớ cho ĐÚNG loại đó (bốn giá trị của báo giá vừa lưu); không sửa gì => không ghi', async () => {
+    const echo = (n, body) => res(200, { data: created(ONEW, { version: 2, versions: [{ ...created(ONEW).versions[0], intro: body.intro, terms: body.terms, paymentInfo: body.paymentInfo, note: body.note }] }) });
+    const f = server({ saveWrite: echo }); const m = await openPage(f);
+    try {
+      const d = m.container;
+      await chooseCustomer(d); await chooseType(d, /Cung cấp thiết bị/);
+      await pickField(d, /Loại báo giá/, /Gas lạnh/); await fill(d, /Hạng mục/, 'Nạp gas');
+      await fill(d, /^Điều khoản/, 'Bảo hành 6 tháng');
+      await press(d, /^Lưu báo giá$/);
+      const w = f.writes(); const last = w[w.length - 1];
+      assert.deepEqual([last.method, last.p], ['PUT', '/quotes/my-template-defaults/t-gas']);
+      assert.deepEqual(last.body, { intro: 'Kính gửi Quý khách', terms: 'Bảo hành 6 tháng', paymentInfo: 'STK 000111', note: '' });
+      assert.deepEqual(m.nav, ['/quotes/' + QID]);
+    } finally { await m.unmount(); }
+    const g = server({ saveWrite: echo }); const k = await openPage(g);
+    try {
+      const d = k.container;
+      await chooseCustomer(d); await chooseType(d, /Cung cấp thiết bị/);
+      await pickField(d, /Loại báo giá/, /Gas lạnh/); await fill(d, /Hạng mục/, 'Nạp gas'); await fill(d, /Khách hàng \/ Client/, 'Anh Cường');
+      await press(d, /^Lưu báo giá$/);
+      assert.equal(g.writes().filter((c) => /my-template-defaults/.test(c.p)).length, 0);
+    } finally { await k.unmount(); }
+  });
+});
+describe('Tạo báo giá — tự tính giá theo đường kính + chiều dài (mục 28)', () => {
+  const priced = (oppId) => created(oppId, { versions: [{ ...created(oppId).versions[0], columns: PCOLS, pricing: PCFG }] });
+  it('loại có cấu hình: hiện dải tham số; nhập đường kính + chiều dài là ra đơn giá và giá vốn; ô đơn giá của dòng ống không gõ tay được; đổi hệ số => tính lại; dòng khác vẫn nhập tay; lưu gửi tham số', async () => {
+    const f = server({ quoteWrite: (n, oppId) => res(201, { data: priced(oppId) }) }); const m = await openPage(f);
+    try {
+      const d = m.container; const val = (re) => lineInput(d, re).value;
+      await chooseCustomer(d); await chooseType(d, /Cung cấp thiết bị/);
+      await pickField(d, /Loại báo giá/, /Gas lạnh/);
+      assert.equal(inputByLabel(d, /^Hệ số/), null, 'loại không có cấu hình: không có dải tham số');
+      await pickField(d, /Loại báo giá/, /Ống tự tính giá/);
+      assert.deepEqual([inputByLabel(d, /^Hệ số/).value, inputByLabel(d, /^Tỷ giá/).value, inputByLabel(d, /^Giá tính/).value], ['2', '20.000', '4']);
+      assert.match(text(d), /Giá mua vào: 3 USD \/ m²/);
+      await fill(d, /Hạng mục/, 'Ống gió vải xưởng B');
+      await typeLine(d, /^Dòng 1: Nội dung$/, 'Ống D470'); await typeLine(d, /^Dòng 1: Đường kính$/, '470'); await typeLine(d, /^Dòng 1: Chiều dài$/, '5,4');
+      await typeLine(d, /^Dòng 1: ĐVT$/, 'ống'); await typeLine(d, /^Dòng 1: Số lượng$/, '22');
+      assert.deepEqual([val(/^Dòng 1: Đơn giá$/), val(/^Dòng 1: Giá vốn$/)], ['1.394.000', '522.433']);
+      await pickField(d, /VAT cho cả báo giá/, /VAT 8/);
+      assert.match(text(d), /30\.668\.000/, 'thành tiền = 22 × 1.394.000');
+      assert.match(text(d), /191,56 m²/, 'tổng diện tích');
+      await typeLine(d, /^Dòng 1: Đơn giá$/, '5');
+      assert.equal(val(/^Dòng 1: Đơn giá$/), '1.394.000', 'đơn giá dòng ống không sửa tay — đổi bằng hệ số');
+      await typeLine(d, /^Dòng 2: Nội dung$/, 'Vận chuyển'); await typeLine(d, /^Dòng 2: ĐVT$/, 'chuyến'); await typeLine(d, /^Dòng 2: Số lượng$/, '1'); await typeLine(d, /^Dòng 2: Đơn giá$/, '500000');
+      await fill(d, /^Hệ số/, '1,5');
+      assert.deepEqual([val(/^Dòng 1: Đơn giá$/), val(/^Dòng 2: Đơn giá$/)], ['1.045.000', '500.000']);
+      await fill(d, /^Hệ số/, '');
+      await press(d, /^Lưu báo giá$/);
+      assert.equal(f.writes().length, 0, 'tham số sai => không gửi gì');
+      assert.match(text(d), /Nhập số dương/);
+      await fill(d, /^Hệ số/, '1,5');
+      await press(d, /^Lưu báo giá$/);
+      const put = f.writes().find((c) => c.method === 'PUT');
+      assert.ok(put, 'có lưu bản nháp');
+      assert.deepEqual(put.body.pricing, { factor: '1.5', exchangeRate: '20000', calcUsdPerM2: '4' });
+      assert.deepEqual(put.body.lines.map((l) => [l.unitPriceVnd, l.costPriceVnd, l.extra || null]), [['1045000', '522433', { dk: '470', dai: '5,4' }], ['500000', null, null]]);
+    } finally { await m.unmount(); }
+  });
+  it('đơn lớn: tổng tiền mua vào vượt ngưỡng => báo "đơn lớn" và giá vốn theo giá mua của đơn lớn', async () => {
+    const f = server(); const m = await openPage(f);
+    try {
+      const d = m.container;
+      await chooseCustomer(d); await pickField(d, /Loại báo giá/, /Ống tự tính giá/);
+      await typeLine(d, /^Dòng 1: Đường kính$/, '470'); await typeLine(d, /^Dòng 1: Chiều dài$/, '5.4'); await typeLine(d, /^Dòng 1: Số lượng$/, '22');
+      assert.doesNotMatch(text(d), /Đơn lớn/);
+      await typeLine(d, /^Dòng 1: Số lượng$/, '40');
+      assert.match(text(d), /Đơn lớn/);
+      assert.equal(lineInput(d, /^Dòng 1: Giá vốn$/).value, '435.361');
+    } finally { await m.unmount(); }
+  });
+  it('PR278-R1-BIZ-01 (R2): gõ / xoá từng ký tự thì nhóm lại nghìn; dán đè ô đã có giá trị thì giữ nguyên chuỗi dán và báo lỗi — đơn giá, giá vốn, tỷ giá', async () => {
+    const f = server(); const m = await openPage(f);
+    try {
+      const d = m.container;
+      await chooseCustomer(d); await pickField(d, /Loại báo giá/, /Ống tự tính giá/);
+      const as = async (el, value, inputType) => { await doAct(() => typeAs(el, value, inputType)); };
+      const rate = () => inputByLabel(d, /^Tỷ giá/);
+      // Tỷ giá đang '20.000'
+      await as(rate(), '20.0005', 'insertText'); assert.equal(rate().value, '200.005', 'gõ thêm một chữ số => nhóm lại');
+      await as(rate(), '20.000', 'deleteContentBackward'); assert.equal(rate().value, '20.000', 'xoá một chữ số => nhóm lại');
+      await as(rate(), '25.0005', 'insertFromPaste'); assert.equal(rate().value, '25.0005', 'dán đè => giữ nguyên chuỗi dán');
+      await pickField(d, /Loại báo giá/, /Gas lạnh/);
+      const price = () => lineInput(d, /^Dòng 1: Đơn giá$/);
+      await as(price(), '1234', 'insertText'); assert.equal(price().value, '1.234');
+      await as(price(), '1.2345', 'insertText'); assert.equal(price().value, '12.345', 'gõ thêm => nhóm lại');
+      await as(price(), '12.34', 'deleteContentBackward'); assert.equal(price().value, '1.234', 'xoá bớt => nhóm lại');
+      await as(price(), '1.2345', 'insertFromPaste'); assert.equal(price().value, '1.2345', 'dán đè => giữ nguyên');
+      await as(price(), '12.34', 'insertFromPaste'); assert.equal(price().value, '12.34', 'dán đè (ngắn hơn) => giữ nguyên');
+      const cost = lineInput(d, /^Dòng 1: Giá vốn$/);
+      if (cost) {
+        await as(cost, '1234', 'insertText'); assert.equal(cost.value, '1.234');
+        await as(lineInput(d, /^Dòng 1: Giá vốn$/), '1.2345', 'insertFromPaste'); assert.equal(lineInput(d, /^Dòng 1: Giá vốn$/).value, '1.2345', 'giá vốn dán đè => giữ nguyên');
+      }
+    } finally { await m.unmount(); }
+  });
+});
 });

@@ -17,6 +17,8 @@ import { EMPTY_QUICK, NEW_OPPORTUNITY, clientPrefill, draftFromTemplate, eligibl
 export const mayQuickCreate = (ui) => { const s = scopeOfUi(ui)('quote.create'); return s === 'ALL' || s === 'OWN'; };
 const card = (ui) => ({ padding: ui.mobile ? 14 : 20, display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 });
 
+const NOTE_KEYS = ['intro', 'terms', 'paymentInfo', 'note'];
+const trimmed = (x) => String(x == null ? '' : x).trim();
 export function QuoteNewPage({ ui }) {
   const opps = ui.customerApi.opportunities; const quotes = ui.customerApi.quotes;
   const os = useCustomerApiState(opps);
@@ -85,6 +87,15 @@ export function QuoteNewPage({ ui }) {
     return Object.keys(o).length ? o : null;
   }, [ui.me, mine0]);
   const [prefill, setPrefill] = React.useState(null);
+  // Mục 29 (Owner 04/12/2026): câu chào, điều khoản, thông tin tài khoản, ghi chú nội bộ được ghi nhớ theo TỪNG loại báo giá của chính người dùng.
+  // Chọn loại => tải mặc định đã ghi nhớ (nếu có) và điền vào các ô còn nguyên; chưa có thì giữ câu chào / điều khoản của loại.
+  const [tdef, setTdef] = React.useState(null);
+  React.useEffect(() => {
+    let live = true; setTdef(null);
+    if (f.templateId && typeof quotes.myTemplateDefaults === 'function') quotes.myTemplateDefaults(f.templateId).then((r) => { if (live && r.ok && r.data && r.data.saved) setTdef({ id: f.templateId, data: r.data }); });
+    return () => { live = false; };
+  }, [quotes, f.templateId]);
+  const noteFill = React.useMemo(() => (tdef && tdef.id === f.templateId ? Object.fromEntries(NOTE_KEYS.map((k) => [k, tdef.data[k] || ''])) : null), [tdef, f.templateId]);
   React.useEffect(() => {
     if (newCust) { setPrefill(clientPrefill({ name: newCust.name }, null)); return undefined; }   // khách mới: tên vừa gõ ở ô tìm được mang sang ô Công ty
     if (!custId) { setPrefill((p) => (p ? clientPrefill(null, null) : p)); return undefined; }
@@ -142,6 +153,13 @@ export function QuoteNewPage({ ui }) {
           if (!d.ok) ui.toast({ tone: 'warning', title: 'Chưa ghi nhớ được thông tin người báo giá', message: 'Báo giá đã lưu. Lần sau các ô người báo giá vẫn hiện giá trị cũ.' });
         }
       }
+      // Mục 29: người dùng đã sửa câu chào / điều khoản / thông tin tài khoản / ghi chú nội bộ => ghi nhớ bốn giá trị của báo giá VỪA LƯU cho đúng loại này.
+      const base = noteFill || { intro: draft ? draft.intro : '', terms: draft ? draft.terms : '', paymentInfo: '', note: '' };
+      const v1 = (r.data.versions || [])[0];
+      if (v1 && f.templateId && typeof quotes.saveMyTemplateDefaults === 'function' && NOTE_KEYS.some((k) => trimmed(form[k]) !== trimmed(base[k]))) {
+        const d = await quotes.saveMyTemplateDefaults(f.templateId, Object.fromEntries(NOTE_KEYS.map((k) => [k, v1[k] || ''])));
+        if (!d.ok) ui.toast({ tone: 'warning', title: 'Chưa ghi nhớ được điều khoản cho loại báo giá này', message: 'Báo giá đã lưu. Lần sau các ô này vẫn hiện giá trị cũ.' });
+      }
       ui.toast({ tone: 'success', title: 'Đã tạo báo giá', message: r.data.code + (r.progress && r.progress.createdOpportunity ? ' · cơ hội ' + r.progress.createdOpportunity.code : '') + (r.progress && r.progress.createdCustomer ? ' · khách hàng mới ' + r.progress.createdCustomer.code : '') });
       finished.current = true; setUnfinishedSave(null);   // PR277-R2-BIZ-02: xong hẳn => không để lại dấu vết cho lần mở trang sau
       ui.navigate('/quotes/' + r.data.id);
@@ -156,7 +174,7 @@ export function QuoteNewPage({ ui }) {
     return { ...r, fieldErrors: fe };
   };
 
-  const allFill = React.useMemo(() => (quoterFill || prefill ? { ...(quoterFill || {}), ...(prefill || {}) } : null), [quoterFill, prefill]);
+  const allFill = React.useMemo(() => (quoterFill || prefill || noteFill ? { ...(quoterFill || {}), ...(prefill || {}), ...(noteFill || {}) } : null), [quoterFill, prefill, noteFill]);
   // Khách mới không cần qua ô tìm (Owner 04/12/2026): chưa chọn khách mà gõ thẳng vào ô Công ty => coi là khách mới (cần quyền thêm khách).
   // Người dùng vẫn quay lại ô tìm được bằng nút "Chọn khách có sẵn".
   const onHead = (k, val) => { if (k === 'clientCompany' && !cust && !newCust && mayNewCust && !started && String(val || '').trim()) { setNewCust({ name: String(val) }); clear('customerId'); } };
@@ -262,6 +280,7 @@ export function QuoteNewPage({ ui }) {
       {draft ? (
         <QuoteEditor ui={ui} q={null} v={draft} submit={submit} busy={running} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} linesTop={linesTop}
           minRows={ui.mobile ? 0 : SHEET_ROWS} onHead={onHead}
+          notesNote="Bốn ô trên được ghi nhớ riêng cho loại báo giá đang chọn: bạn sửa rồi lưu báo giá thì lần sau lập báo giá cùng loại sẽ tự điền lại như vậy."
           quoterNote="Tự điền theo tài khoản đang đăng nhập, sửa được. Chức vụ, điện thoại, email bạn sửa ở đây sẽ được ghi nhớ làm mặc định cho các báo giá sau."
           autoFillNote="Các ô dưới đây IN TRÊN tờ báo giá. Chọn khách có sẵn thì các ô tự điền — sửa được khi tờ báo giá cần ghi khác hồ sơ. Ngày báo giá mặc định là hôm nay, hiệu lực tự cộng theo loại báo giá — đều sửa được. Ô để trống ở khối người báo giá (cuối trang) sẽ được điền từ hồ sơ của bạn khi lưu." />
       ) : (

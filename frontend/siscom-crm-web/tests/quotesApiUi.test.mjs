@@ -215,21 +215,18 @@ describe('Báo giá Q7 — giao diện', () => {
     assert.match(text(m.container), /Đã lưu/);
     await m.unmount();
   });
-  it('Q7-R1-03: nháp chưa có dòng hàng => ô VAT để trống (không theo loại báo giá hiện tại, không gọi danh sách loại); phải chọn trước khi lưu dòng hàng', async () => {
+  it('Owner 07/12/2026: nháp chưa có dòng hàng => ô VAT mặc định 10 % (không theo loại báo giá hiện tại, không gọi danh sách loại); đổi được sang 8 %', async () => {
     const orig = TPL[0].defaultVat; TPL[0].defaultVat = 8;   // giả lập Quản trị CRM đã đổi loại sau khi lập nháp
     try {
       const f = server(); const m = await mount(f, viewEl);
       assert.equal(f.calls.filter((c) => c.p === '/quotes/templates').length, 0, 'không đọc loại báo giá hiện tại');
       const vatField = findAll(m.container, (e) => e.attributes.class === 'sg-field' && /VAT cho cả báo giá/.test(text(e)))[0];
       assert.ok(vatField, 'có ô VAT cho cả báo giá');
-      assert.doesNotMatch(text(vatField), /VAT (8|10) %/, 'ô VAT trống');
+      assert.match(text(vatField), /VAT 10 %/, 'ô VAT mặc định 10 %');
       await press(m.container, /Thêm dòng hàng/);
       await fillCell(m.container, 'Dòng 1: Nội dung', 'Ống gió vải D400');
       await fillCell(m.container, 'Dòng 1: Số lượng', '2');
       await fillCell(m.container, 'Dòng 1: Đơn giá', '100.000');
-      await press(m.container, /^Lưu nháp$/);
-      assert.equal(f.writes().length, 0, 'chưa chọn VAT => không gọi mạng');
-      assert.match(text(m.container), /Chọn mức VAT cho cả báo giá/);
       await pick(m.container, /VAT cho cả báo giá/, /VAT 8 %/);
       await press(m.container, /^Lưu nháp$/);
       const put = f.writes().find((c) => c.method === 'PUT');
@@ -269,6 +266,35 @@ describe('Báo giá Q7 — giao diện', () => {
     assert.equal(findAll(m.container, (e) => e.tagName === 'INPUT' && /^Dòng /.test(e.attributes['aria-label'] || '')).length, 0, 'chỉ xem: không có ô nhập');
     assert.ok(buttonByText(m.container, /Tạo bản mới/));
     assert.ok(t.includes('110'));
+    await m.unmount();
+  });
+  // Owner 05/12/2026: giá mua vào (cấu hình tính giá) được xem bởi Kinh doanh, Kế toán, Quản trị CRM — tức mọi người đọc được báo giá —
+  // kể cả khi không được xem giá vốn từng dòng (costVisible = false, ví dụ Kế toán).
+  const PRICING = { kind: 'DUCT_AREA', diameterKey: 'dk', lengthKey: 'dai', pi: '3', extraLengthM: '0', calcUsdPerM2: '4', exchangeRate: '20000', factor: '2', costUsdPerM2: '3', bulkCostUsdPerM2: '2', bulkThresholdUsd: '999999' };
+  const PCOLS = [{ key: 'dk', label: 'Đường kính', unit: 'mm' }, { key: 'dai', label: 'Chiều dài', unit: 'm' }];
+  const pline = line(1, 'ITEM', { extra: { dk: '1000', dai: '2' }, quantity: '3', unitPriceVnd: '100', vatPercent: 8, amountVnd: '300' });
+  it('xem báo giá có tính giá, không được xem giá vốn dòng (Kế toán): vẫn thấy tham số, tổng diện tích, giá mua vào, tiền mua vào; không có giá vốn / lãi gộp', async () => {
+    const f = server({ detail: DETAIL([version(1, 'SENT', { costVisible: false, margin: undefined, columns: PCOLS, pricing: PRICING, lines: [pline], subtotalVnd: '300', totalVnd: '324' })], { can: { export: true } }) });
+    const m = await mount(f, viewEl);
+    const t = text(m.container);
+    assert.ok(findAll(m.container, (e) => e.attributes['aria-label'] === 'Tham số tính giá').length === 1, 'có khối tham số tính giá');
+    assert.match(t, /Hệ số: 2/); assert.match(t, /Tỷ giá: 20\.000 đ \/ USD/); assert.match(t, /Giá tính: 4 USD \/ m²/);
+    assert.match(t, /Tổng diện tích: 18(,00)? m²/); assert.match(t, /Giá mua vào: 3 USD \/ m²/); assert.match(t, /Tiền mua vào \(giá thường\): 54(,00)? USD/);
+    assert.ok(!/Giá vốn|Lãi gộp/.test(t), 'giá vốn từng dòng vẫn ẩn');
+    await m.unmount();
+  });
+  it('xem báo giá không có cấu hình tính giá: không có khối tham số tính giá', async () => {
+    const f = server({ detail: DETAIL([version(1, 'SENT', { costVisible: false, margin: undefined, lines: [line(1, 'ITEM', { quantity: '1', unitPriceVnd: '100', vatPercent: 10, amountVnd: '100' })], subtotalVnd: '100', totalVnd: '110' })]) });
+    const m = await mount(f, viewEl);
+    assert.equal(findAll(m.container, (e) => e.attributes['aria-label'] === 'Tham số tính giá').length, 0);
+    assert.ok(!/Giá mua vào/.test(text(m.container)));
+    await m.unmount();
+  });
+  it('màn hình soạn có tính giá, người soạn không được xem giá vốn dòng: dải tham số vẫn hiện giá mua vào và tiền mua vào', async () => {
+    const f = server({ detail: DETAIL([version(1, 'DRAFT', { costVisible: false, margin: undefined, columns: PCOLS, pricing: PRICING, lines: [pline] })]) });
+    const m = await mount(f, viewEl);
+    const t = text(m.container);
+    assert.match(t, /Giá mua vào: 3 USD \/ m²/); assert.match(t, /Tiền mua vào \(giá thường\): 54(,00)? USD/);
     await m.unmount();
   });
   it('điện thoại: mỗi dòng một thẻ (không có bảng rộng)', async () => {
