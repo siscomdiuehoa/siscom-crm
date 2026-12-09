@@ -23,6 +23,8 @@ export interface MemRun {
   servedModels: string[];
   servedModelUnknown: boolean;
   costUncertain: boolean;
+  attempts: number;
+  attemptsExact: boolean;
   status: RunStatus;
   inputTokens: number;
   outputTokens: number;
@@ -142,6 +144,8 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
       servedModels: [],
       servedModelUnknown: false,
       costUncertain: false,
+      attempts: 0,
+      attemptsExact: false,
       status,
       inputTokens: 0,
       outputTokens: 0,
@@ -205,6 +209,8 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
       servedModels: [...input.servedModels],
       servedModelUnknown: input.servedModelUnknown,
       costUncertain: input.costUncertain,
+      attempts: input.attempts,
+      attemptsExact: input.attemptsExact,
       inputTokens: input.inputTokens,
       outputTokens: input.outputTokens,
       costMicroUsd: input.costMicroUsd,
@@ -223,9 +229,10 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
   async listRunning(): Promise<RunningRunView[]> {
     return [...this.runsById.values()].filter((r) => r.status === 'RUNNING').map((r) => ({ id: r.id, deadlineAt: r.deadlineAt, heartbeatAt: r.heartbeatAt }));
   }
-  async closeBySweeper(runId: string, status: 'TIMED_OUT' | 'ABANDONED', errorCode: string, at: Date): Promise<boolean> {
+  async closeBySweeper(runId: string, status: 'TIMED_OUT' | 'ABANDONED', errorCode: string, at: Date, staleBefore: Date): Promise<boolean> {
     const run = this.runsById.get(runId);
     if (!run || run.status !== 'RUNNING') return false;
+    if (status === 'TIMED_OUT' ? !(run.deadlineAt.getTime() < at.getTime()) : !(run.heartbeatAt.getTime() < staleBefore.getTime())) return false;
     Object.assign(run, { status, finishedAt: at, closedBy: 'SWEEPER', errorCode });
     this.auditLog.push({ action: 'ai.run.sweep', runId, reason: errorCode });
     return true;
