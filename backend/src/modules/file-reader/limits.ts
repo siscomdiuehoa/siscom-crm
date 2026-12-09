@@ -33,8 +33,9 @@ export const LIMITS = {
   maxCellTextChars: 2000,
   maxDocxBlocks: 20_000,
   maxHeaderScanRows: 30,
-  // Trang PDF có ít hơn chừng này ký tự nhìn thấy được coi là trang ảnh quét.
-  pdfScannedPageChars: 16,
+  // Trang PDF có chữ nhưng ít hơn chừng này ký tự nhìn thấy: vẫn giữ chữ, kèm cảnh báo "trang ít chữ"
+  // (có thể là trang ảnh quét có vài chữ chèn thêm). Trang KHÔNG có chữ nào mới là trang ảnh quét.
+  pdfSparsePageChars: 16,
 } as const;
 
 // Mã thoát của tiến trình con.

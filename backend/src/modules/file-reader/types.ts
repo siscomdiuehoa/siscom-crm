@@ -36,6 +36,8 @@ export type WarningCode =
   | 'CELLS_TRUNCATED'
   | 'MERGE_CLIPPED'
   | 'MERGE_OVERLAP'
+  | 'MERGE_FROM_HIDDEN'
+  | 'SHEET_TARGET_REJECTED'
   | 'FORMULA_WITHOUT_VALUE'
   | 'CELL_ERROR'
   | 'UNSUPPORTED_NUMBER_FORMAT'
@@ -45,6 +47,7 @@ export type WarningCode =
   | 'TRACKED_DELETIONS_SKIPPED'
   | 'NESTED_TABLE_FLATTENED'
   | 'SCANNED_PAGE'
+  | 'SPARSE_TEXT_PAGE'
   | 'PAGES_TRUNCATED'
   | 'TEXT_TRUNCATED';
 
@@ -71,7 +74,10 @@ export type CellFlag =
   | 'FORMULA_WITHOUT_VALUE'
   | 'ERROR'
   | 'UNSUPPORTED_NUMBER_FORMAT'
-  | 'MONEY_TEXT';
+  | 'MONEY_TEXT'
+  // Ô thuộc vùng gộp mà ô gốc nằm ở HÀNG ẨN hoặc CỘT ẨN: nội dung của ô này là nội dung ẩn dù hàng / cột của nó đang hiện.
+  // Cổng kiểm F-4 phải xử lý ô này như nội dung ẩn; không được chỉ nhìn row.hidden và column.hidden.
+  | 'MERGED_FROM_HIDDEN';
 
 export interface Cell {
   // Cột tính từ 0 trong khối.

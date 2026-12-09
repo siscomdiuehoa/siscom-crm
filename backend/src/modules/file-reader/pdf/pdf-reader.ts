@@ -169,11 +169,13 @@ export async function readPdf(buf: Buffer): Promise<ExtractBody> {
         kept.push(item);
       }
       const visible = kept.reduce((s, i) => s + (i.str ?? '').replace(/\s/g, '').length, 0);
-      if (visible < LIMITS.pdfScannedPageChars) {
-        // Trang gần như không có chữ: trang ảnh quét, bản đầu chưa đọc được (Phần A mục 4.1).
+      if (visible === 0) {
+        // Trang không có chữ nào: trang ảnh quét, bản đầu chưa đọc được (Phần A mục 4.1).
         warnings.add('SCANNED_PAGE', `page ${n}`);
         continue;
       }
+      // Trang ít chữ: chữ đã đọc được thì KHÔNG bỏ; chỉ báo để người dùng biết trang có thể còn phần ảnh chưa đọc.
+      if (visible < LIMITS.pdfSparsePageChars) warnings.add('SPARSE_TEXT_PAGE', `page ${n}`);
       blocks.push(...pageBlocks(toLines(kept), n));
       if (total >= LIMITS.maxPdfCharsTotal) break;
     }

@@ -162,6 +162,45 @@ describe('bộ đọc Excel', () => {
       expect(cellAt(t, 'B2')).toMatchObject({ text: 'a', mergedFrom: 'A1' });
       expect(cellAt(t, 'C3')).toBeUndefined();
     });
+
+    // PR282-R1-SEC-01: ô gộp không được đưa nội dung của hàng / cột ẩn sang hàng / cột hiện mà không có dấu vết.
+    it('ô gốc ở HÀNG ẩn, vùng gộp chờm xuống hàng hiện: ô nhận mang cờ nguồn ẩn', async () => {
+      const rows = [header, row(2, [str('A2', 'Ghi chú nội bộ'), num('D2', 7)], 'hidden="1"'), row(3, [num('D3', 9)])];
+      const x = await read(makeXlsx({ sheets: [one(rows, { merges: ['A2:B3'] })] }));
+      const t = tables(x)[0];
+      expect(t.rows.map((r) => [r.n, r.hidden ?? false])).toEqual([[1, false], [2, true], [3, false]]);
+      // Hàng 3 đang hiện nhưng A3, B3 lấy nội dung từ A2 ở hàng ẩn.
+      for (const ref of ['A3', 'B3']) expect(cellAt(t, ref)).toMatchObject({ text: 'Ghi chú nội bộ', mergedFrom: 'A2', flags: ['MERGED_FROM_HIDDEN'] });
+      // B2 nằm ngay trong hàng ẩn cũng mang cờ; ô gốc và các ô không thuộc vùng gộp thì không.
+      expect(cellAt(t, 'B2')?.flags).toEqual(['MERGED_FROM_HIDDEN']);
+      expect(cellAt(t, 'A2')?.flags).toBeUndefined();
+      expect(cellAt(t, 'D3')?.flags).toBeUndefined();
+      expect(x.warnings).toContainEqual({ code: 'MERGE_FROM_HIDDEN', where: 'Yêu cầu', count: 1 });
+    });
+
+    it('ô gốc ở CỘT ẩn, vùng gộp chờm sang cột hiện: ô nhận mang cờ nguồn ẩn, giữ cả cờ sẵn có của ô gốc', async () => {
+      const rows = [header, row(2, [num('A2', 1), str('B2', '12.000.000 VND'), num('D2', 2)])];
+      const x = await read(makeXlsx({ sheets: [one(rows, { cols: '<col min="2" max="2" hidden="1"/>', merges: ['B2:C2'] })] }));
+      const t = tables(x)[0];
+      expect(t.columns.map((c) => c.hidden ?? false)).toEqual([false, true, false, false, false]);
+      expect(cellAt(t, 'C2')).toMatchObject({ text: '12.000.000 VND', mergedFrom: 'B2', flags: ['MONEY_TEXT', 'MERGED_FROM_HIDDEN'] });
+      expect(cellAt(t, 'B2')?.flags).toEqual(['MONEY_TEXT']);
+      expect(codes(x)).toContain('MERGE_FROM_HIDDEN');
+    });
+
+    it('chiều ngược lại: ô gốc ở hàng / cột HIỆN, vùng gộp chờm vào hàng / cột ẩn thì không gắn cờ nguồn ẩn', async () => {
+      const rows = [header, row(2, [str('A2', 'Quạt'), str('D2', 'x')]), row(3, [num('E3', 1)], 'hidden="1"')];
+      const x = await read(makeXlsx({ sheets: [one(rows, { cols: '<col min="2" max="2" hidden="1"/>', merges: ['A2:B3'] })] }));
+      const t = tables(x)[0];
+      for (const ref of ['B2', 'A3', 'B3']) {
+        expect(cellAt(t, ref)).toMatchObject({ text: 'Quạt', mergedFrom: 'A2' });
+        expect(cellAt(t, ref)?.flags).toBeUndefined();
+      }
+      // Các ô đó vẫn được bảo vệ bằng cờ ẩn của chính hàng / cột chứa chúng.
+      expect(t.rows.find((r) => r.n === 3)?.hidden).toBe(true);
+      expect(t.columns[1].hidden).toBe(true);
+      expect(codes(x)).not.toContain('MERGE_FROM_HIDDEN');
+    });
   });
 
   describe('nội dung ẩn', () => {
@@ -304,6 +343,61 @@ describe('bộ đọc Excel', () => {
       const x = await read(makeZip([{ name: 'xl/workbook.xml', data: wb }, { name: 'xl/_rels/workbook.xml.rels', data: rels }, { name: 'docProps/core.xml', data: '<a/>' }]));
       expect(x.blocks).toHaveLength(0);
       expect(x.sheets?.every((s) => !s.read)).toBe(true);
+    });
+
+    // PR282-R1-SEC-03: quan hệ kiểu worksheet chỉ được trỏ tới một tệp .xml nằm trực tiếp trong xl/worksheets/.
+    const WS = '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>MARKER</t></is></c></row></sheetData></worksheet>';
+    const book = (targets: string[], extra: Array<{ name: string; data: string }>): Buffer => {
+      const rels =
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        targets.map((t, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="${t}"/>`).join('') +
+        '</Relationships>';
+      const wb =
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' +
+        targets.map((_, i) => `<sheet name="S${i + 1}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') +
+        '</sheets></workbook>';
+      return makeZip([{ name: 'xl/workbook.xml', data: wb }, { name: 'xl/_rels/workbook.xml.rels', data: rels }, ...extra]);
+    };
+
+    it.each([
+      ['tệp XML khác ngay trong xl/', 'other.xml', 'xl/other.xml'],
+      ['thư mục khác trong xl/', 'drawings/drawing1.xml', 'xl/drawings/drawing1.xml'],
+      ['thư mục con của xl/worksheets/', 'worksheets/sub/sheet1.xml', 'xl/worksheets/sub/sheet1.xml'],
+      ['tệp không phải .xml', 'worksheets/sheet1.bin', 'xl/worksheets/sheet1.bin'],
+      ['đường dẫn tuyệt đối ra ngoài xl/worksheets/', '/xl/comments1.xml', 'xl/comments1.xml'],
+    ])('trang tính trỏ tới %s không được mở dù nội dung có dạng trang tính', async (_label, target, name) => {
+      const zip = await openSafeZip(book([target], [{ name, data: WS }]));
+      const opened: string[] = [];
+      const spy = { ...zip, stream: (n: string, onChunk: (c: Buffer) => void) => (opened.push(n), zip.stream(n, onChunk)) };
+      const x = await readXlsx(spy);
+      zip.close();
+      expect(opened.sort()).toEqual(['xl/_rels/workbook.xml.rels', 'xl/workbook.xml']);
+      expect(x.blocks).toHaveLength(0);
+      expect(x.sheets).toEqual([{ name: 'S1', hidden: false, read: false }]);
+      expect(x.warnings).toContainEqual({ code: 'SHEET_TARGET_REJECTED', where: 'S1', count: 1 });
+      expect(JSON.stringify(x)).not.toContain('MARKER');
+    });
+
+    it('bảng kiểu và bảng chuỗi dùng chung không đọc được như trang tính', async () => {
+      const x = await read(book(['styles.xml', 'sharedStrings.xml'], []));
+      expect(x.blocks).toHaveLength(0);
+      expect(x.sheets?.map((s) => s.read)).toEqual([false, false]);
+      expect(x.warnings.filter((w) => w.code === 'SHEET_TARGET_REJECTED')).toHaveLength(2);
+    });
+
+    it('đích hợp lệ (tương đối hoặc tuyệt đối) vẫn đọc được; hai trang tính trỏ chung một tệp thì chỉ trang đầu được đọc', async () => {
+      const x = await read(book(['worksheets/a.xml', '/xl/worksheets/b.xml', 'worksheets/a.xml'], [{ name: 'xl/worksheets/a.xml', data: WS }, { name: 'xl/worksheets/b.xml', data: WS }]));
+      expect(x.sheets?.map((s) => s.read)).toEqual([true, true, false]);
+      expect(x.blocks).toHaveLength(2);
+      expect(x.warnings).toContainEqual({ code: 'SHEET_TARGET_REJECTED', where: 'S3', count: 1 });
+    });
+
+    it.each([
+      ['bảng kiểu', '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></styleSheet>'],
+      ['trang biểu đồ', '<chartsheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>'],
+      ['thẻ gốc lạ bọc ngoài worksheet', '<x><worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet></x>'],
+    ])('tệp ở đúng chỗ của trang tính nhưng thẻ gốc là %s: tệp hỏng, không cố đọc', async (_label, xml) => {
+      await failsWith(book(['worksheets/sheet1.xml'], [{ name: 'xl/worksheets/sheet1.xml', data: xml }]), 'FILE_CORRUPT');
     });
   });
 

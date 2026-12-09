@@ -42,7 +42,7 @@ export function distChild(): string | undefined {
 }
 
 // Tiến trình con giả cho các ca không dựng được bằng tệp: lặp vô hạn, in biến môi trường, xả đầu ra quá lớn.
-export function fakeChild(name: 'loop' | 'env' | 'flood' | 'garbage' | 'crash'): string {
+export function fakeChild(name: 'loop' | 'env' | 'flood' | 'garbage' | 'crash' | 'deepValid' | 'deepInvalid'): string {
   const bodies: Record<string, string> = {
     loop: 'process.stdin.resume(); for (;;) {}',
     // Windows tự cấp một số biến hệ thống cho mọi tiến trình dù cha truyền môi trường rỗng; trên Linux phải rỗng hẳn.
@@ -51,6 +51,9 @@ export function fakeChild(name: 'loop' | 'env' | 'flood' | 'garbage' | 'crash'):
     flood: 'process.stdin.resume(); const b = Buffer.alloc(1024 * 1024, 0x61); const w = () => { while (process.stdout.write(b)); process.stdout.once("drain", w); }; w();',
     garbage: 'process.stdin.resume(); process.stdin.on("end", () => process.stdout.write("{\\"ok\\":true,\\"body\\":{\\"version\\":99}}", () => process.exit(0)));',
     crash: 'process.stdin.resume(); process.stdin.on("end", () => process.exit(134));',
+    // Vỏ ngoài đúng dạng (version, kind, blocks, warnings); hai bản chỉ khác nhau ở MỘT cờ của một ô nằm sâu bên trong.
+    deepValid: "process.stdin.resume(); process.stdin.on(\"end\", () => process.stdout.write(\"{\\\"ok\\\":true,\\\"body\\\":{\\\"version\\\":1,\\\"kind\\\":\\\"xlsx\\\",\\\"warnings\\\":[],\\\"blocks\\\":[{\\\"id\\\":\\\"s1\\\",\\\"type\\\":\\\"table\\\",\\\"source\\\":{\\\"sheet\\\":\\\"S\\\"},\\\"columnCount\\\":1,\\\"headerRows\\\":[],\\\"columns\\\":[],\\\"rows\\\":[{\\\"n\\\":1,\\\"cells\\\":[{\\\"col\\\":0,\\\"text\\\":\\\"x\\\",\\\"rawType\\\":\\\"string\\\",\\\"flags\\\":[\\\"MONEY_TEXT\\\"]}]}]}]}}\", () => process.exit(0)));",
+    deepInvalid: "process.stdin.resume(); process.stdin.on(\"end\", () => process.stdout.write(\"{\\\"ok\\\":true,\\\"body\\\":{\\\"version\\\":1,\\\"kind\\\":\\\"xlsx\\\",\\\"warnings\\\":[],\\\"blocks\\\":[{\\\"id\\\":\\\"s1\\\",\\\"type\\\":\\\"table\\\",\\\"source\\\":{\\\"sheet\\\":\\\"S\\\"},\\\"columnCount\\\":1,\\\"headerRows\\\":[],\\\"columns\\\":[],\\\"rows\\\":[{\\\"n\\\":1,\\\"cells\\\":[{\\\"col\\\":0,\\\"text\\\":\\\"x\\\",\\\"rawType\\\":\\\"string\\\",\\\"flags\\\":[\\\"SAFE_TO_SEND\\\"]}]}]}]}}\", () => process.exit(0)));",
   };
   const dir = path.join(OUT, 'fake');
   fs.mkdirSync(dir, { recursive: true });

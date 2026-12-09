@@ -80,6 +80,24 @@ describe('tiến trình đọc tệp', () => {
       expect(new Set(many.extract.blocks.map((b) => b.source.page)).size).toBe(LIMITS.maxPdfPages);
     }, LONG);
 
+    it('PDF: trang ít chữ vẫn giữ nguyên chữ đã đọc được, phân biệt với trang không có chữ (PR282-R1-FE-01)', async () => {
+      const o = await real().read(makePdf([line(700, [[50, 'SL: 2 bo']]), [], line(700, [[50, 'OK']])]));
+      expect(o.ok).toBe(true);
+      if (!o.ok) return;
+      expect(o.extract.blocks.map((b) => [b.source.page, (b as TextBlock).text])).toEqual([
+        [1, 'SL: 2 bo'],
+        [3, 'OK'],
+      ]);
+      expect(o.extract.warnings).toEqual(
+        expect.arrayContaining([
+          { code: 'SPARSE_TEXT_PAGE', where: 'page 1', count: 1 },
+          { code: 'SCANNED_PAGE', where: 'page 2', count: 1 },
+          { code: 'SPARSE_TEXT_PAGE', where: 'page 3', count: 1 },
+        ]),
+      );
+      expect(o.extract.warnings.filter((w) => w.code === 'SCANNED_PAGE')).toHaveLength(1);
+    }, LONG);
+
     it('PDF đặt mật khẩu bị từ chối', async () => {
       expect(code(await real().read(makePdf([line(700, [[50, 'bi mat']])], { encrypt: true })))).toBe('PASSWORD_PROTECTED');
     });
@@ -190,6 +208,12 @@ describe('tiến trình đọc tệp', () => {
       expect(code(await new FileReaderRunner({ childPath: '/không/tồn/tại.js' }).read(goodXlsx))).toBe('READER_CRASHED');
     });
 
+    it('vỏ ngoài đúng dạng nhưng một ô bên trong mang cờ lạ: cha từ chối cả bản trích (PR282-R1-SEC-02)', async () => {
+      // Hai tiến trình con giả chỉ khác nhau một cờ của một ô: bản hợp lệ phải qua, bản có cờ lạ phải bị từ chối.
+      expect(code(await new FileReaderRunner({ childPath: fakeChild('deepValid') }).read(goodXlsx))).toBe('OK');
+      expect(code(await new FileReaderRunner({ childPath: fakeChild('deepInvalid') }).read(goodXlsx))).toBe('OUTPUT_INVALID');
+    });
+
     it('vượt trần bộ nhớ: tiến trình con tự thoát, cha trả MEMORY_LIMIT kèm số đo', async () => {
       const seen: RunDiagnostics[] = [];
       const runner = new FileReaderRunner({ childPath: child, rssCapMb: 8, onDiagnostics: (d) => seen.push(d) });
@@ -263,6 +287,40 @@ describe('tiến trình đọc tệp', () => {
       expect(code(await runner.read(goodXlsx, { signal: ac.signal }))).toBe('CANCELLED');
       expect(code(await first)).toBe('TIMEOUT');
       expect(runner.activeChildren).toBe(0);
+    });
+
+    // Tín hiệu giả: lần đọc thứ k trở đi của thuộc tính aborted mới trả true, và KHÔNG bao giờ bắn sự kiện abort.
+    // Nhờ vậy mỗi k rơi đúng vào một điểm kiểm trên đường chuyển tiếp: 2 = ngay sau khi nhận chỗ, 3 = ngay trước khi
+    // khởi chạy tiến trình con, 4 = ngay sau khi khởi chạy (sự kiện huỷ đã lỡ). Thiếu một điểm kiểm thì lượt đọc chạy tới TIMEOUT.
+    const abortsAtCheck = (k: number): AbortSignal => {
+      let reads = 0;
+      return {
+        get aborted() {
+          return ++reads >= k;
+        },
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      } as unknown as AbortSignal;
+    };
+
+    it.each([2, 3])('huỷ ở khoảng chuyển tiếp trước khi khởi chạy (điểm kiểm %p): không tạo tiến trình con, trả chỗ (PR282-R1-STATE-01)', async (k) => {
+      const seen: RunDiagnostics[] = [];
+      const runner = new FileReaderRunner({ childPath: child, maxConcurrent: 1, timeoutMs: 15_000, onDiagnostics: (d) => seen.push(d) });
+      expect(code(await runner.read(goodXlsx, { signal: abortsAtCheck(k) }))).toBe('CANCELLED');
+      expect(runner.activeChildren).toBe(0);
+      // Không có lượt nào chạy tới lúc tiến trình con thoát: exitCode luôn là null.
+      expect(seen.every((d) => d.code === 'CANCELLED' && d.exitCode === null && d.durationMs === 0)).toBe(true);
+      // Chỗ đã được trả lại: với trần 1 lượt đồng thời, lượt sau vẫn đọc được ngay.
+      expectGood(await runner.read(goodXlsx));
+    });
+
+    it('huỷ ngay sau khi khởi chạy mà sự kiện huỷ đã lỡ: tiến trình con bị buộc dừng, trả chỗ (PR282-R1-STATE-01)', async () => {
+      const runner = new FileReaderRunner({ childPath: fakeChild('loop'), maxConcurrent: 1, timeoutMs: 15_000 });
+      const started = Date.now();
+      expect(code(await runner.read(goodXlsx, { signal: abortsAtCheck(4) }))).toBe('CANCELLED');
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(runner.activeChildren).toBe(0);
+      expect(runner.queued).toBe(0);
     });
   });
 

@@ -70,9 +70,21 @@ async function readWorkbook(zip: SafeZip): Promise<{ sheets: SheetDecl[]; date19
   return { sheets, date1904 };
 }
 
-// Chỉ nhận đích nằm trong xl/, có kiểu "worksheet", không phải liên kết ngoài.
-async function readSheetTargets(zip: SafeZip): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
+// Đích được phép của một trang tính: ĐÚNG một tệp .xml nằm trực tiếp trong xl/worksheets/ (PR282-R1-SEC-03).
+// Mọi tệp XML khác trong xl/ (styles.xml, sharedStrings.xml, workbook.xml, comments, drawings, thư mục con...) đều bị từ chối,
+// kể cả khi quan hệ khai kiểu "worksheet". Hai trang tính không được trỏ chung một tệp.
+const SHEET_TARGET = /^xl\/worksheets\/[^/\\]+\.xml$/;
+
+interface SheetTargets {
+  paths: Map<string, string>;
+  rejected: Set<string>;
+}
+
+async function readSheetTargets(zip: SafeZip): Promise<SheetTargets> {
+  const paths = new Map<string, string>();
+  const rejected = new Set<string>();
+  const out = { paths, rejected };
+  const used = new Set<string>();
   if (!zip.has('xl/_rels/workbook.xml.rels')) return out;
   await parseZipXml(zip, 'xl/_rels/workbook.xml.rels', {
     open: (name, a) => {
@@ -80,8 +92,13 @@ async function readSheetTargets(zip: SafeZip): Promise<Map<string, string>> {
       if (!String(a.Type ?? '').endsWith('/worksheet')) return;
       const target = String(a.Target ?? '');
       const path = target.startsWith('/') ? target.slice(1) : `xl/${target}`;
-      if (path.includes('..') || !path.startsWith('xl/')) return;
-      out.set(String(a.Id ?? ''), path);
+      const id = String(a.Id ?? '');
+      if (path.includes('..') || !SHEET_TARGET.test(path) || used.has(path) || paths.has(id)) {
+        rejected.add(id);
+        return;
+      }
+      used.add(path);
+      paths.set(id, path);
     },
   });
   return out;
@@ -162,6 +179,7 @@ async function readSheet(zip: SafeZip, path: string, sheetName: string, ctx: She
   let cell: { ref?: string; row: number; col: number; t: string; s: number; v: string; hasV: boolean; f: boolean; drop: boolean } | null = null;
   let capture: 'v' | 't' | null = null;
   let phonetic = 0;
+  let rootSeen = false;
 
   const finish = (): void => {
     if (!cell || cell.drop) return;
@@ -229,6 +247,12 @@ async function readSheet(zip: SafeZip, path: string, sheetName: string, ctx: She
   await parseZipXml(zip, path, {
     open: (name, a) => {
       const n = local(name);
+      if (!rootSeen) {
+        // Tệp được khai là trang tính thì thẻ gốc phải là <worksheet>; XML loại khác là tệp sai, không cố đọc.
+        if (n !== 'worksheet') throw new ReadError('FILE_CORRUPT');
+        rootSeen = true;
+        return;
+      }
       if (n === 'row') {
         const r = Number(a.r);
         rowN = Number.isInteger(r) && r > 0 ? r : rowN + 1;
@@ -292,6 +316,10 @@ function spreadMerges(sheet: RawSheet, sheetName: string, ctx: SheetContext): vo
       continue;
     }
     const anchor = sheet.rows.get(p.row)?.get(p.col);
+    // Ô gốc nằm ở hàng ẩn / cột ẩn: mọi ô nhận nội dung từ nó đều mang cờ nguồn ẩn, kể cả khi hàng / cột của ô nhận đang hiện
+    // (PR282-R1-SEC-01). Bộ đọc không tự bỏ nội dung; cổng kiểm F-4 quyết định, nhưng không thể không biết.
+    const fromHidden = sheet.hiddenRows.has(p.row) || sheet.hiddenCols.has(p.col);
+    let flagged = 0;
     for (let r = p.row; r <= lastRow; r++) {
       for (let c = p.col; c <= lastCol; c++) {
         taken.add(key(r, c));
@@ -303,7 +331,12 @@ function spreadMerges(sheet: RawSheet, sheetName: string, ctx: SheetContext): vo
         ctx.budget.cells--;
         let row = sheet.rows.get(r);
         if (!row) sheet.rows.set(r, (row = new Map()));
-        row.set(c, { ...anchor, col: c, ref: `${columnLetter(c)}${r}`, mergedFrom: anchor.ref });
+        const copy: Cell = { ...anchor, col: c, ref: `${columnLetter(c)}${r}`, mergedFrom: anchor.ref };
+        if (fromHidden) {
+          copy.flags = [...(anchor.flags ?? []), 'MERGED_FROM_HIDDEN'];
+          if (flagged++ === 0) ctx.warnings.add('MERGE_FROM_HIDDEN', sheetName);
+        }
+        row.set(c, copy);
       }
     }
   }
@@ -327,13 +360,14 @@ export async function readXlsx(zip: SafeZip): Promise<ExtractBody> {
   for (let i = 0; i < sheets.length; i++) {
     const decl = sheets[i];
     const hidden = decl.state === 'hidden' || decl.state === 'veryHidden';
-    const path = targets.get(decl.rid);
+    const path = targets.paths.get(decl.rid);
     if (i >= LIMITS.maxSheets) {
       warnings.add('SHEETS_TRUNCATED');
       listed.push({ name: decl.name, hidden, read: false });
       continue;
     }
     if (!path || !zip.has(path)) {
+      if (targets.rejected.has(decl.rid)) warnings.add('SHEET_TARGET_REJECTED', decl.name);
       listed.push({ name: decl.name, hidden, read: false });
       continue;
     }

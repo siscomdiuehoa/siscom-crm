@@ -3,8 +3,8 @@ import type { ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { CHILD_EXIT, LIMITS } from './limits';
-import { EXTRACT_VERSION } from './types';
-import type { Extract, ReadErrorCode, ReadOutcome } from './types';
+import type { ReadErrorCode, ReadOutcome } from './types';
+import { isExtractBody } from './validate-extract';
 
 // Tiến trình cha của bộ đọc tệp (mục C.2.1, C.2.2 của tài liệu thiết kế).
 // Mỗi lượt đọc = một tiến trình con riêng, khởi chạy bằng lệnh và tham số cố định, không qua shell,
@@ -38,12 +38,6 @@ const ERROR_CODES: ReadonlySet<string> = new Set<ReadErrorCode>([
   'XML_NOT_ALLOWED', 'CONTENT_TOO_LARGE', 'MEMORY_LIMIT', 'TIMEOUT', 'OUTPUT_TOO_LARGE', 'OUTPUT_INVALID',
   'READER_CRASHED', 'BUSY', 'CANCELLED',
 ]);
-
-function isExtractBody(v: unknown): v is Omit<Extract, 'sha256'> {
-  if (typeof v !== 'object' || v === null) return false;
-  const o = v as Record<string, unknown>;
-  return o.version === EXTRACT_VERSION && ['xlsx', 'docx', 'pdf'].includes(o.kind as string) && Array.isArray(o.blocks) && Array.isArray(o.warnings);
-}
 
 type Slot = 'ok' | 'BUSY' | 'CANCELLED';
 
@@ -83,6 +77,8 @@ export class FileReaderRunner {
     const slot = await this.acquire(opts.signal);
     if (slot !== 'ok') return { ok: false, code: slot };
     try {
+      // Yêu cầu có thể bị huỷ đúng lúc được nhận chỗ (giữa lúc chờ và lúc chạy): không khởi chạy tiến trình con nữa.
+      if (opts.signal?.aborted) return { ok: false, code: 'CANCELLED' };
       return await this.runChild(buf, opts.signal);
     } finally {
       this.release();
@@ -123,6 +119,11 @@ export class FileReaderRunner {
     return new Promise<ReadOutcome>((resolve) => {
       const started = Date.now();
       const o = this.opts;
+      // Kiểm lần cuối ngay trước khi khởi chạy: đã huỷ thì không tạo tiến trình.
+      if (signal?.aborted) {
+        o.onDiagnostics?.({ code: 'CANCELLED', exitCode: null, durationMs: 0 });
+        return resolve({ ok: false, code: 'CANCELLED' });
+      }
       let child: ChildProcess;
       try {
         child = spawn(process.execPath, [`--max-old-space-size=${o.heapCapMb}`, o.childPath, String(o.rssCapMb)], {
@@ -150,6 +151,8 @@ export class FileReaderRunner {
       const timer = setTimeout(() => kill('TIMEOUT'), o.timeoutMs);
       const onAbort = (): void => kill('CANCELLED');
       signal?.addEventListener('abort', onAbort, { once: true });
+      // Sự kiện huỷ đã bắn trước khi kịp gắn bộ nghe thì bộ nghe không bao giờ chạy: tự kiểm và buộc dừng ngay.
+      if (signal?.aborted) kill('CANCELLED');
 
       const settle = (exitCode: number | null): void => {
         if (settled) return;

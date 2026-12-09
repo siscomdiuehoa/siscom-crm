@@ -80,6 +80,66 @@ describe('chữ hiển thị của ô số Excel', () => {
     expect(out.text).toBe('');
   });
 
+  // PR282-R1-BIZ-01: có ký tự y m d h s nhưng cú pháp ngoài tập hỗ trợ thì KHÔNG dựng ngày.
+  it.each([
+    [12, '0.0 d'],
+    [12, '# m'],
+    [5, '0 h'],
+    [46363, 'dd/mm/yyyy 0'],
+    [46363, 'dd/mm/yyyy e'],
+    [46363, 'ddddd'],
+    [46363, 'yyyyy-mm-dd'],
+    [46363, 'mmmmmm'],
+    [0.5, 'hhh:mm'],
+    [0.5, 'h:mm:sss'],
+    [0.5, 'h:mm:ss.00'],
+    [0.5, 'mmss.0'],
+    [46363, '[>100]dd/mm/yyyy'],
+    [1.5, '[mm]:ss'],
+    [46363, 'dd/mm/yyyy [unclosed'],
+    [46363, 'bbbb-mm-dd'],
+    [46363, 'gggee.mm.dd'],
+  ])('mã ngày giờ ngoài tập hỗ trợ: %p với %p giữ giá trị gốc, để trống kèm cờ, không dựng ngày', (value, format) => {
+    const out = formatNumber(value, format);
+    expect(out).toMatchObject({ supported: false, text: '' });
+    expect(out.iso).toBeUndefined();
+  });
+
+  it.each([
+    [46363, 'yyyy"年"m"月"d"日"', '2026-12-07'],
+    [46363, '[Red]dd/mm/yyyy', '2026-12-07'],
+    [46363, 'dddd, d mmmm yyyy', '2026-12-07'],
+    [46363, 'dd\\.mm\\.yyyy', '2026-12-07'],
+    [46363.5, 'd/m/yy h:mm A/P', '2026-12-07 12:00'],
+  ])('mã ngày giờ thuộc tập hỗ trợ vẫn dựng được: %p với %p hiện %p', (value, format, expected) => {
+    expect(formatNumber(value, format)).toMatchObject({ supported: true, kind: 'date', text: expected, iso: expected });
+  });
+
+  // PR282-R1-BIZ-02: làm tròn nửa lên trên chuỗi thập phân, như Excel hiện; Math.round(v * 10^n) sai ở các ca này.
+  it.each([
+    [1.005, '0.00', '1.01'],
+    [10.075, '0.00', '10.08'],
+    [2.675, '0.00', '2.68'],
+    [8.345, '0.00', '8.35'],
+    [1.45, '0.0', '1.5'],
+    [0.285, '0%', '29%'],
+    [0.145, '0%', '15%'],
+    [1.005, '#,##0.00', '1.01'],
+    [1234.565, '#,##0.00', '1,234.57'],
+    [-1.005, '0.00', '-1.01'],
+    [-10.075, '0.00', '-10.08'],
+    [0.5, '0', '1'],
+    [2.5, '0', '3'],
+    [999.995, '0.00', '1000.00'],
+    [0.1 + 0.2, '0.0000000000', '0.3000000000'],
+    [1e21, '0', '1000000000000000000000'],
+    [1.5e-7, '0.000000', '0.000000'],
+    [5e-7, '0.000000', '0.000001'],
+    [123456789.125, '0.00', '123456789.13'],
+  ])('làm tròn ở ranh giới .5: %p với %p hiện %p', (value, format, expected) => {
+    expect(formatNumber(value, format)).toMatchObject({ supported: true, text: expected });
+  });
+
   it('không ném lỗi với mã định dạng rác', () => {
     for (const fmt of ['"', '[', '\\', '_', '*', ';;;;;;', '[$', 'E+', '/', '0/', '%%%', '\u0000']) {
       expect(() => formatNumber(1.5, fmt)).not.toThrow();

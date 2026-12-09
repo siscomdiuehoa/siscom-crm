@@ -112,9 +112,21 @@ function tokenize(section: string): Tok[] | null {
   return toks;
 }
 
+interface DateParts {
+  date: boolean;
+  time: boolean;
+  seconds: boolean;
+}
+
+// Độ dài tối đa của một cụm ký tự liền nhau trong mã ngày giờ thuộc tập hỗ trợ. \u0001 thay cho AM/PM, A/P.
+const DATE_RUN_MAX: Record<string, number> = { y: 4, m: 5, d: 4, h: 2, s: 2, '\u0001': 1, ' ': 99, '/': 99, '-': 99, ':': 99, ',': 99, '.': 99 };
+
 // Mã định dạng là ngày / giờ khi có ký tự y m d h s nằm ngoài ngoặc kép, ngoặc vuông và ký tự thoát.
-function dateParts(section: string): { date: boolean; time: boolean; seconds: boolean } | null {
+// Trả null: không phải mã ngày giờ. Trả 'unsupported': có ký tự ngày giờ nhưng cú pháp ngoài tập hỗ trợ
+// (lẫn chữ số giữ chỗ, chữ cái khác, cụm quá dài, giây lẻ, thời lượng, điều kiện...) => không dựng ngày, không đoán (PR282-R1-BIZ-01).
+function dateParts(section: string): DateParts | 'unsupported' | null {
   let bare = '';
+  let odd = false;
   for (let i = 0; i < section.length; i++) {
     const c = section[i];
     if (c === '"') {
@@ -123,22 +135,28 @@ function dateParts(section: string): { date: boolean; time: boolean; seconds: bo
     } else if (c === '[') {
       const j = section.indexOf(']', i + 1);
       const inner = section.slice(i + 1, j < 0 ? section.length : j);
-      if (/^(h+|m+|s+)$/i.test(inner)) return { date: false, time: false, seconds: false }; // thời lượng
+      // Chỉ nhận mã vùng miền [$-409] và mã màu; thời lượng [h], điều kiện [>100] và ngoặc chưa đóng là ngoài tập hỗ trợ.
+      if (j < 0 || !(inner.startsWith('$') || COLOR.test(inner))) odd = true;
       i = j < 0 ? section.length : j;
     } else if (c === '\\' || c === '_' || c === '*') i++;
     else bare += c;
   }
   if (/general/i.test(bare)) return null;
-  const s = bare.replace(/AM\/PM|A\/P/gi, 'h').toLowerCase();
-  if (!/[ymdhs]/.test(s)) return null;
-  const time = /[hs]/.test(s);
+  const s = bare.replace(/AM\/PM|A\/P/gi, '\u0001').toLowerCase();
+  if (!/[ymdhs\u0001]/.test(s)) return null;
+  if (odd) return 'unsupported';
+  for (const run of s.match(/(.)\1*/gsu) ?? []) {
+    const max = DATE_RUN_MAX[run[0]];
+    if (max === undefined || run.length > max) return 'unsupported';
+  }
+  const time = /[hs\u0001]/.test(s);
   const date = /[yd]/.test(s) || (!time && /m/.test(s));
   return { date, time, seconds: /s/.test(s) };
 }
 
 const pad2 = (n: number): string => (n < 10 ? '0' : '') + n;
 
-function formatDate(serial: number, parts: { date: boolean; time: boolean; seconds: boolean }, date1904: boolean): FormattedNumber {
+function formatDate(serial: number, parts: DateParts, date1904: boolean): FormattedNumber {
   if (!parts.date && !parts.time) return { ...UNSUPPORTED, kind: 'date' };
   if (!Number.isFinite(serial) || serial < 0 || serial > 2958465.99999) return { ...UNSUPPORTED, kind: 'date' };
   let days = Math.floor(serial);
@@ -165,10 +183,34 @@ function formatGeneral(value: number): string | null {
   return short.length <= 11 && !/e/i.test(short) ? short : null;
 }
 
-const roundTo = (v: number, decimals: number): string => {
-  const f = 10 ** decimals;
-  return (Math.round(v * f) / f).toFixed(decimals);
-};
+// Số không âm viết ra dạng thập phân thường (không có mũ) với 15 chữ số có nghĩa, đúng độ chính xác mà Excel dùng để hiển thị.
+function plainDecimal(v: number): string | null {
+  const s = String(Number(v.toPrecision(15)));
+  if (!/e/i.test(s)) return /^\d+(\.\d+)?$/.test(s) ? s : null;
+  const m = /^(\d)(?:\.(\d+))?e([+-])(\d+)$/i.exec(s);
+  if (!m) return null;
+  const digits = m[1] + (m[2] ?? '');
+  const exp = Number(m[4]) * (m[3] === '-' ? -1 : 1);
+  if (exp > 40 || exp < -40) return null;
+  if (exp < 0) return `0.${'0'.repeat(-exp - 1)}${digits}`;
+  const intLen = exp + 1;
+  return digits.length <= intLen ? digits + '0'.repeat(intLen - digits.length) : `${digits.slice(0, intLen)}.${digits.slice(intLen)}`;
+}
+
+// Làm tròn nửa lên TRÊN CHUỖI THẬP PHÂN, không nhân số dấu phẩy động (PR282-R1-BIZ-02):
+// Math.round(1.005 * 100) cho 100 vì 1.005 * 100 = 100.49999999999999; Excel hiện 1.01.
+// Trả null khi không viết được số ra dạng thập phân một cách chắc chắn: nơi gọi coi là mã ngoài tập hỗ trợ.
+function roundTo(v: number, decimals: number): string | null {
+  if (!Number.isFinite(v) || v < 0) return null;
+  const plain = plainDecimal(v);
+  if (plain === null) return null;
+  const [ip, fp = ''] = plain.split('.');
+  if (fp.length <= decimals) return decimals > 0 ? `${ip}.${fp.padEnd(decimals, '0')}` : ip;
+  let n = BigInt(ip + fp.slice(0, decimals));
+  if (fp.charCodeAt(decimals) >= 53) n += 1n;
+  const s = n.toString().padStart(decimals + 1, '0');
+  return decimals > 0 ? `${s.slice(0, -decimals)}.${s.slice(-decimals)}` : s;
+}
 
 function group(digits: string): string {
   return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -251,7 +293,9 @@ function renderNumber(value: number, toks: Tok[]): string | null {
 
   const pct = toks.filter((t) => t.t === 'pct').length;
   const scaled = (value * 100 ** pct) / 1000 ** scale;
-  const [ip, dp = ''] = roundTo(scaled, decHolders.length).split('.');
+  const rounded = roundTo(scaled, decHolders.length);
+  if (rounded === null) return null;
+  const [ip, dp = ''] = rounded.split('.');
   const intText = fitInteger(ip === '0' ? '' : ip, intHolders, grouped);
   const decText = dot < 0 ? '' : '.' + fitDecimals(dp, decHolders);
   return before + intText + decText + litText(after);
@@ -309,6 +353,7 @@ export function formatNumber(value: number, format: string | undefined, date1904
   const sections = splitSections(fmt);
   if (sections.length > 4) return UNSUPPORTED;
   const dp = dateParts(sections[0]);
+  if (dp === 'unsupported') return UNSUPPORTED;
   if (dp) return formatDate(value, dp, date1904);
 
   let index = 0;
