@@ -1215,6 +1215,10 @@ model AiRun {
   costMicroUsd           BigInt      @default(0) @map("cost_micro_usd")
   costUncertain          Boolean     @default(false) @map("cost_uncertain")
   attempts               Int         @default(0)
+  // R1-5b-1 (20261210000000_ai_run_served_model): model THUC TE nha cung cap bao ve
+  servedModels           String[]    @default([]) @map("served_models")
+  servedModelUnknown     Boolean     @default(false) @map("served_model_unknown")
+  attemptsExact          Boolean     @default(false) @map("attempts_exact")
   reservedCostMicroUsd   BigInt      @map("reserved_cost_micro_usd")
   deadlineAt             DateTime    @map("deadline_at") @db.Timestamptz(3)
   heartbeatAt            DateTime    @default(now()) @map("heartbeat_at") @db.Timestamptz(3)
@@ -1255,6 +1259,8 @@ model AiToolCall {
   permissionCode String?  @map("permission_code") @db.VarChar(80)
   scope          String?  @db.VarChar(12)
   allowed        Boolean
+  // R1-5b-1: OK | DENIED | BAD_ARGS | ERROR | TIMEOUT | WITHHELD (CHECK trong migration)
+  outcome        String   @db.VarChar(12)
   argsRedacted   Json     @default("{}") @map("args_redacted")
   dataClasses    String[] @default([]) @map("data_classes")
   sourceRefs     Json     @default("[]") @map("source_refs")
