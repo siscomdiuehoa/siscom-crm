@@ -61,6 +61,15 @@ export const BIZ: Record<string, Partial<Record<Exclude<BootstrapRoleCode, 'sysa
   'quote.export':              { admin: 'ALL', sale: 'OWN', accountant: 'ALL' },
   'quote.template':            { admin: 'ALL' },
   'quote.cost':                { admin: 'ALL' },
+  // AI R1-2 — ma trận docs/SISCOM_AI_R1_DB_PLAN.md mục 5.1: 6 mã, 12 dòng (crm_admin 6, sales 3, technician 1, accountant 2; admin/sysadmin 0).
+  // Có mã chưa đủ để AI chạy: Agent còn TẮT, chưa có model và hạn mức GLOBAL. DB đã bootstrap: docs/AI_R1_PERMISSIONS.sql.txt (2 người);
+  // unit test ai-permissions.spec.ts giữ các nguồn khớp nhau.
+  'ai.sales.use':              { admin: 'ALL', sale: 'ALL' },
+  'ai.knowledge.use':          { admin: 'ALL', sale: 'ALL', technician: 'ALL', accountant: 'ALL' },
+  'ai.agent.manage':           { admin: 'ALL' },
+  'ai.approval.decide':        { admin: 'ALL', sale: 'OWN' },
+  'ai.audit.read':             { admin: 'ALL' },
+  'ai.usage.read':             { admin: 'ALL', accountant: 'ALL' },
 };
 // Quyền hệ thống của M1: sysadmin (mã vai trò `admin`) = nhóm REQUEST; crm_admin = APPROVE (access.approve) + đọc.
 const SYS_ADMIN = ['employee.read', 'employee.manage', 'role.read', 'role.manage', 'auth.credential.manage', 'auth.reset.request', 'access.request', 'audit.read'];

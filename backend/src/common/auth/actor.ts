@@ -16,13 +16,18 @@ export type Permission =
   | 'quote.read' | 'quote.create' | 'quote.update' | 'quote.send' | 'quote.decide' | 'quote.delete' | 'quote.export' | 'quote.template' | 'quote.cost'
   // P1 (docs/P1_ACCOUNT_ADMIN_DESIGN.md §6.1): quyền DUYỆT của Quản trị CRM — gác trang và API quản lý tài khoản. Mã quản trị khác
   // (access.request, role.manage, employee.manage…) KHÔNG đưa vào ứng dụng: chỉ tài khoản hệ thống giữ, không ai thao tác qua giao diện.
-  | 'access.approve';
+  | 'access.approve'
+  // AI R1-2 (docs/SISCOM_AI_R1_DB_PLAN.md mục 5.1): MỖI mã cấp riêng. use = được trò chuyện với Agent; agent.manage = cấu hình Agent / model / hạn mức;
+  // approval.decide = duyệt đề xuất của AI; audit.read = xem nhật ký AI đầy đủ; usage.read = xem số liệu dùng / chi phí (không nội dung).
+  | 'ai.sales.use' | 'ai.knowledge.use' | 'ai.agent.manage' | 'ai.approval.decide' | 'ai.audit.read' | 'ai.usage.read';
 // B3 A4: 9 mã quyền hoạt động (dùng cho kiểm nhất quán KNOWN / ALL_PERMS / BIZ / script cấp quyền 2 người).
 export const ACTIVITY_PERMISSIONS: readonly Permission[] = ['activity.read', 'activity.create', 'activity.create_tech', 'activity.update', 'activity.update_own', 'activity.assign', 'activity.delete', 'activity.assign_external', 'activity.transfer_request'];
 // Sales S5: 10 mã quyền cơ hội (kiểm nhất quán Permission / KNOWN / BIZ / script cấp quyền 2 người). opportunity.export KHÔNG tồn tại ở đợt này (§5.2).
 export const OPPORTUNITY_PERMISSIONS: readonly Permission[] = ['opportunity.read', 'opportunity.read_assigned', 'opportunity.create', 'opportunity.update', 'opportunity.move_stage', 'opportunity.close', 'opportunity.assign', 'opportunity.reopen', 'opportunity.delete', 'opportunity.restore'];
 // Báo giá Q3: 9 mã quyền báo giá (kiểm nhất quán Permission / KNOWN / BIZ / script cấp quyền 2 người). Không có mã duyệt (QB1).
 export const QUOTE_PERMISSIONS: readonly Permission[] = ['quote.read', 'quote.create', 'quote.update', 'quote.send', 'quote.decide', 'quote.delete', 'quote.export', 'quote.template', 'quote.cost'];
+// AI R1-2: 6 mã quyền AI (kiểm nhất quán Permission / KNOWN / BIZ / AGENT_USE_PERMISSION / script cấp quyền 2 người - ai-permissions.spec.ts).
+export const AI_PERMISSIONS: readonly Permission[] = ['ai.sales.use', 'ai.knowledge.use', 'ai.agent.manage', 'ai.approval.decide', 'ai.audit.read', 'ai.usage.read'];
 export type Scope = 'ALL' | 'DEPARTMENT' | 'OWN';
 
 export interface Actor {

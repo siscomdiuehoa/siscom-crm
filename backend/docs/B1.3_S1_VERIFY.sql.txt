@@ -103,6 +103,18 @@ INSERT INTO s1_result SELECT 'B1s app INSERT/UPDATE opportunity (KHONG DELETE/TR
   AND (CASE WHEN to_regclass('public.quote_line') IS NULL THEN true
         ELSE has_table_privilege('siscom_app', 'public.quote_line', 'INSERT') AND has_table_privilege('siscom_app', 'public.quote_line', 'UPDATE')
              AND has_table_privilege('siscom_app', 'public.quote_line', 'DELETE') AND NOT has_table_privilege('siscom_app', 'public.quote_line', 'TRUNCATE') END);
+-- AI R1-2 (V5 muc 2f; docs/SISCOM_AI_R1_DB_PLAN.md muc 5.4): 9 bang ai_* co the chua ton tai (DB truoc R1-2 / da rollback) => bang chua co bo qua (CASE).
+--   SELECT + INSERT moi bang; UPDATE dung 6 bang (model, agent, budget, conversation, run, approval) - 3 bang chi them KHONG UPDATE ke ca theo cot;
+--   KHONG DELETE / TRUNCATE bang nao; siscom_auth KHONG quyen nao.
+INSERT INTO s1_result SELECT 'B1ai app tren 9 bang ai_* dung ma tran muc 5.4 (SELECT + INSERT; UPDATE chi 6 bang; KHONG DELETE/TRUNCATE; siscom_auth khong quyen) - AI R1-2 V5 muc 2f',
+  coalesce(bool_and(CASE WHEN to_regclass('public.' || m.t) IS NULL THEN true
+    ELSE has_table_privilege('siscom_app', 'public.' || m.t, 'SELECT') AND has_table_privilege('siscom_app', 'public.' || m.t, 'INSERT')
+         AND has_any_column_privilege('siscom_app', 'public.' || m.t, 'UPDATE') = m.upd
+         AND NOT has_table_privilege('siscom_app', 'public.' || m.t, 'DELETE') AND NOT has_table_privilege('siscom_app', 'public.' || m.t, 'TRUNCATE')
+         AND NOT has_any_column_privilege('siscom_auth', 'public.' || m.t, 'SELECT') AND NOT has_any_column_privilege('siscom_auth', 'public.' || m.t, 'INSERT')
+         AND NOT has_any_column_privilege('siscom_auth', 'public.' || m.t, 'UPDATE') END), false)
+  FROM (VALUES ('ai_model', true), ('ai_agent', true), ('ai_budget', true), ('ai_agent_version', false), ('ai_message', false), ('ai_tool_call', false),
+               ('ai_conversation', true), ('ai_run', true), ('ai_approval', true)) AS m(t, upd);
 INSERT INTO s1_result SELECT 'B1e app KHONG co quyen nao (ke ca SELECT theo cot) tren auth_session va employee_credential (P3c, S3)',
   bool_and(NOT has_any_column_privilege('siscom_app', 'public.' || t, 'SELECT') AND NOT has_any_column_privilege('siscom_app', 'public.' || t, 'INSERT')
        AND NOT has_any_column_privilege('siscom_app', 'public.' || t, 'UPDATE') AND NOT has_table_privilege('siscom_app', 'public.' || t, 'DELETE'))

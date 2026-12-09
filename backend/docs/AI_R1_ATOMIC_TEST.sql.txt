@@ -1,0 +1,70 @@
+-- SISCOM CRM - AI R1-2 (20261209000000_ai_foundation): KIEM MIGRATION NGUYEN TU (review R12-R1-DB-02).
+-- Dich: backend\docs\AI_R1_ATOMIC_TEST.sql.txt (noi dung la SQL - chay bang psql -f). CHI CHAY TREN DB TAM CUA CI (siscom_crm_test_*), bang chu so huu bang.
+-- Kich ban (buoc "Dien tap rollback day du" trong ci.yml, ngay sau AI_R1_ROLLBACK - luc DB co MOI migration TRU ai_foundation):
+--   1) phase=setup : vai tro admin giu mot ma ai.* thu (ai.zz_r12_atomic_probe) => muc 15 cua migration se RAISE "TU CHOI" o BUOC CUOI;
+--   2) CI chay `prisma migrate deploy` => PHAI loi dung thong bao muc 15;
+--   3) phase=check : PHAI khong con doi tuong nao migration tao truoc muc 15 (enum, ham kiem, 9 bang, chi muc, ham trigger, 2 dong ai_agent),
+--      fn_auth_perm_class giu ban cu; dong _prisma_migrations cua lan loi (finished_at rong, 0 buoc) duoc ghi nhan. Roi DON: xoa dong loi do
+--      (de `migrate deploy` sau chay lai duoc), go ma thu, go vai tro admin NEU do bai nay tao. In "PASS|n" / "FAIL|n"; COMMIT (phan don phai giu).
+-- Chon pha: PGOPTIONS='-c r12at.phase=setup|check' (scripts/ci/pg-sql-check.sh khong chuyen bien psql). Du lieu gia, khong goi nha cung cap nao.
+\set ON_ERROR_STOP on
+\pset pager off
+SET client_encoding TO 'UTF8';
+DO $$ BEGIN
+  IF current_database() !~ '^siscom_crm_test_[0-9]{8}_[0-9]{6}$' THEN RAISE EXCEPTION 'TU CHOI CHAY BAI THU: % khong phai DB tam CI.', current_database(); END IF;
+  IF coalesce(current_setting('r12at.phase', true), '') NOT IN ('setup', 'check') THEN
+    RAISE EXCEPTION 'Thieu / sai pha: PGOPTIONS=''-c r12at.phase=setup|check''.';
+  END IF;
+END $$;
+BEGIN;
+CREATE TEMP TABLE res (ok boolean, label text) ON COMMIT DROP;
+DO $$
+DECLARE v_phase CONSTANT text := current_setting('r12at.phase');
+  v_role uuid; v_perm uuid; n bigint;
+BEGIN
+  IF v_phase = 'setup' THEN
+    IF to_regclass('public.ai_run') IS NOT NULL OR EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261209000000_ai_foundation') THEN
+      RAISE EXCEPTION 'TU CHOI: ai_foundation dang ap - chay AI_R1_ROLLBACK truoc.';
+    END IF;
+    SELECT id INTO v_role FROM public.role WHERE code = 'admin';
+    IF v_role IS NULL THEN
+      INSERT INTO public.role (code, name, description, is_system, is_confirmed)
+      VALUES ('admin', 'Admin thu (R12 atomic)', 'zz_r12_atomic_probe', true, true) RETURNING id INTO v_role;
+    END IF;
+    INSERT INTO public.permission (code) VALUES ('ai.zz_r12_atomic_probe') RETURNING id INTO v_perm;
+    INSERT INTO public.role_permission (role_id, permission_id, scope) VALUES (v_role, v_perm, 'ALL');
+    INSERT INTO res VALUES (true, 'SETUP admin giu ai.zz_r12_atomic_probe (muc 15 se tu choi)');
+    RETURN;
+  END IF;
+
+  -- phase = check: khong con gi do lan ap loi tao ra
+  INSERT INTO res SELECT NOT EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname LIKE 'ai\_%'),
+    'A01 khong con bang / chi muc / sequence ai_* nao';
+  INSERT INTO res SELECT NOT EXISTS (SELECT 1 FROM pg_type WHERE typnamespace = 'public'::regnamespace AND typname LIKE 'ai\_%'),
+    'A02 khong con enum ai_* nao (ke ca kieu dong cua bang)';
+  INSERT INTO res SELECT NOT EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname LIKE 'fn\_ai\_%'),
+    'A03 khong con ham fn_ai_* nao (3 ham kiem + 6 ham trigger)';
+  INSERT INTO res SELECT NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname LIKE 'trg\_ai\_%'), 'A04 khong con trigger trg_ai_* nao';
+  INSERT INTO res SELECT public.fn_auth_perm_class('ai.sales.use') = 'OTHER' AND public.fn_auth_perm_class('knowledge.read') = 'OTHER'
+                         AND public.fn_auth_perm_class('quote.read') = 'BIZ',
+    'A05 fn_auth_perm_class giu ban cu (ai.* / knowledge.* chua la BIZ)';
+  SELECT count(*) INTO n FROM public._prisma_migrations
+   WHERE migration_name = '20261209000000_ai_foundation' AND finished_at IS NULL AND rolled_back_at IS NULL AND applied_steps_count = 0;
+  INSERT INTO res VALUES (n = 1, 'A06 lan ap loi duoc ghi nhan: 1 dong _prisma_migrations finished_at rong, 0 buoc');
+
+  -- DON (ve trang thai truoc setup)
+  DELETE FROM public._prisma_migrations
+   WHERE migration_name = '20261209000000_ai_foundation' AND finished_at IS NULL AND rolled_back_at IS NULL AND applied_steps_count = 0;
+  DELETE FROM public.role_permission WHERE permission_id IN (SELECT id FROM public.permission WHERE code = 'ai.zz_r12_atomic_probe');
+  DELETE FROM public.permission WHERE code = 'ai.zz_r12_atomic_probe';
+  DELETE FROM public.role WHERE code = 'admin' AND description = 'zz_r12_atomic_probe'
+     AND NOT EXISTS (SELECT 1 FROM public.role_permission rp WHERE rp.role_id = role.id);
+  INSERT INTO res SELECT NOT EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261209000000_ai_foundation')
+                         AND NOT EXISTS (SELECT 1 FROM public.permission WHERE code ~ '^(ai|knowledge)\.')
+                         AND NOT EXISTS (SELECT 1 FROM public.role WHERE description = 'zz_r12_atomic_probe'),
+    'A07 da don: khong con dong migration loi, ma ai.* thu, vai tro thu';
+END $$;
+SELECT label || ' => ' || CASE WHEN ok THEN 'ok' ELSE 'KHONG DAT' END FROM res ORDER BY label;
+SELECT 'PASS|' || count(*) FROM res WHERE ok IS TRUE;
+SELECT 'FAIL|' || count(*) FROM res WHERE ok IS NOT TRUE HAVING count(*) > 0;
+COMMIT;
