@@ -61,7 +61,7 @@ BEGIN
   IF c = 'ai_message' THEN
     INSERT INTO public.ai_message (conversation_id, seq, run_id, role, content) VALUES (c1, 1, r1, 'USER', '{"text":"thu"}');
   ELSIF c = 'ai_tool_call' THEN
-    INSERT INTO public.ai_tool_call (run_id, seq, tool_code, allowed) VALUES (r1, 1, 'crm.customer.search', false);
+    INSERT INTO public.ai_tool_call (run_id, seq, tool_code, allowed, outcome) VALUES (r1, 1, 'crm.customer.search', false, 'DENIED');
   ELSIF c = 'ai_approval' THEN
     v_payload := '{"note":"thu"}';
     INSERT INTO public.ai_approval (run_id, kind, title, payload, payload_hash, requested_for, expires_at)

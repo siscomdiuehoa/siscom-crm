@@ -1,7 +1,7 @@
--- SISCOM CRM - ROLLBACK AI R1-2 (20261209000000_ai_foundation). VIET SAN, KHONG TU CHAY.
+-- SISCOM CRM - ROLLBACK AI R1-2 (20261209000000_ai_foundation) + R1-5b-1 (20261210000000_ai_run_served_model). VIET SAN, KHONG TU CHAY.
 -- Dich: backend\docs\AI_R1_ROLLBACK.sql.txt (noi dung la SQL - chay bang psql -f). Thiet ke: docs/SISCOM_AI_R1_DB_PLAN.md muc 6.1.
 -- CHI dung tren BAN SAO THU (siscom_crm_restore_* / siscom_crm_test_*). Ap len siscom_crm_dev/staging/production: CAM, tru khi co phe duyet RIENG.
--- Viec lam: go 9 bang ai_* (+ trigger, chi muc, sequence ai_tool_call_id_seq), 6 ham trigger fn_ai_*, 3 ham kiem fn_ai_*_ok, 5 enum ai_*;
+-- Viec lam: go 9 bang ai_* (+ trigger, chi muc, sequence ai_tool_call_id_seq), 6 ham trigger fn_ai_*, 4 ham kiem fn_ai_*_ok (R1-5b-1 them fn_ai_served_models_ok), 5 enum ai_*;
 --   xoa ma quyen ai.* / knowledge.* trong permission (chi khi KHONG con dong role_permission nao); tra fn_auth_perm_class ve ban Bao gia Q2
 --   (khong con tien to "ai." va "knowledge."); xoa dong _prisma_migrations. GIU NGUYEN fn_block_mutation (dung chung voi audit_log).
 -- THU TU: (1) tat Agent / trien khai lai backend ban truoc AI; (2) go quyen ai.* bang AI_R1_PERMISSIONS_REMOVE.sql.txt (yeu cau 2 nguoi);
@@ -12,7 +12,8 @@
 --   (2) con dong role_permission tren ma ai.* / knowledge.*, hoac con yeu cau dac quyen PENDING / APPROVED nham toi ma ai.* / knowledge.*;
 --   (3) (sau 2) khong con vai tro nao giu ma ai.* / knowledge.* => tra fn_auth_perm_class ve ban cu khong vi pham SoD; ma permission bi xoa o day;
 --   (4) co doi tuong NGOAI nhom R1 phu thuoc vao bang / kieu ai_* (khoa ngoai, view, cot dung enum ai_*) - vd bang R2 => rollback R2 truoc;
---   (5) bang _prisma_migrations co migration MOI HON 20261209000000_ai_foundation chua rollback.
+--   (5) bang _prisma_migrations co migration MOI HON 20261209000000_ai_foundation chua rollback - TRU 20261210000000_ai_run_served_model (R1-5b-1:
+--       chi them cot vao bang ai_* va thay fn_ai_run_guard, nen go chung trong file nay: DROP bang ai_* lay di cac cot do; xoa ca hai dong _prisma_migrations).
 --   (6) KHONG tu choi: in role nao dang co quyen tren bang ai_* (DROP TABLE thu luon quyen do); nguoi chay ap lai ma tran quyen ban truoc neu can.
 --   (7) KHONG tu choi: in so dong audit_log co entity_type ai_* - nhat ky GIU NGUYEN (khong bao gio xoa).
 -- Chay bang CHU SO HUU BANG (siscom_migrator sau tach role; siscom_app neu DB chua tach - CI chuoi unsplit); khong phai chu so huu => 42501, huy.
@@ -127,7 +128,7 @@ BEGIN
   END IF;
   -- (5) migration moi hon chua rollback
   SELECT string_agg(migration_name, ', ' ORDER BY migration_name) INTO v_list FROM public._prisma_migrations
-   WHERE migration_name > '20261209000000_ai_foundation' AND rolled_back_at IS NULL;
+   WHERE migration_name > '20261209000000_ai_foundation' AND migration_name <> '20261210000000_ai_run_served_model' AND rolled_back_at IS NULL;
   IF v_list IS NOT NULL THEN
     RAISE EXCEPTION 'TU CHOI (5): con migration moi hon chua rollback: % - rollback chung truoc.', v_list;
   END IF;
@@ -158,6 +159,7 @@ DROP FUNCTION IF EXISTS public.fn_ai_approval_guard();
 DROP FUNCTION IF EXISTS public.fn_ai_data_classes_ok(text[]);
 DROP FUNCTION IF EXISTS public.fn_ai_source_refs_ok(jsonb);
 DROP FUNCTION IF EXISTS public.fn_ai_tool_codes_ok(text[]);
+DROP FUNCTION IF EXISTS public.fn_ai_served_models_ok(text[]);
 DROP TYPE IF EXISTS public.ai_message_role;
 DROP TYPE IF EXISTS public.ai_run_status;
 DROP TYPE IF EXISTS public.ai_approval_status;
@@ -171,7 +173,7 @@ CREATE OR REPLACE FUNCTION public.fn_auth_perm_class(p_code text) RETURNS text L
     WHEN p_code ~ '^(customer|contact|activity|interaction|approval|opportunity|quote)\.' THEN 'BIZ'
     ELSE 'OTHER' END $$;
 COMMENT ON FUNCTION public.fn_auth_perm_class(text) IS 'B1.3 + Sales S5 + Bao gia Q2: phan loai quyen APPROVE/REQUEST/BIZ/OTHER cho SoD (BIZ gom opportunity.*, quote.*). Doi = migration moi.';
-DELETE FROM public._prisma_migrations WHERE migration_name = '20261209000000_ai_foundation';
+DELETE FROM public._prisma_migrations WHERE migration_name IN ('20261209000000_ai_foundation', '20261210000000_ai_run_served_model');
 
 -- TU KIEM: khong con doi tuong ai_*; phan loai quyen nhu truoc migration; nhat ky con nguyen; doi tuong cu con nguyen.
 DO $$ BEGIN
@@ -179,7 +181,7 @@ DO $$ BEGIN
      OR EXISTS (SELECT 1 FROM pg_type t WHERE t.typnamespace = 'public'::regnamespace AND t.typname IN ('ai_message_role', 'ai_run_status', 'ai_approval_status', 'ai_budget_scope', 'ai_budget_period'))
      OR EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'fn\_ai\_%')
      OR EXISTS (SELECT 1 FROM public.permission WHERE code ~ '^(ai|knowledge)\.')
-     OR EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261209000000_ai_foundation')
+     OR EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name IN ('20261209000000_ai_foundation', '20261210000000_ai_run_served_model'))
      OR public.fn_auth_perm_class('ai.sales.use') <> 'OTHER' OR public.fn_auth_perm_class('knowledge.read') <> 'OTHER'
      OR public.fn_auth_perm_class('quote.read') <> 'BIZ' OR public.fn_auth_perm_class('opportunity.read') <> 'BIZ' OR public.fn_auth_perm_class('customer.read') <> 'BIZ'
      OR public.fn_auth_perm_class('access.approve') <> 'APPROVE' OR public.fn_auth_perm_class('role.manage') <> 'REQUEST' OR public.fn_auth_perm_class('lookup.read') <> 'OTHER'

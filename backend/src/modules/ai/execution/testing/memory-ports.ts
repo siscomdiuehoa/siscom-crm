@@ -23,6 +23,7 @@ export interface MemRun {
   servedModels: string[];
   servedModelUnknown: boolean;
   costUncertain: boolean;
+  attempts: number;
   status: RunStatus;
   inputTokens: number;
   outputTokens: number;
@@ -142,6 +143,7 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
       servedModels: [],
       servedModelUnknown: false,
       costUncertain: false,
+      attempts: 0,
       status,
       inputTokens: 0,
       outputTokens: 0,
@@ -205,6 +207,7 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
       servedModels: [...input.servedModels],
       servedModelUnknown: input.servedModelUnknown,
       costUncertain: input.costUncertain,
+      attempts: input.attempts,
       inputTokens: input.inputTokens,
       outputTokens: input.outputTokens,
       costMicroUsd: input.costMicroUsd,

@@ -144,6 +144,8 @@ const PRE_SEND_KINDS: readonly AiProviderErrorKind[] = ['INVALID_REQUEST', 'UNKN
 
 // Số lần adapter có thể gửi yêu cầu cho một lời gọi. Khai báo thiếu = 1; khai báo sai dạng = trần 10 (thà giữ chỗ dư).
 const MAX_DECLARED_ATTEMPTS = 10;
+// Trần của cột ai_run.attempts (ck_air_counts: 0..1000).
+const MAX_RECORDED_ATTEMPTS = 1000;
 export function attemptsPerCall(provider: AiProvider): number {
   const n = provider.maxAttemptsPerCall;
   if (n === undefined) return 1;
@@ -244,6 +246,9 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
   let toolRounds = 0;
   let toolSeq = 0;
   let calls = 0;
+  // Số lần SISCOM gửi yêu cầu tới nhà cung cấp trong lượt (ai_run.attempts): mọi lời gọi kể cả lời gọi lỗi và lời gọi sang
+  // model dự phòng, cộng số lần adapter tự gửi lại mà adapter báo về. Không báo thì tính là 1 (cờ costUncertain lo phần thiếu).
+  let sentAttempts = 0;
   let providerRequestId: string | null = null;
   const servedModels: string[] = [];
   let lastServed: string | null = null;
@@ -276,6 +281,7 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
       servedModels: [...servedModels],
       servedModelUnknown,
       costUncertain,
+      attempts: Math.min(sentAttempts, MAX_RECORDED_ATTEMPTS),
       inputTokens,
       outputTokens,
       costMicroUsd: cost,
@@ -322,6 +328,7 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
       let res: NeutralResponse;
       const timeoutMs = Math.min(remaining, MAX_PROVIDER_TIMEOUT_MS);
       try {
+        sentAttempts += 1;
         res = await generateChecked(deps.providers.get(model.providerKey), req, { timeoutMs });
       } catch (e) {
         // Model dự phòng của SISCOM: chỉ thử MỘT lần cho cả lượt, chỉ với lỗi tạm thời, và chỉ khi còn thời gian.
@@ -334,6 +341,7 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
         switchedToFallback = true;
         model = fallback;
         try {
+          sentAttempts += 1;
           res = await generateChecked(deps.providers.get(model.providerKey), { ...req, model: model.modelId, tools: model.supportsTools ? tools : [] }, { timeoutMs: Math.min(left, MAX_PROVIDER_TIMEOUT_MS) });
         } catch (e2) {
           if (!certainlyNotBilled(e2, model.providerKey)) costUncertain = true;
@@ -356,6 +364,7 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
       const answeredBy = providerOf(model.providerKey);
       const sent = res.attempts ?? (answeredBy !== null && attemptsPerCall(answeredBy) === 1 ? 1 : null);
       if (sent !== 1) costUncertain = true;
+      if (sent !== null && sent > 1) sentAttempts += Math.min(sent, MAX_DECLARED_ATTEMPTS) - 1;
       if (res.servedModel !== null && answeredBy !== null && servedMatches(answeredBy, model.modelId, res.servedModel)) {
         cost += costMicroUsd(model.price, res.usage.inputTokens, res.usage.outputTokens);
       } else {

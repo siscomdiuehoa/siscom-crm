@@ -736,3 +736,35 @@ describe('PR284-R1-SEC-03 — kết quả công cụ không khai lớp dữ li�
     expect(JSON.stringify(s.w.messages)).not.toContain('13579');
   });
 });
+
+describe('R1-5b-1 — số lần gửi yêu cầu tới nhà cung cấp (ai_run.attempts)', () => {
+  it('một lời gọi, adapter không tự gửi lại: attempts = 1', async () => {
+    const s = setup({ script: [{ text: 'ok' }] });
+    expect(await s.ask()).toMatchObject({ status: 'SUCCEEDED' });
+    expect(s.w.onlyRun().attempts).toBe(1);
+  });
+
+  it('model chính lỗi, model dự phòng trả lời: tính cả lời gọi lỗi => attempts = 2', async () => {
+    const backup = new ScriptedProvider('backup', [{ text: 'dự phòng' }]);
+    const s = setup({ script: [{ fail: 'UNAVAILABLE' }], extraProviders: [backup], version: { fallbackModel: modelRef({ providerKey: 'backup', modelId: 'model-b' }) } });
+    expect(await s.ask()).toMatchObject({ status: 'SUCCEEDED' });
+    expect(s.w.onlyRun().attempts).toBe(2);
+  });
+
+  it('vòng công cụ: adapter báo đã gửi 3 lần ở lời gọi đầu, 1 lần ở lời gọi sau => attempts = 4', async () => {
+    const s = setup({
+      tools: [searchTool(async () => ({ output: 'x', dataClasses: [], sourceRefs: [], rowCount: 0 }))],
+      version: { toolCodes: ['crm.customer_search'] },
+      script: [{ toolCalls: [{ name: 'crm_customer_search', input: { q: 'x' } }], attempts: 3 }, { text: 'xong', attempts: 1 }],
+    });
+    (s.provider as { maxAttemptsPerCall?: number }).maxAttemptsPerCall = 3;
+    expect(await s.ask()).toMatchObject({ status: 'SUCCEEDED' });
+    expect(s.w.onlyRun().attempts).toBe(4);
+  });
+
+  it('lời gọi hỏng ngay (không có model dự phòng): vẫn đếm lần gửi đó => attempts = 1', async () => {
+    const s = setup({ script: [{ fail: 'TIMEOUT' }] });
+    expect(await s.ask()).toMatchObject({ status: 'FAILED' });
+    expect(s.w.onlyRun().attempts).toBe(1);
+  });
+});

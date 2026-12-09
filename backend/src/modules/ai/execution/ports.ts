@@ -4,8 +4,8 @@ import type { BudgetRule, ModelPrice, RunStatus } from './budget';
 import type { DataClass, Provenance, SourceRef } from './data-policy';
 import type { ToolCallLog } from './tool';
 
-// Các cổng (port) mà bộ chạy Agent cần từ bên ngoài. PR này KHÔNG có hiện thực nào chạm cơ sở dữ liệu: hiện thực bằng Prisma
-// được viết sau khi migration nhóm AI nền (R1-2) có trên main. Bài kiểm dùng hiện thực trong bộ nhớ ở thư mục testing/.
+// Các cổng (port) mà bộ chạy Agent cần từ bên ngoài. Hiện thực bằng Prisma ở ../store/ (R1-5b-1); bài kiểm đơn vị dùng hiện
+// thực trong bộ nhớ ở thư mục testing/.
 // Tên trường bám theo docs/SISCOM_AI_R1_DB_PLAN.md mục 3 để lớp lưu trữ về sau chỉ là phép ánh xạ.
 
 export const AGENT_CODES = ['sales', 'knowledge'] as const;
@@ -119,6 +119,8 @@ export interface CloseRunInput {
   servedModelUnknown: boolean;
   // true = chi phí ghi ở costMicroUsd chưa chắc đủ: phần giữ chỗ phải được giữ tới khi đối soát (PR284-R1-COST-02).
   costUncertain: boolean;
+  // Số lần gửi yêu cầu tới nhà cung cấp trong lượt (ai_run.attempts, 0..1000).
+  attempts: number;
   inputTokens: number;
   outputTokens: number;
   costMicroUsd: bigint;
