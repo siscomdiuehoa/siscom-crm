@@ -26,7 +26,10 @@ INSERT INTO b3_al_allow (t) VALUES
  ('_prisma_migrations'), ('activity'), ('activity_access'), ('activity_transfer_request'), ('app_meta'), ('audit_log'),
  ('contact'), ('customer'), ('customer_assignment'), ('department'), ('employee'), ('employee_role'),
  ('lookup_item'), ('opportunity'), ('opportunity_change'), ('opportunity_document'), ('permission'),
- ('quote'), ('quote_line'), ('quote_template'), ('quote_user_default'), ('quote_user_template_default'), ('quote_version'), ('role'), ('role_permission');
+ ('quote'), ('quote_line'), ('quote_template'), ('quote_user_default'), ('quote_user_template_default'), ('quote_version'), ('role'), ('role_permission'),
+ -- AI R1-2 (20261209000000_ai_foundation; docs/SISCOM_AI_R1_DB_PLAN.md muc 5.4): 9 bang Agent - app doc + ghi theo V5 muc 2f. Khong chua mat khau / token /
+ --   khoa nha cung cap (khoa API chi o bien moi truong). Dong co the chua ton tai (DB truoc R1-2 / da rollback): muc kiem duoi bo qua bang chua co.
+ ('ai_agent'), ('ai_agent_version'), ('ai_approval'), ('ai_budget'), ('ai_conversation'), ('ai_message'), ('ai_model'), ('ai_run'), ('ai_tool_call');
 
 -- AL1: moi quan he (bang/view/matview/foreign/partition) trong public ma app SELECT duoc (ke ca theo cot) PHAI nam trong danh sach
 INSERT INTO b3_al_res SELECT count(*) = 0,

@@ -157,6 +157,8 @@ jobs:
           bash scripts/ci/pg-sql-check.sh docs/SALES_S5_OPPORTUNITY_PERMISSIONS_TEST.sql.txt res migrator
           # Bao gia Q3: dien tap cap / go 9 ma quote.* (18 dong) qua yeu cau 2 nguoi, idempotent, SoD (admin khong nhan duoc quote.*), REMOVE tu choi khi cap ngoai ma tran; tu ROLLBACK
           bash scripts/ci/pg-sql-check.sh docs/QUOTES_Q3_PERMISSIONS_TEST.sql.txt res migrator
+          # AI R1-2: dien tap cap / go 6 ma ai.* (12 dong) qua yeu cau 2 nguoi, idempotent, SoD (admin khong nhan duoc ai.*), REMOVE tu choi khi cap ngoai ma tran; tu ROLLBACK
+          bash scripts/ci/pg-sql-check.sh docs/AI_R1_PERMISSIONS_TEST.sql.txt res migrator
           bash scripts/ci/pg-sql-check.sh docs/B1.3_M1_3_STRUCTURE_TESTS.sql.txt ok app
           # B1.4 Remember Me: rang buoc 90 ngay, bat bien, thu hoi theo token_version (chu so huu, tu ROLLBACK)
           bash scripts/ci/pg-sql-check.sh docs/B1.4_REMEMBER_ME_STRUCTURE_TESTS.sql.txt res migrator
@@ -172,10 +174,22 @@ jobs:
           bash scripts/ci/pg-sql-check.sh docs/QUOTES_Q3_APP_TESTS.sql.txt res su
           # Bao gia Q2 (20261125000000_quotes; docs/QUOTES_DESIGN.md muc 11 nhom B): CHECK, chi muc duy nhat U-1..U-4, trigger R-Q1..R-Q15 (bat bien sau khi gui, accepted_opportunity_id chi do DB dat), fn_auth_perm_class; tu ROLLBACK
           bash scripts/ci/pg-sql-check.sh docs/QUOTES_Q2_STRUCTURE_TESTS.sql.txt res migrator
+          # AI R1-2 (20261209000000_ai_foundation; docs/SISCOM_AI_R1_DB_PLAN.md muc 7.1 T4, T6, T10): CHECK, chi muc duy nhat, trigger chi them / bat bien / chieu trang thai, fn_auth_perm_class; tu ROLLBACK
+          bash scripts/ci/pg-sql-check.sh docs/AI_R1_STRUCTURE_TESTS.sql.txt res migrator
       - name: Dien tap rollback day du (S1 -> M1.3 -> M1.2 -> M1.1 -> M1), migrate deploy lai (siscom_app), tach role lai, verify
         run: |
           set -euo pipefail
           bash scripts/ci/pg-temp-db.sh unsplit
+          # AI R1-2 (20261209000000_ai_foundation) moi nhat => rollback DAU chuoi, truoc Bao gia Q2. T7/T8: PHAI TU CHOI o 13 tinh huong (du lieu tung bang ai_*,
+          #   dong nap san bi sua, quyen / yeu cau dac quyen ai.*, doi tuong ngoai, migration moi hon) - RED mong doi; transaction ngoai huy => khong de lai du lieu thu
+          for c in ai_model ai_agent ai_agent_version ai_conversation ai_run ai_message ai_tool_call ai_approval ai_budget role_permission pcr outside_fk newer_migration; do
+            case "$c" in ai_agent) want='TU CHOI \(1\): ai_agent khong con dung' ;; role_permission) want='TU CHOI \(2\): con 1 dong role_permission' ;; pcr) want='TU CHOI \(2\): con 1 yeu cau dac quyen' ;;
+              outside_fk) want='TU CHOI \(4\): .*FK zz_r12_rf_dep -> ai_agent' ;; newer_migration) want='TU CHOI \(5\): .*20991231000000_zz_r12_rf_moi_hon' ;; *) want="TU CHOI \\(1\\): con du lieu AI: (.*, )?$c=" ;; esac
+            out="$(PGOPTIONS="-c r12rf.case=$c" bash scripts/ci/pg-sql-check.sh docs/AI_R1_ROLLBACK_REFUSE_TEST.sql.txt run app 2>&1)" && { echo "$out" | tail -8; echo "KHONG DAT: rollback phai TU CHOI (AI_R1_ROLLBACK_REFUSE_TEST $c)"; exit 1; }
+            echo "$out" | grep -E "$want" >/dev/null || { echo "$out" | tail -20; echo "KHONG DAT: khong thay thong bao TU CHOI (AI_R1_ROLLBACK_REFUSE_TEST $c)"; exit 1; }
+          done
+          echo 'DAT (RED mong doi): AI_R1_ROLLBACK_REFUSE_TEST.sql.txt - rollback tu choi o 13 tinh huong'
+          bash scripts/ci/pg-sql-check.sh docs/AI_R1_ROLLBACK.sql.txt run app
           # Bao gia Q2 (20261125000000_quotes) moi nhat => rollback DAU chuoi, truoc P1. PHAI TU CHOI khi con bao gia (RED mong doi; transaction ngoai huy => khong de lai du lieu thu), roi chay sach khi chi co dong nap san
           out="$(bash scripts/ci/pg-sql-check.sh docs/QUOTES_Q2_ROLLBACK_REFUSE_TEST.sql.txt run app 2>&1)" && { echo "$out" | tail -8; echo 'KHONG DAT: rollback phai TU CHOI (QUOTES_Q2_ROLLBACK_REFUSE_TEST)'; exit 1; }
           echo "$out" | grep -E 'TU CHOI: con 1 dong quote ' >/dev/null || { echo "$out" | tail -20; echo 'KHONG DAT: khong thay thong bao TU CHOI (QUOTES_Q2_ROLLBACK_REFUSE_TEST)'; exit 1; }
@@ -254,6 +268,15 @@ jobs:
       - name: B1.4 Remember Me - rollback (migrator) => V3 => VERIFY PASS; migrate deploy (migrator) => VERIFY FAIL B1f (quyen mac dinh) => V3 => PASS app + auth + cau truc
         run: |
           set -euo pipefail
+          # AI R1-2: moi nhat => rollback DAU chuoi, truoc Bao gia Q2 (bang chu so huu sau tach role). T7/T8: 13 tinh huong PHAI TU CHOI (RED mong doi), roi chay sach
+          for c in ai_model ai_agent ai_agent_version ai_conversation ai_run ai_message ai_tool_call ai_approval ai_budget role_permission pcr outside_fk newer_migration; do
+            case "$c" in ai_agent) want='TU CHOI \(1\): ai_agent khong con dung' ;; role_permission) want='TU CHOI \(2\): con 1 dong role_permission' ;; pcr) want='TU CHOI \(2\): con 1 yeu cau dac quyen' ;;
+              outside_fk) want='TU CHOI \(4\): .*FK zz_r12_rf_dep -> ai_agent' ;; newer_migration) want='TU CHOI \(5\): .*20991231000000_zz_r12_rf_moi_hon' ;; *) want="TU CHOI \\(1\\): con du lieu AI: (.*, )?$c=" ;; esac
+            out="$(PGOPTIONS="-c r12rf.case=$c" bash scripts/ci/pg-sql-check.sh docs/AI_R1_ROLLBACK_REFUSE_TEST.sql.txt run migrator 2>&1)" && { echo "$out" | tail -8; echo "KHONG DAT: rollback phai TU CHOI (AI_R1_ROLLBACK_REFUSE_TEST $c)"; exit 1; }
+            echo "$out" | grep -E "$want" >/dev/null || { echo "$out" | tail -20; echo "KHONG DAT: khong thay thong bao TU CHOI (AI_R1_ROLLBACK_REFUSE_TEST $c)"; exit 1; }
+          done
+          echo 'DAT (RED mong doi): AI_R1_ROLLBACK_REFUSE_TEST.sql.txt - rollback tu choi o 13 tinh huong (migrator)'
+          bash scripts/ci/pg-sql-check.sh docs/AI_R1_ROLLBACK.sql.txt run migrator
           # Bao gia Q2: moi nhat => rollback DAU chuoi, truoc P1 (bang chu so huu sau tach role). PHAI TU CHOI khi con bao gia (RED mong doi), roi chay sach
           out="$(bash scripts/ci/pg-sql-check.sh docs/QUOTES_Q2_ROLLBACK_REFUSE_TEST.sql.txt run migrator 2>&1)" && { echo "$out" | tail -8; echo 'KHONG DAT: rollback phai TU CHOI (QUOTES_Q2_ROLLBACK_REFUSE_TEST)'; exit 1; }
           echo "$out" | grep -E 'TU CHOI: con 1 dong quote ' >/dev/null || { echo "$out" | tail -20; echo 'KHONG DAT: khong thay thong bao TU CHOI (QUOTES_Q2_ROLLBACK_REFUSE_TEST)'; exit 1; }
@@ -331,6 +354,11 @@ jobs:
           bash scripts/ci/pg-sql-check.sh docs/QUOTES_Q3_APP_TESTS.sql.txt res su
           # Bao gia Q2: cau truc + trigger sau ap lai bang migrator (thu tu production); quyen mac dinh: app chi SELECT 5 bang moi (ALLOWLIST da co)
           bash scripts/ci/pg-sql-check.sh docs/QUOTES_Q2_STRUCTURE_TESTS.sql.txt res migrator
+          # AI R1-2: cau truc + trigger sau ap lai bang migrator (thu tu production); rollback van tu choi khi con luot chay (ALLOWLIST da co 9 bang)
+          bash scripts/ci/pg-sql-check.sh docs/AI_R1_STRUCTURE_TESTS.sql.txt res migrator
+          out="$(PGOPTIONS='-c r12rf.case=ai_run' bash scripts/ci/pg-sql-check.sh docs/AI_R1_ROLLBACK_REFUSE_TEST.sql.txt run migrator 2>&1)" && { echo "$out" | tail -8; echo 'KHONG DAT: rollback phai TU CHOI (AI_R1_ROLLBACK_REFUSE_TEST ai_run)'; exit 1; }
+          echo "$out" | grep -E 'TU CHOI \(1\): con du lieu AI: ai_run=' >/dev/null || { echo "$out" | tail -20; echo 'KHONG DAT: khong thay thong bao TU CHOI (AI_R1_ROLLBACK_REFUSE_TEST ai_run)'; exit 1; }
+          echo 'DAT (RED mong doi): AI_R1_ROLLBACK_REFUSE_TEST.sql.txt - rollback tu choi khi con luot chay'
           out="$(bash scripts/ci/pg-sql-check.sh docs/QUOTES_Q2_ROLLBACK_REFUSE_TEST.sql.txt run migrator 2>&1)" && { echo "$out" | tail -8; echo 'KHONG DAT: rollback phai TU CHOI (QUOTES_Q2_ROLLBACK_REFUSE_TEST)'; exit 1; }
           echo "$out" | grep -E 'TU CHOI: con 1 dong quote ' >/dev/null || { echo "$out" | tail -20; echo 'KHONG DAT: khong thay thong bao TU CHOI (QUOTES_Q2_ROLLBACK_REFUSE_TEST)'; exit 1; }
           echo 'DAT (RED mong doi): QUOTES_Q2_ROLLBACK_REFUSE_TEST.sql.txt - rollback tu choi khi con bao gia (ke ca da xoa mem)'

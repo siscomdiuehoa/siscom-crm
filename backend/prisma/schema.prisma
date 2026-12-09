@@ -248,6 +248,16 @@ model Employee {
   quoteVersionsCreated  QuoteVersion[]    @relation("QuoteVersionCreatedBy")
   quoteVersionsSent     QuoteVersion[]    @relation("QuoteVersionSentBy")
   quoteVersionsDecided  QuoteVersion[]    @relation("QuoteVersionDecidedBy")
+  // AI R1-2 (docs/SISCOM_AI_R1_DB_PLAN.md)
+  aiModelsUpdated        AiModel[]        @relation("AiModelUpdatedBy")
+  aiAgentsUpdated        AiAgent[]        @relation("AiAgentUpdatedBy")
+  aiAgentVersionsCreated AiAgentVersion[] @relation("AiAgentVersionCreatedBy")
+  aiConversations        AiConversation[] @relation("AiConversationEmployee")
+  aiRuns                 AiRun[]          @relation("AiRunEmployee")
+  aiApprovalsRequested   AiApproval[]     @relation("AiApprovalRequestedFor")
+  aiApprovalsDecided     AiApproval[]     @relation("AiApprovalDecidedBy")
+  aiBudgets              AiBudget[]       @relation("AiBudgetEmployee")
+  aiBudgetsUpdated       AiBudget[]       @relation("AiBudgetUpdatedBy")
   assignments        CustomerAssignment[] @relation("AssignmentEmployee")
   assignmentsMade    CustomerAssignment[] @relation("AssignmentAssignedBy")
   auditEntries       AuditLog[]
@@ -1031,4 +1041,281 @@ model PrivilegedChangeRequest {
   @@index([executedById])
   @@index([status, expiresAt])
   @@map("privileged_change_request")
+}
+
+// ===== AI R1-2 (migration 20261209000000_ai_foundation; thiet ke docs/SISCOM_AI_R1_DB_PLAN.md) =====
+// CHECK, trigger (chi them / ket thuc mot lan / chieu trang thai), chi muc co dieu kien (uq_ai_run_one_running_per_conversation, uq_ai_budget_active)
+// chi nam trong migration.sql: Prisma khong mo ta duoc.
+enum AiMessageRole {
+  USER
+  ASSISTANT
+  TOOL
+
+  @@map("ai_message_role")
+}
+
+enum AiRunStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+  REFUSED_BUDGET
+  CANCELLED
+  TIMED_OUT
+  ABANDONED
+
+  @@map("ai_run_status")
+}
+
+enum AiApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  EXECUTED
+  FAILED
+
+  @@map("ai_approval_status")
+}
+
+enum AiBudgetScope {
+  GLOBAL
+  AGENT
+  EMPLOYEE_DEFAULT
+  EMPLOYEE
+
+  @@map("ai_budget_scope")
+}
+
+enum AiBudgetPeriod {
+  DAY
+  MONTH
+
+  @@map("ai_budget_period")
+}
+
+model AiModel {
+  id                         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  providerKey                String   @map("provider_key") @db.VarChar(40)
+  modelId                    String   @map("model_id") @db.VarChar(120)
+  displayName                String   @map("display_name") @db.VarChar(120)
+  supportsTools              Boolean  @default(false) @map("supports_tools")
+  inputPriceMicroUsdPerMtok  BigInt   @map("input_price_micro_usd_per_mtok")
+  outputPriceMicroUsdPerMtok BigInt   @map("output_price_micro_usd_per_mtok")
+  isEnabled                  Boolean  @default(false) @map("is_enabled")
+  createdAt                  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                  DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedById                String?  @map("updated_by") @db.Uuid
+
+  updatedBy        Employee?        @relation("AiModelUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  versionsPrimary  AiAgentVersion[] @relation("AiAgentVersionModel")
+  versionsFallback AiAgentVersion[] @relation("AiAgentVersionFallbackModel")
+
+  @@unique([providerKey, modelId])
+  @@map("ai_model")
+}
+
+model AiAgent {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code             String   @unique @db.VarChar(40)
+  name             String   @db.VarChar(120)
+  isEnabled        Boolean  @default(false) @map("is_enabled")
+  currentVersionId String?  @unique @map("current_version_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedById      String?  @map("updated_by") @db.Uuid
+
+  currentVersion AiAgentVersion?  @relation("AiAgentCurrentVersion", fields: [currentVersionId], references: [id], onDelete: Restrict)
+  updatedBy      Employee?        @relation("AiAgentUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  versions       AiAgentVersion[] @relation("AiAgentVersions")
+  conversations  AiConversation[]
+  budgets        AiBudget[]
+
+  @@map("ai_agent")
+}
+
+model AiAgentVersion {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  agentId         String   @map("agent_id") @db.Uuid
+  versionNo       Int      @map("version_no")
+  modelId         String   @map("model_id") @db.Uuid
+  fallbackModelId String?  @map("fallback_model_id") @db.Uuid
+  systemPrompt    String   @map("system_prompt")
+  toolCodes       String[] @default([]) @map("tool_codes")
+  maxToolRounds   Int      @map("max_tool_rounds")
+  maxOutputTokens Int      @map("max_output_tokens")
+  timeoutSeconds  Int      @map("timeout_seconds")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  createdById     String   @map("created_by") @db.Uuid
+
+  agent         AiAgent  @relation("AiAgentVersions", fields: [agentId], references: [id], onDelete: Restrict)
+  model         AiModel  @relation("AiAgentVersionModel", fields: [modelId], references: [id], onDelete: Restrict)
+  fallbackModel AiModel? @relation("AiAgentVersionFallbackModel", fields: [fallbackModelId], references: [id], onDelete: Restrict)
+  createdBy     Employee @relation("AiAgentVersionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  currentOf     AiAgent? @relation("AiAgentCurrentVersion")
+  runs          AiRun[]
+
+  @@unique([agentId, versionNo])
+  @@index([modelId])
+  @@index([fallbackModelId])
+  @@map("ai_agent_version")
+}
+
+model AiConversation {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  agentId       String   @map("agent_id") @db.Uuid
+  employeeId    String   @map("employee_id") @db.Uuid
+  title         String?  @db.VarChar(200)
+  subjectType   String?  @map("subject_type") @db.VarChar(40)
+  subjectId     String?  @map("subject_id") @db.Uuid
+  dataClasses   String[] @default([]) @map("data_classes")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastMessageAt DateTime @default(now()) @map("last_message_at") @db.Timestamptz(3)
+
+  agent    AiAgent     @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  employee Employee    @relation("AiConversationEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  messages AiMessage[]
+  runs     AiRun[]
+
+  @@index([employeeId, lastMessageAt(sort: Desc)])
+  @@index([agentId])
+  @@map("ai_conversation")
+}
+
+model AiMessage {
+  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId String        @map("conversation_id") @db.Uuid
+  seq            Int
+  runId          String?       @map("run_id") @db.Uuid
+  role           AiMessageRole
+  content        Json
+  contentVersion Int           @default(1) @map("content_version") @db.SmallInt
+  dataClasses    String[]      @default([]) @map("data_classes")
+  sourceRefs     Json          @default("[]") @map("source_refs")
+  isReusable     Boolean       @default(true) @map("is_reusable")
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  run          AiRun?         @relation(fields: [runId], references: [id], onDelete: Restrict)
+
+  @@unique([conversationId, seq])
+  @@index([runId])
+  @@map("ai_message")
+}
+
+model AiRun {
+  id                     String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId         String      @map("conversation_id") @db.Uuid
+  agentVersionId         String      @map("agent_version_id") @db.Uuid
+  employeeId             String      @map("employee_id") @db.Uuid
+  providerKey            String      @map("provider_key") @db.VarChar(40)
+  modelIdText            String      @map("model_id_text") @db.VarChar(120)
+  status                 AiRunStatus @default(RUNNING)
+  inputTokens            Int         @default(0) @map("input_tokens")
+  outputTokens           Int         @default(0) @map("output_tokens")
+  costMicroUsd           BigInt      @default(0) @map("cost_micro_usd")
+  costUncertain          Boolean     @default(false) @map("cost_uncertain")
+  attempts               Int         @default(0)
+  reservedCostMicroUsd   BigInt      @map("reserved_cost_micro_usd")
+  deadlineAt             DateTime    @map("deadline_at") @db.Timestamptz(3)
+  heartbeatAt            DateTime    @default(now()) @map("heartbeat_at") @db.Timestamptz(3)
+  workerId               String      @map("worker_id") @db.VarChar(64)
+  providerRequestId      String?     @map("provider_request_id") @db.VarChar(120)
+  closedBy               String?     @map("closed_by") @db.VarChar(12)
+  reconciledAt           DateTime?   @map("reconciled_at") @db.Timestamptz(3)
+  reconciledInputTokens  Int?        @map("reconciled_input_tokens")
+  reconciledOutputTokens Int?        @map("reconciled_output_tokens")
+  reconciledCostMicroUsd BigInt?     @map("reconciled_cost_micro_usd")
+  reconcileNote          String?     @map("reconcile_note") @db.VarChar(500)
+  toolRounds             Int         @default(0) @map("tool_rounds")
+  dataClasses            String[]    @default([]) @map("data_classes")
+  errorCode              String?     @map("error_code") @db.VarChar(60)
+  requestId              String?     @map("request_id") @db.VarChar(64)
+  startedAt              DateTime    @default(now()) @map("started_at") @db.Timestamptz(3)
+  finishedAt             DateTime?   @map("finished_at") @db.Timestamptz(3)
+
+  conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  agentVersion AiAgentVersion @relation(fields: [agentVersionId], references: [id], onDelete: Restrict)
+  employee     Employee       @relation("AiRunEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  messages     AiMessage[]
+  toolCalls    AiToolCall[]
+  approvals    AiApproval[]
+
+  @@index([employeeId, startedAt])
+  @@index([conversationId])
+  @@index([startedAt])
+  @@index([agentVersionId])
+  @@map("ai_run")
+}
+
+model AiToolCall {
+  id             BigInt   @id @default(autoincrement())
+  runId          String   @map("run_id") @db.Uuid
+  seq            Int
+  toolCode       String   @map("tool_code") @db.VarChar(60)
+  permissionCode String?  @map("permission_code") @db.VarChar(80)
+  scope          String?  @db.VarChar(12)
+  allowed        Boolean
+  argsRedacted   Json     @default("{}") @map("args_redacted")
+  dataClasses    String[] @default([]) @map("data_classes")
+  sourceRefs     Json     @default("[]") @map("source_refs")
+  isReusable     Boolean  @default(true) @map("is_reusable")
+  rowCount       Int      @default(0) @map("row_count")
+  durationMs     Int      @default(0) @map("duration_ms")
+  occurredAt     DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  run AiRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+
+  @@unique([runId, seq])
+  @@map("ai_tool_call")
+}
+
+model AiApproval {
+  id               String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  runId            String           @map("run_id") @db.Uuid
+  kind             String           @db.VarChar(40)
+  title            String           @db.VarChar(200)
+  payload          Json
+  payloadHash      String           @map("payload_hash") @db.VarChar(64)
+  dataClasses      String[]         @default([]) @map("data_classes")
+  sourceRefs       Json             @default("[]") @map("source_refs")
+  status           AiApprovalStatus @default(PENDING)
+  requestedForId   String           @map("requested_for") @db.Uuid
+  decidedById      String?          @map("decided_by") @db.Uuid
+  decidedAt        DateTime?        @map("decided_at") @db.Timestamptz(3)
+  executedAt       DateTime?        @map("executed_at") @db.Timestamptz(3)
+  decisionNote     String?          @map("decision_note") @db.VarChar(2000)
+  resultEntityType String?          @map("result_entity_type") @db.VarChar(40)
+  resultEntityId   String?          @map("result_entity_id") @db.Uuid
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt        DateTime         @map("expires_at") @db.Timestamptz(3)
+
+  run          AiRun     @relation(fields: [runId], references: [id], onDelete: Restrict)
+  requestedFor Employee  @relation("AiApprovalRequestedFor", fields: [requestedForId], references: [id], onDelete: Restrict)
+  decidedBy    Employee? @relation("AiApprovalDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
+
+  @@index([status, expiresAt])
+  @@index([requestedForId, createdAt])
+  @@index([runId])
+  @@map("ai_approval")
+}
+
+model AiBudget {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scopeType       AiBudgetScope  @map("scope_type")
+  agentId         String?        @map("agent_id") @db.Uuid
+  employeeId      String?        @map("employee_id") @db.Uuid
+  period          AiBudgetPeriod
+  maxCostMicroUsd BigInt?        @map("max_cost_micro_usd")
+  maxRuns         Int?           @map("max_runs")
+  isActive        Boolean        @default(true) @map("is_active")
+  updatedAt       DateTime       @default(now()) @map("updated_at") @db.Timestamptz(3)
+  updatedById     String?        @map("updated_by") @db.Uuid
+
+  agent     AiAgent?  @relation(fields: [agentId], references: [id], onDelete: Restrict)
+  employee  Employee? @relation("AiBudgetEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  updatedBy Employee? @relation("AiBudgetUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@index([agentId])
+  @@index([employeeId])
+  @@map("ai_budget")
 }

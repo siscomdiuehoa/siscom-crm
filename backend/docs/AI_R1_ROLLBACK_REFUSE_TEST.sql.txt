@@ -1,0 +1,94 @@
+-- SISCOM CRM - AI R1-2: BAI TAI HIEN (RED mong doi, T7 / T8 - docs/SISCOM_AI_R1_DB_PLAN.md muc 6.1, 7.1) - AI_R1_ROLLBACK PHAI TU CHOI.
+-- CHI CHAY TREN DB TAM CUA CI (siscom_crm_test_*), bang chu so huu bang. Mo transaction ngoai, tao DUNG MOT tinh huong (bien psql r12_case),
+--   roi goi rollback (\ir): rollback RAISE "TU CHOI (..)" => psql thoat khac 0, transaction ngoai bi huy: KHONG con du lieu thu va KHONG co gi
+--   bi rollback. CI chay lan luot tung tinh huong va kiem thong bao TU CHOI tuong ung (mau QUOTES_Q2_ROLLBACK_REFUSE_TEST).
+-- Tinh huong (-v r12_case=...):
+--   T7 (dieu kien 1): ai_model | ai_agent | ai_agent_version | ai_conversation | ai_run | ai_message | ai_tool_call | ai_approval | ai_budget
+--       => "TU CHOI (1): con du lieu AI: ... <bang>=n" (ai_agent: "TU CHOI (1): ai_agent khong con dung hai dong nap san")
+--   T8 (dieu kien 2): role_permission => "TU CHOI (2): con 1 dong role_permission"; pcr => "TU CHOI (2): con 1 yeu cau dac quyen"
+--   dieu kien 4: outside_fk => "TU CHOI (4)"; dieu kien 5: newer_migration => "TU CHOI (5)"
+-- Du lieu gia: nhan vien is_demo, email example.invalid, model 'fake'. Khong goi nha cung cap nao.
+\set ON_ERROR_STOP on
+\pset pager off
+SET client_encoding TO 'UTF8';
+-- Chon tinh huong: bien psql (-v r12_case=ai_run) HOAC tham so ket noi (PGOPTIONS='-c r12rf.case=ai_run' - CI dung cach nay vi
+--   scripts/ci/pg-sql-check.sh khong chuyen bien psql; libpq gui PGOPTIONS len server).
+\if :{?r12_case}
+SELECT set_config('r12rf.case', :'r12_case', false) AS tinh_huong;
+\endif
+DO $$ BEGIN
+  IF coalesce(current_setting('r12rf.case', true), '') = '' THEN
+    RAISE EXCEPTION 'Thieu tinh huong: -v r12_case=... hoac PGOPTIONS=''-c r12rf.case=...''.';
+  END IF;
+  IF current_database() !~ '^siscom_crm_test_[0-9]{8}_[0-9]{6}$' THEN RAISE EXCEPTION 'TU CHOI CHAY BAI THU: % khong phai DB tam CI.', current_database(); END IF;
+  IF NOT EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261209000000_ai_foundation') THEN
+    RAISE EXCEPTION 'Chua ap migration 20261209000000_ai_foundation.';
+  END IF;
+  IF current_setting('r12rf.case') NOT IN ('ai_model', 'ai_agent', 'ai_agent_version', 'ai_conversation', 'ai_run', 'ai_message', 'ai_tool_call',
+       'ai_approval', 'ai_budget', 'role_permission', 'pcr', 'outside_fk', 'newer_migration') THEN
+    RAISE EXCEPTION 'r12_case la: %', current_setting('r12rf.case');
+  END IF;
+END $$;
+BEGIN;
+DO $$
+DECLARE c CONSTANT text := current_setting('r12rf.case');
+  e1 CONSTANT uuid := '6c700000-0000-4000-8000-000000000021'; e2 CONSTANT uuid := '6c700000-0000-4000-8000-000000000022';
+  m1 CONSTANT uuid := '6c700000-0000-4000-8000-000000000031'; v1 CONSTANT uuid := '6c700000-0000-4000-8000-000000000041';
+  c1 CONSTANT uuid := '6c700000-0000-4000-8000-000000000051'; r1 CONSTANT uuid := '6c700000-0000-4000-8000-000000000061';
+  ro CONSTANT uuid := '6c700000-0000-4000-8000-000000000071'; pm CONSTANT uuid := '6c700000-0000-4000-8000-000000000081';
+  v_agent uuid; v_payload jsonb;
+BEGIN
+  INSERT INTO public.employee (id, full_name, email, status, is_demo) VALUES
+   (e1, 'R12 RF NV 1', 'r12.rf1@example.invalid', 'ACTIVE', true), (e2, 'R12 RF NV 2', 'r12.rf2@example.invalid', 'ACTIVE', true);
+  SELECT id INTO v_agent FROM public.ai_agent WHERE code = 'sales';
+  -- chuoi phu thuoc cho cac bang con: model -> phien ban -> cuoc tro chuyen -> luot RUNNING
+  IF c IN ('ai_model', 'ai_agent_version', 'ai_conversation', 'ai_run', 'ai_message', 'ai_tool_call', 'ai_approval') THEN
+    INSERT INTO public.ai_model (id, provider_key, model_id, display_name, input_price_micro_usd_per_mtok, output_price_micro_usd_per_mtok)
+    VALUES (m1, 'fake', 'fake-model-rf', 'Fake RF', 0, 0);
+  END IF;
+  IF c IN ('ai_agent_version', 'ai_conversation', 'ai_run', 'ai_message', 'ai_tool_call', 'ai_approval') THEN
+    INSERT INTO public.ai_agent_version (id, agent_id, version_no, model_id, system_prompt, max_tool_rounds, max_output_tokens, timeout_seconds, created_by)
+    VALUES (v1, v_agent, 1, m1, 'Tro ly thu (du lieu gia).', 1, 100, 30, e1);
+  END IF;
+  IF c IN ('ai_conversation', 'ai_run', 'ai_message', 'ai_tool_call', 'ai_approval') THEN
+    INSERT INTO public.ai_conversation (id, agent_id, employee_id) VALUES (c1, v_agent, e1);
+  END IF;
+  IF c IN ('ai_run', 'ai_message', 'ai_tool_call', 'ai_approval') THEN
+    INSERT INTO public.ai_run (id, conversation_id, agent_version_id, employee_id, provider_key, model_id_text, reserved_cost_micro_usd, deadline_at, worker_id)
+    VALUES (r1, c1, v1, e1, 'fake', 'fake-model-rf', 0, now() + interval '2 minutes', 'w-rf');
+  END IF;
+  IF c = 'ai_message' THEN
+    INSERT INTO public.ai_message (conversation_id, seq, run_id, role, content) VALUES (c1, 1, r1, 'USER', '{"text":"thu"}');
+  ELSIF c = 'ai_tool_call' THEN
+    INSERT INTO public.ai_tool_call (run_id, seq, tool_code, allowed) VALUES (r1, 1, 'crm.customer.search', false);
+  ELSIF c = 'ai_approval' THEN
+    v_payload := '{"note":"thu"}';
+    INSERT INTO public.ai_approval (run_id, kind, title, payload, payload_hash, requested_for, expires_at)
+    VALUES (r1, 'activity.create', 'De xuat thu', v_payload, encode(sha256(convert_to(v_payload::text, 'UTF8')), 'hex'), e1, now() + interval '1 day');
+  ELSIF c = 'ai_budget' THEN
+    INSERT INTO public.ai_budget (scope_type, period, max_runs) VALUES ('GLOBAL', 'DAY', 1);
+  ELSIF c = 'ai_agent' THEN
+    -- truong hop kho nhat: KHONG them dong, chi sua ten + nguoi sua cua dong nap san
+    UPDATE public.ai_agent SET name = 'Sales Agent (da sua)', updated_by = e1 WHERE id = v_agent;
+  ELSIF c IN ('role_permission', 'pcr') THEN
+    INSERT INTO public.permission (id, code) VALUES (pm, 'ai.sales.use') ON CONFLICT (code) DO NOTHING;
+    SELECT id INTO STRICT v_payload FROM (SELECT to_jsonb(id) AS id FROM public.permission WHERE code = 'ai.sales.use') s;
+    INSERT INTO public.role (id, code, name, is_system, is_confirmed) VALUES (ro, 'zz_r12_rf', 'R12 RF vai tro thu', false, true);
+    IF c = 'role_permission' THEN
+      INSERT INTO public.role_permission (role_id, permission_id, scope) VALUES (ro, (v_payload #>> '{}')::uuid, 'ALL');
+    ELSE
+      PERFORM set_config('app.actor_employee_id', e1::text, true);
+      v_payload := jsonb_build_object('op', 'ADD', 'permissionId', v_payload #>> '{}', 'scope', 'ALL');
+      INSERT INTO public.privileged_change_request (type, subject_role_id, payload, payload_hash, requested_by, expires_at)
+      VALUES ('ROLE_PERMISSION_CHANGE', ro, v_payload, encode(sha256(convert_to(v_payload::text, 'UTF8')), 'hex'), e1, now() + interval '1 hour');
+    END IF;
+  ELSIF c = 'outside_fk' THEN
+    -- doi tuong ngoai nhom R1 (vd bang dot R2) tro vao ai_agent: rollback phai bat rollback dot moi truoc
+    CREATE TABLE public.zz_r12_rf_dep (id uuid PRIMARY KEY, agent_id uuid NOT NULL REFERENCES public.ai_agent(id));
+  ELSIF c = 'newer_migration' THEN
+    INSERT INTO public._prisma_migrations (id, checksum, migration_name, finished_at, applied_steps_count)
+    VALUES ('6c700000-0000-4000-8000-000000000091', repeat('0', 64), '20991231000000_zz_r12_rf_moi_hon', now(), 1);
+  END IF;
+END $$;
+\ir AI_R1_ROLLBACK.sql.txt
+SELECT 'KHONG DAT: rollback KHONG tu choi (tinh huong ' || current_setting('r12rf.case') || ')' AS loi;

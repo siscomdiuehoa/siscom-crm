@@ -216,6 +216,24 @@ d('B1.4 P3 — S1 tách role: siscom_app chỉ DML, siscom_migrator chủ sở h
     expect(await appTry('TRUNCATE public.quote_user_template_default')).toBe('42501');
   });
 
+  it('AI R1-2 (APP_GRANTS_V5 mục 2f, kế hoạch mục 5.4): app SELECT + INSERT 9 bảng ai_*; UPDATE chỉ 6 bảng; 3 bảng chỉ thêm không UPDATE; không DELETE / TRUNCATE; siscom_auth không có quyền nào', async () => {
+    const upd = new Set(['ai_agent', 'ai_approval', 'ai_budget', 'ai_conversation', 'ai_model', 'ai_run']);
+    const tables = ['ai_agent', 'ai_agent_version', 'ai_approval', 'ai_budget', 'ai_conversation', 'ai_message', 'ai_model', 'ai_run', 'ai_tool_call'];
+    const r = await prisma.$queryRaw<{ t: string; sel: boolean; ins: boolean; upd: boolean; del: boolean; trunc: boolean; auth: boolean }[]>`
+      SELECT t, has_table_privilege('siscom_app', 'public.' || t, 'SELECT') AS sel, has_table_privilege('siscom_app', 'public.' || t, 'INSERT') AS ins,
+             has_any_column_privilege('siscom_app', 'public.' || t, 'UPDATE') AS upd, has_table_privilege('siscom_app', 'public.' || t, 'DELETE') AS del,
+             has_table_privilege('siscom_app', 'public.' || t, 'TRUNCATE') AS trunc,
+             (has_any_column_privilege('siscom_auth', 'public.' || t, 'SELECT') OR has_any_column_privilege('siscom_auth', 'public.' || t, 'INSERT')) AS auth
+      FROM unnest(${tables}::text[]) AS t ORDER BY t`;
+    expect(r).toEqual(tables.map((t) => ({ t, sel: true, ins: true, upd: upd.has(t), del: false, trunc: false, auth: false })));
+    await prisma.$executeRawUnsafe("INSERT INTO public.ai_message (conversation_id, seq, role, content) SELECT gen_random_uuid(), 1, 'USER', '{}' WHERE false");
+    await prisma.$executeRawUnsafe('UPDATE public.ai_run SET heartbeat_at = heartbeat_at WHERE false');
+    expect(await appTry('UPDATE public.ai_message SET seq = seq WHERE false')).toBe('42501');
+    expect(await appTry('UPDATE public.ai_tool_call SET allowed = allowed WHERE false')).toBe('42501');
+    expect(await appTry('DELETE FROM public.ai_run WHERE false')).toBe('42501');
+    expect(await appTry('TRUNCATE public.ai_budget')).toBe('42501');
+  });
+
   it('siscom_app không tự nâng quyền: GRANT cho chính mình (PostgreSQL chỉ WARNING, không lỗi) KHÔNG có hiệu lực; đổi chủ sở hữu/role/SET ROLE bị 42501', async () => {
     // GRANT bởi role không sở hữu và không có grant option: PostgreSQL trả "no privileges were granted" (WARNING) và thoát 0 —
     // nên kiểm HIỆU QUẢ (quyền sau đó vẫn không có), không kiểm mã lỗi. Thử ngoài transaction để chắc không có gì "dính" lại.

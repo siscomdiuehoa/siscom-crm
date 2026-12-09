@@ -21,6 +21,7 @@
 --     INSERT+UPDATE: customer, contact, customer_assignment, activity (B3 A3), activity_access + activity_transfer_request (B3 A3, khi bang ton tai),
 --                    opportunity (Sales S3, khi bang ton tai), opportunity_document (Sales S9b, khi bang ton tai - chi them / xoa mem, trigger chan sua).
 --                    quote, quote_template, quote_user_default (Bao gia Q3, khi bang ton tai), quote_user_template_default (mac dinh theo loai bao gia, khi bang ton tai). INSERT+UPDATE+DELETE: quote_version, quote_line (Bao gia Q3 - xoa NHAP; trigger chan phan con lai).
+--                    AI R1-2 (muc 2f, khi bang ton tai): INSERT+UPDATE ai_model, ai_agent, ai_budget, ai_conversation, ai_run, ai_approval; CHI INSERT ai_agent_version, ai_message, ai_tool_call.
 --     INSERT: audit_log, opportunity_change (Sales S3, khi bang ton tai; KHONG UPDATE - lich su chi them, trigger cung chan). Sequence: USAGE + SELECT. KHONG ham dac quyen nao. KHONG TRUNCATE bang nao; KHONG DELETE bang nao NGOAI quote_version, quote_line (xoa mem / thu hoi = UPDATE).
 --   Quyen mac dinh: siscom_app nhu V2 (bang moi SELECT; sequence USAGE/SELECT); siscom_auth KHONG co quyen mac dinh.
 -- Rollback P3c (ve P3b): (1) trien khai lai backend BAN TRUOC P3c (ma P3c o production bat buoc AUTH_DATABASE_URL - chi bo bien thi khong
@@ -165,6 +166,16 @@ SELECT CASE WHEN to_regclass('public.quote_version') IS NULL THEN 'SELECT ''quot
             ELSE 'GRANT INSERT, UPDATE, DELETE ON public.quote_version TO siscom_app' END \gexec
 SELECT CASE WHEN to_regclass('public.quote_line') IS NULL THEN 'SELECT ''quote_line: chua co bang (bo qua)'''
             ELSE 'GRANT INSERT, UPDATE, DELETE ON public.quote_line TO siscom_app' END \gexec
+-- 2f. AI R1-2 (docs/SISCOM_AI_R1_DB_PLAN.md muc 5.4): 9 bang cua 20261209000000_ai_foundation co the CHUA ton tai (DB truoc R1-2 hoac da rollback) => cap co
+--     dieu kien (nen V5 van la duong rollback: sau AI_R1_ROLLBACK cac bang khong con, muc nay tu bo qua). KHONG DELETE, KHONG TRUNCATE bang ai_* nao.
+--     ai_model, ai_agent, ai_budget: INSERT + UPDATE. ai_agent_version, ai_message, ai_tool_call: CHI INSERT (chi them; trigger cung chan).
+--     ai_conversation, ai_run, ai_approval: INSERT + UPDATE (trigger gioi han cot / chieu chuyen trang thai). Sequence ai_tool_call_id_seq: muc 3 (USAGE + SELECT).
+--     siscom_auth / siscom_acct: KHONG quyen nao tren bang ai_*.
+SELECT CASE WHEN to_regclass('public.' || t) IS NULL THEN format('SELECT %L', t || ': chua co bang (bo qua)')
+            ELSE format('GRANT %s ON public.%I TO siscom_app', p, t) END
+  FROM (VALUES ('ai_model', 'INSERT, UPDATE'), ('ai_agent', 'INSERT, UPDATE'), ('ai_budget', 'INSERT, UPDATE'),
+               ('ai_agent_version', 'INSERT'), ('ai_message', 'INSERT'), ('ai_tool_call', 'INSERT'),
+               ('ai_conversation', 'INSERT, UPDATE'), ('ai_run', 'INSERT, UPDATE'), ('ai_approval', 'INSERT, UPDATE')) AS m(t, p) \gexec
 GRANT INSERT ON public.audit_log TO siscom_app;
 -- 3. Sequence: sinh ma (nextval) va doc; khong setval
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO siscom_app;
@@ -202,9 +213,9 @@ COMMIT;
 -- ham_api=0, sequence_UPDATE=0, auth_session_SELECT=f. auth: INSERT=2 (auth_session, audit_log), UPDATE=2, cot_credential=7, ham_api=1, customer_SELECT=f.
 -- B1.4: khi co remember_device => auth INSERT=3, UPDATE=3 (them remember_device); app khong quyen nao tren remember_device.
 -- has_any_column_privilege: tinh ca quyen theo cot (I-4). (Chu thich cu tu V2 "gom employee_credential => 5" khong con dung tu P3c; V4: app UPDATE 4 bang, 6 khi co bang B3.)
-SELECT 'bang_app_INSERT (phai 5; co bang B3: 7; co them bang Sales: 9; co them opportunity_document: 10)' AS muc, count(*)::text AS gia_tri FROM pg_tables t WHERE t.schemaname = 'public'
+SELECT 'bang_app_INSERT (phai 5; co bang B3: 7; co them bang Sales: 9; co them opportunity_document: 10; + bang bao gia; + 9 khi co bang AI R1-2)' AS muc, count(*)::text AS gia_tri FROM pg_tables t WHERE t.schemaname = 'public'
   AND has_any_column_privilege('siscom_app', format('%I.%I', t.schemaname, t.tablename), 'INSERT')
-UNION ALL SELECT 'bang_app_UPDATE (phai 4; co bang B3: 6; co them opportunity: 7; co them opportunity_document: 8)', count(*)::text FROM pg_tables t WHERE t.schemaname = 'public'
+UNION ALL SELECT 'bang_app_UPDATE (phai 4; co bang B3: 6; co them opportunity: 7; co them opportunity_document: 8; + bang bao gia; + 6 khi co bang AI R1-2)', count(*)::text FROM pg_tables t WHERE t.schemaname = 'public'
   AND has_any_column_privilege('siscom_app', format('%I.%I', t.schemaname, t.tablename), 'UPDATE')
 UNION ALL SELECT 'bang_app_DELETE (phai 0; co bang bao gia: 2 = quote_version, quote_line)', count(*)::text FROM pg_tables t WHERE t.schemaname = 'public'
   AND has_table_privilege('siscom_app', format('%I.%I', t.schemaname, t.tablename), 'DELETE')
@@ -212,6 +223,13 @@ UNION ALL SELECT 'bang_app_DELETE_ngoai_bao_gia (phai 0)', count(*)::text FROM p
   AND has_table_privilege('siscom_app', format('%I.%I', t.schemaname, t.tablename), 'DELETE')
 UNION ALL SELECT 'bao_gia_app_ghi_dung_ma_tran (phai t; chua co bang: t)', (to_regclass('public.quote') IS NULL OR (has_table_privilege('siscom_app', 'public.quote', 'INSERT') AND has_table_privilege('siscom_app', 'public.quote', 'UPDATE') AND NOT has_table_privilege('siscom_app', 'public.quote', 'DELETE') AND has_table_privilege('siscom_app', 'public.quote_template', 'INSERT') AND has_table_privilege('siscom_app', 'public.quote_template', 'UPDATE') AND NOT has_table_privilege('siscom_app', 'public.quote_template', 'DELETE') AND has_table_privilege('siscom_app', 'public.quote_user_default', 'INSERT') AND has_table_privilege('siscom_app', 'public.quote_user_default', 'UPDATE') AND NOT has_table_privilege('siscom_app', 'public.quote_user_default', 'DELETE') AND has_table_privilege('siscom_app', 'public.quote_version', 'INSERT') AND has_table_privilege('siscom_app', 'public.quote_version', 'UPDATE') AND has_table_privilege('siscom_app', 'public.quote_version', 'DELETE') AND has_table_privilege('siscom_app', 'public.quote_line', 'INSERT') AND has_table_privilege('siscom_app', 'public.quote_line', 'UPDATE') AND has_table_privilege('siscom_app', 'public.quote_line', 'DELETE')))::text
 UNION ALL SELECT 'mac_dinh_theo_loai_app_INSERT_UPDATE_khong_DELETE (phai t; chua co bang: t)', (CASE WHEN to_regclass('public.quote_user_template_default') IS NULL THEN true ELSE has_table_privilege('siscom_app', 'public.quote_user_template_default', 'INSERT') AND has_table_privilege('siscom_app', 'public.quote_user_template_default', 'UPDATE') AND NOT has_table_privilege('siscom_app', 'public.quote_user_template_default', 'DELETE') AND NOT has_table_privilege('siscom_app', 'public.quote_user_template_default', 'TRUNCATE') END)::text
+UNION ALL SELECT 'ai_app_ghi_dung_ma_tran_5_4 (phai t; chua co bang: t)', (to_regclass('public.ai_run') IS NULL OR NOT EXISTS (
+    SELECT 1 FROM (VALUES ('ai_model', true), ('ai_agent', true), ('ai_budget', true), ('ai_agent_version', false), ('ai_message', false), ('ai_tool_call', false),
+                          ('ai_conversation', true), ('ai_run', true), ('ai_approval', true)) AS m(t, upd)
+     WHERE NOT has_table_privilege('siscom_app', 'public.' || m.t, 'SELECT') OR NOT has_table_privilege('siscom_app', 'public.' || m.t, 'INSERT')
+        OR has_any_column_privilege('siscom_app', 'public.' || m.t, 'UPDATE') IS DISTINCT FROM m.upd
+        OR has_table_privilege('siscom_app', 'public.' || m.t, 'DELETE') OR has_table_privilege('siscom_app', 'public.' || m.t, 'TRUNCATE')
+        OR has_any_column_privilege('siscom_auth', 'public.' || m.t, 'SELECT') OR has_any_column_privilege('siscom_auth', 'public.' || m.t, 'INSERT')))::text
 UNION ALL SELECT 'cot_credential_app_UPDATE (phai 0)', count(*)::text FROM information_schema.column_privileges
   WHERE grantee = 'siscom_app' AND table_schema = 'public' AND table_name = 'employee_credential' AND privilege_type = 'UPDATE'
 UNION ALL SELECT 'ham_api_app_EXECUTE (phai 0)', count(*)::text FROM pg_proc p JOIN pg_namespace ns ON ns.oid = p.pronamespace
