@@ -66,11 +66,11 @@ describe('bộ quét lượt chạy treo', () => {
     const w = new MemoryWorld();
     const workerFirst = await begin(w);
     const sweeperFirst = await begin(w);
-    const closeInput = { status: 'SUCCEEDED' as const, finishedAt: w.now(), providerKey: 'script', requestedModelIdText: 'model-a', servedModels: ['model-a'], servedModelUnknown: false, costUncertain: false, attempts: 1, inputTokens: 1, outputTokens: 1, costMicroUsd: 1n, toolRounds: 0, dataClasses: [], providerRequestId: null, errorCode: null, messages: [{ message: { role: 'assistant' as const, parts: [{ type: 'text' as const, text: 'trả lời' }] }, dataClasses: [], sourceRefs: [], isReusable: true }] };
+    const closeInput = { status: 'SUCCEEDED' as const, finishedAt: w.now(), providerKey: 'script', requestedModelIdText: 'model-a', servedModels: ['model-a'], servedModelUnknown: false, costUncertain: false, attempts: 1, attemptsExact: true, inputTokens: 1, outputTokens: 1, costMicroUsd: 1n, toolRounds: 0, dataClasses: [], providerRequestId: null, errorCode: null, messages: [{ message: { role: 'assistant' as const, parts: [{ type: 'text' as const, text: 'trả lời' }] }, dataClasses: [], sourceRefs: [], isReusable: true }] };
 
     // Tiến trình thắng: bộ quét thấy lượt đã đóng và không làm gì.
     expect(await w.close(workerFirst, 'w-1', closeInput)).toBe(true);
-    expect(await w.closeBySweeper(workerFirst, 'TIMED_OUT', 'SWEEP_DEADLINE', w.now())).toBe(false);
+    expect(await w.closeBySweeper(workerFirst, 'TIMED_OUT', 'SWEEP_DEADLINE', w.now(), w.now())).toBe(false);
     expect(w.run(workerFirst)).toMatchObject({ status: 'SUCCEEDED', closedBy: 'WORKER' });
 
     // Bộ quét thắng: câu trả lời đến muộn bị bỏ, không thành tin nhắn.
@@ -96,5 +96,24 @@ describe('bộ quét lượt chạy treo', () => {
     w.advance(40_000);
     const store = { listRunning: () => w.listRunning(), closeBySweeper: async (): Promise<boolean> => false };
     expect(await sweepOnce(store, w.now())).toEqual({ examined: 1, timedOut: [], abandoned: [], lostRace: [runId] });
+  });
+  it('PR286-R1-STATE-01: nhịp báo mới đến SAU khi bộ quét đọc danh sách => bộ quét thua, lượt vẫn chạy', async () => {
+    const w = new MemoryWorld();
+    const runId = await begin(w, { timeoutMs: 10 * 60_000 });
+    w.advance(DEFAULT_SWEEP_CONFIG.heartbeatStaleMs + 1_000);
+    const listed = await w.listRunning();
+    expect(classifyStalled(listed[0], w.now())).toBe('ABANDONED');
+    expect(await w.heartbeat(runId, 'w-1', w.now())).toBe(true);
+    const store = { listRunning: async () => listed, closeBySweeper: w.closeBySweeper.bind(w) };
+    expect(await sweepOnce(store, w.now())).toMatchObject({ abandoned: [], lostRace: [runId] });
+    expect(w.run(runId).status).toBe('RUNNING');
+  });
+
+  it('PR286-R1-STATE-01: đóng TIMED_OUT khi hạn chót chưa qua => từ chối', async () => {
+    const w = new MemoryWorld();
+    const runId = await begin(w);
+    expect(await w.closeBySweeper(runId, 'TIMED_OUT', 'SWEEP_DEADLINE', w.now(), new Date(0))).toBe(false);
+    expect(await w.closeBySweeper(runId, 'ABANDONED', 'SWEEP_NO_HEARTBEAT', w.now(), new Date(0))).toBe(false);
+    expect(w.run(runId).status).toBe('RUNNING');
   });
 });

@@ -1218,6 +1218,7 @@ model AiRun {
   // R1-5b-1 (20261210000000_ai_run_served_model): model THUC TE nha cung cap bao ve
   servedModels           String[]    @default([]) @map("served_models")
   servedModelUnknown     Boolean     @default(false) @map("served_model_unknown")
+  attemptsExact          Boolean     @default(false) @map("attempts_exact")
   reservedCostMicroUsd   BigInt      @map("reserved_cost_micro_usd")
   deadlineAt             DateTime    @map("deadline_at") @db.Timestamptz(3)
   heartbeatAt            DateTime    @default(now()) @map("heartbeat_at") @db.Timestamptz(3)

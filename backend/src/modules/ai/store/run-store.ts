@@ -12,8 +12,11 @@ import { MESSAGE_CONTENT_VERSION, normalizeServedModels, providerRequestIdForDb,
 // Đồng thời:
 //   - begin: khoá tư vấn theo giao dịch (pg_advisory_xact_lock) xếp hàng MỌI lần tạo lượt. Hạn mức toàn hệ thống áp cho mọi
 //     lượt, nên hai lượt bất kỳ đều có thể tranh cùng một trần: phải xếp hàng toàn bộ thì phép "đọc mức đã dùng → kiểm → ghi
-//     phần giữ chỗ" mới không bị hai giao dịch cùng vượt trần. Ở READ COMMITTED mỗi câu lệnh sau khi lấy khoá đều thấy dữ liệu
-//     của giao dịch trước đã commit.
+//     phần giữ chỗ" mới không bị hai giao dịch cùng vượt trần. Điều này CHỈ đúng ở READ COMMITTED: mỗi câu lệnh sau khi lấy
+//     khoá lấy ảnh dữ liệu mới, thấy phần giữ chỗ của giao dịch trước đã commit. Ở REPEATABLE READ / SERIALIZABLE ảnh dữ liệu
+//     được chụp ở câu lệnh ĐẦU TIÊN (chính câu lấy khoá, trước khi phải chờ) nên sẽ không thấy => có thể vượt trần
+//     (PR286-R1-COST-01). Vì vậy mọi giao dịch ở đây đặt RÕ mức cô lập READ COMMITTED (không dựa vào cấu hình mặc định của DB
+//     hay của vai trò), và begin còn tự kiểm lại mức cô lập thực tế ngay sau khi lấy khoá — sai thì dừng, không ghi gì.
 //   - close / appendToolCall: khoá dòng ai_run (FOR UPDATE / FOR SHARE) rồi mới kiểm `RUNNING + đúng tiến trình`, nên bộ quét
 //     (UPDATE … WHERE status = 'RUNNING') hoặc chờ, hoặc thắng trước — không bao giờ cả hai cùng ghi.
 //   - close SUCCEEDED: ghi tin nhắn TRƯỚC, đổi trạng thái SAU, trong một giao dịch (trigger fn_ai_run_child_ins chỉ cho gắn
@@ -23,6 +26,7 @@ type Tx = Prisma.TransactionClient;
 type Db = Pick<PrismaClient, '$transaction' | 'aiRun'>;
 
 export const AI_RUN_BEGIN_LOCK_KEY = 'siscom.ai.run.begin';
+export const AI_TX_ISOLATION = 'ReadCommitted' as const;
 
 export interface RunStoreOptions {
   // Trần thời gian của mỗi giao dịch (ms).
@@ -102,13 +106,15 @@ export class PrismaRunStore implements RunStorePort, SweepStorePort {
   }
 
   private tx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
-    return this.db.$transaction(fn, { timeout: this.opts.txTimeoutMs, maxWait: this.opts.txMaxWaitMs });
+    return this.db.$transaction(fn, { timeout: this.opts.txTimeoutMs, maxWait: this.opts.txMaxWaitMs, isolationLevel: AI_TX_ISOLATION });
   }
 
   async begin(input: BeginRunInput): Promise<BeginRunResult> {
     try {
       return await this.tx(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${AI_RUN_BEGIN_LOCK_KEY}, 0))`;
+        const iso = await tx.$queryRaw<{ iso: string }[]>`SELECT current_setting('transaction_isolation') AS iso`;
+        if (iso[0]?.iso !== 'read committed') throw new Error(`AI_RUN_BEGIN_ISOLATION: can READ COMMITTED, dang la ${iso[0]?.iso ?? '?'}`);
         const busy = await tx.aiRun.findFirst({ where: { conversationId: input.conversationId, status: 'RUNNING' }, select: { id: true } });
         if (busy) return BUSY;
 
@@ -241,6 +247,7 @@ export class PrismaRunStore implements RunStorePort, SweepStorePort {
           servedModelUnknown: served.servedModelUnknown,
           costUncertain: input.costUncertain,
           attempts: input.attempts,
+          attemptsExact: input.attemptsExact,
           inputTokens: input.inputTokens,
           outputTokens: input.outputTokens,
           costMicroUsd: input.costMicroUsd,
@@ -258,13 +265,16 @@ export class PrismaRunStore implements RunStorePort, SweepStorePort {
     return this.db.aiRun.findMany({ where: { status: 'RUNNING' }, select: { id: true, deadlineAt: true, heartbeatAt: true }, orderBy: { startedAt: 'asc' } });
   }
 
-  async closeBySweeper(runId: string, status: 'TIMED_OUT' | 'ABANDONED', errorCode: string, at: Date): Promise<boolean> {
+  async closeBySweeper(runId: string, status: 'TIMED_OUT' | 'ABANDONED', errorCode: string, at: Date, staleBefore: Date): Promise<boolean> {
     return this.tx(async (tx) => {
       // finished_at không được sớm hơn started_at (ck_air_finished): đồng hồ của bộ quét có thể lệch so với tiến trình đã tạo
       // lượt, nên lấy giá trị muộn hơn — một lượt lệch giờ không được làm hỏng cả vòng quét.
+      // Điều kiện treo được kiểm LẠI ngay trong câu cập nhật (PR286-R1-STATE-01): nhịp báo mới đến sau khi bộ quét đọc danh sách
+      // thì lượt không còn "mất nhịp" và bộ quét thua; hạn chót chưa qua thì không được đóng TIMED_OUT.
       const n = await tx.$executeRaw`
         UPDATE public.ai_run SET status = ${status}::public.ai_run_status, finished_at = GREATEST(${at}::timestamptz, started_at), closed_by = 'SWEEPER', error_code = ${errorCode}
-         WHERE id = ${runId}::uuid AND status = 'RUNNING'`;
+         WHERE id = ${runId}::uuid AND status = 'RUNNING'
+           AND CASE WHEN ${status} = 'TIMED_OUT' THEN deadline_at < ${at}::timestamptz ELSE heartbeat_at < ${staleBefore}::timestamptz END`;
       if (n !== 1) return false;
       await tx.auditLog.create({
         data: { actorType: 'SYSTEM', action: 'ai.run.sweep', entityType: 'ai_run', entityId: runId, summary: `Bo quet dong luot AI: ${status}`, changes: { status, errorCode } },

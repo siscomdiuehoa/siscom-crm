@@ -3,13 +3,20 @@
 --       PR284-R1-AUDIT-01). Chi chua gia tri nha cung cap that su bao; khong bao gio dien model da yeu cau thay cho gia tri thieu.
 --   (2) ai_tool_call.outcome: ket qua cua lan goi cong cu (OK / DENIED / BAD_ARGS / ERROR / TIMEOUT / WITHHELD) - ToolCallLog cua R1-5a co truong nay,
 --       cot "allowed" cua R1-2 chi phan biet DENIED voi phan con lai.
---   (3) fn_ai_run_guard: hai cot moi cung bi khoa khi luot da ket thuc (doi soat khong duoc doi), luot moi khong mang san gia tri.
+--   (3) ai_run.attempts_exact (Owner duyet 09/12/2026 cho PR286-R1-COST-02 / AUDIT-01): attempts co CHAC CHAN dung khong. false = attempts chi la
+--       can duoi (loi sau khi co the da gui, adapter co the tu gui lai ma khong bao, luot do bo quet dong). Doi soat chi nha han muc khi chac chan.
+--   (4) fn_ai_run_guard: ba cot moi cung bi khoa khi luot da ket thuc (doi soat khong duoc doi), luot moi khong mang san gia tri.
 -- Nguyen tu: Prisma gui ca tep trong MOT lenh nhieu cau (transaction ngam), giong 20261209000000_ai_foundation; ap bang psql thi bat buoc
 --   psql -1 -v ON_ERROR_STOP=1. Rollback: docs/AI_R1_ROLLBACK.sql.txt go ca hai migration AI (bang ai_* bi xoa nen khong can go tung cot).
 
--- 0. Tu choi neu ai_tool_call da co du lieu: cot outcome NOT NULL khong co gia tri mac dinh dung (khong doan ket qua cho dong cu).
+-- 0. Tu choi neu ai_run hoac ai_tool_call da co du lieu (PR286-R1-DB-01): cac cot moi khong co gia tri dung cho dong cu - khong biet model thuc te,
+--    khong biet so lan gui co chac chan khong, khong biet ket qua cong cu - nen KHONG doan. Migration chi ap tren DB chua co luot AI nao
+--    (20261209000000_ai_foundation chua chay tren DB that nao). Neu sau nay can ap len DB da co luot thi phai co ke hoach du lieu cu rieng, Owner duyet.
 DO $$
 BEGIN
+  IF EXISTS (SELECT 1 FROM public.ai_run) THEN
+    RAISE EXCEPTION 'TU CHOI: ai_run da co du lieu - khong the them served_models / served_model_unknown / attempts_exact ma khong doan gia tri cho luot cu.';
+  END IF;
   IF EXISTS (SELECT 1 FROM public.ai_tool_call) THEN
     RAISE EXCEPTION 'TU CHOI: ai_tool_call da co du lieu - khong the them cot outcome NOT NULL ma khong doan ket qua cho dong cu.';
   END IF;
@@ -24,11 +31,14 @@ CREATE OR REPLACE FUNCTION public.fn_ai_served_models_ok(p text[]) RETURNS boole
 -- 2. ai_run
 ALTER TABLE "ai_run"
   ADD COLUMN "served_models" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
-  ADD COLUMN "served_model_unknown" BOOLEAN NOT NULL DEFAULT false;
+  ADD COLUMN "served_model_unknown" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN "attempts_exact" BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE "ai_run"
   ADD CONSTRAINT ck_air_served_models CHECK (public.fn_ai_served_models_ok(served_models)),
   -- Dang chay hoac bi tu choi vi han muc: chua goi nha cung cap => chua co model thuc te nao
-  ADD CONSTRAINT ck_air_served_open   CHECK (status NOT IN ('RUNNING', 'REFUSED_BUDGET') OR (cardinality(served_models) = 0 AND NOT served_model_unknown));
+  ADD CONSTRAINT ck_air_served_open   CHECK (status NOT IN ('RUNNING', 'REFUSED_BUDGET') OR (cardinality(served_models) = 0 AND NOT served_model_unknown)),
+  -- Dang chay: chua chot so lan gui; bo quet dong luot thi giu false (khong biet tien trinh da gui bao nhieu lan)
+  ADD CONSTRAINT ck_air_attempts_open CHECK (status <> 'RUNNING' OR NOT attempts_exact);
 
 -- 3. ai_tool_call (bang dang rong - muc 0)
 ALTER TABLE "ai_tool_call" ADD COLUMN "outcome" VARCHAR(12) NOT NULL;
@@ -37,7 +47,7 @@ ALTER TABLE "ai_tool_call"
   -- Khop tool.ts: allowed = (outcome <> 'DENIED')
   ADD CONSTRAINT ck_aitc_allowed CHECK (allowed = (outcome <> 'DENIED'));
 
--- 4. fn_ai_run_guard: ban cua 20261209000000_ai_foundation + hai cot moi trong nhom "khoa khi da ket thuc".
+-- 4. fn_ai_run_guard: ban cua 20261209000000_ai_foundation + ba cot moi trong nhom "khoa khi da ket thuc".
 CREATE OR REPLACE FUNCTION public.fn_ai_run_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
 DECLARE v_owner uuid; v_agent uuid;
 BEGIN
@@ -45,8 +55,8 @@ BEGIN
     IF NOT (NEW.status = 'RUNNING' OR (NEW.status = 'REFUSED_BUDGET' AND NEW.closed_by = 'WORKER')) THEN
       RAISE EXCEPTION 'AI_RUN_INSERT_STATE: luot moi chi o trang thai RUNNING hoac REFUSED_BUDGET (closed_by WORKER).' USING ERRCODE = 'restrict_violation', CONSTRAINT = 'AI_RUN_INSERT_STATE';
     END IF;
-    IF NEW.reconciled_at IS NOT NULL THEN
-      RAISE EXCEPTION 'AI_RUN_INSERT_STATE: luot moi khong mang san ket qua doi soat.' USING ERRCODE = 'restrict_violation', CONSTRAINT = 'AI_RUN_INSERT_STATE';
+    IF NEW.reconciled_at IS NOT NULL OR NEW.attempts_exact THEN
+      RAISE EXCEPTION 'AI_RUN_INSERT_STATE: luot moi khong mang san ket qua doi soat / so lan gui chac chan.' USING ERRCODE = 'restrict_violation', CONSTRAINT = 'AI_RUN_INSERT_STATE';
     END IF;
     SELECT c.employee_id, c.agent_id INTO v_owner, v_agent FROM public.ai_conversation c WHERE c.id = NEW.conversation_id;
     IF NOT FOUND THEN RAISE EXCEPTION 'Cuoc tro chuyen % khong ton tai.', NEW.conversation_id USING ERRCODE = 'foreign_key_violation'; END IF;
@@ -79,15 +89,15 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  -- Da ket thuc: chi cho MOT lan ghi nhom cot doi soat khi con rong; moi cot khac giu nguyen (R1-5b-1: ke ca served_models, served_model_unknown).
+  -- Da ket thuc: chi cho MOT lan ghi nhom cot doi soat khi con rong; moi cot khac giu nguyen (R1-5b-1: ke ca served_models, served_model_unknown, attempts_exact).
   IF OLD.reconciled_at IS NULL AND NEW.reconciled_at IS NOT NULL
      AND (NEW.status, NEW.provider_key, NEW.model_id_text, NEW.input_tokens, NEW.output_tokens, NEW.cost_micro_usd, NEW.cost_uncertain, NEW.attempts,
           NEW.heartbeat_at, NEW.worker_id, NEW.provider_request_id, NEW.closed_by, NEW.tool_rounds, NEW.data_classes, NEW.error_code, NEW.request_id, NEW.finished_at,
-          NEW.served_models, NEW.served_model_unknown)
+          NEW.served_models, NEW.served_model_unknown, NEW.attempts_exact)
          IS NOT DISTINCT FROM
          (OLD.status, OLD.provider_key, OLD.model_id_text, OLD.input_tokens, OLD.output_tokens, OLD.cost_micro_usd, OLD.cost_uncertain, OLD.attempts,
           OLD.heartbeat_at, OLD.worker_id, OLD.provider_request_id, OLD.closed_by, OLD.tool_rounds, OLD.data_classes, OLD.error_code, OLD.request_id, OLD.finished_at,
-          OLD.served_models, OLD.served_model_unknown) THEN
+          OLD.served_models, OLD.served_model_unknown, OLD.attempts_exact) THEN
     RETURN NEW;
   END IF;
   RAISE EXCEPTION 'AI_RUN_CLOSED: luot % da ket thuc (%) - khong sua; doi soat chi ghi mot lan.', OLD.id, OLD.status USING ERRCODE = 'restrict_violation', CONSTRAINT = 'AI_RUN_CLOSED';
@@ -96,4 +106,5 @@ END $$;
 -- 5. Tai lieu trong DB
 COMMENT ON COLUMN "ai_run"."served_models" IS 'Model THUC TE nha cung cap bao ve, theo thu tu xuat hien, khong trung. Chi gia tri nha cung cap bao; khong dien model da yeu cau thay cho gia tri thieu.';
 COMMENT ON COLUMN "ai_run"."served_model_unknown" IS 'true = co it nhat mot loi goi ma nha cung cap khong bao (hoac bao sai dang) model da tra loi.';
+COMMENT ON COLUMN "ai_run"."attempts_exact" IS 'true = attempts la so lan gui CHAC CHAN (tien trinh dong luot, moi loi goi deu biet so lan). false = attempts chi la can duoi; doi soat khong nha han muc dua tren no.';
 COMMENT ON COLUMN "ai_tool_call"."outcome" IS 'OK | DENIED | BAD_ARGS | ERROR | TIMEOUT | WITHHELD (khop ToolCallLog.outcome cua R1-5a); allowed = (outcome <> DENIED).';

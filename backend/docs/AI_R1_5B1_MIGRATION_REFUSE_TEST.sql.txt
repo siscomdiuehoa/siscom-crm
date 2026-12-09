@@ -1,0 +1,28 @@
+-- SISCOM CRM - AI R1-5b-1 (20261210000000_ai_run_served_model): migration PHAI TU CHOI khi ai_run da co du lieu (review PR286-R1-DB-01).
+-- Dich: backend\docs\AI_R1_5B1_MIGRATION_REFUSE_TEST.sql.txt (noi dung la SQL - chay bang psql -f). CHI CHAY TREN DB TAM CUA CI (siscom_crm_test_*).
+-- Kich ban: trong MOT transaction, tao 1 luot ai_run gia (nhan vien is_demo, model 'fake') roi chay lai CHINH tep migration bang \ir. Muc 0 cua
+--   migration phai RAISE "TU CHOI: ai_run da co du lieu" TRUOC moi lenh ALTER (cac cot da ton tai nen neu muc 0 khong chan thi loi se la
+--   "already exists" - CI grep dung thong bao TU CHOI nen phan biet duoc). psql thoat khac 0 (ON_ERROR_STOP) - RED mong doi; transaction
+--   khong COMMIT nen khong de lai du lieu. Khong doan gia tri cho luot cu: migration chi ap tren DB chua co luot AI nao.
+\set ON_ERROR_STOP on
+\pset pager off
+SET client_encoding TO 'UTF8';
+DO $$ BEGIN
+  IF current_database() !~ '^siscom_crm_test_[0-9]{8}_[0-9]{6}$' THEN RAISE EXCEPTION 'TU CHOI CHAY BAI THU: % khong phai DB tam CI.', current_database(); END IF;
+END $$;
+BEGIN;
+INSERT INTO employee (id, full_name, email, status, is_demo) VALUES ('6d000000-0000-4000-8000-000000000001', 'DB01 NV', 'db01.nv@example.invalid', 'ACTIVE', true);
+INSERT INTO ai_model (id, provider_key, model_id, display_name, supports_tools, input_price_micro_usd_per_mtok, output_price_micro_usd_per_mtok)
+  VALUES ('6d100000-0000-4000-8000-000000000001', 'fake', 'fake-model-db01', 'Fake DB01', true, 1, 1);
+INSERT INTO ai_agent_version (id, agent_id, version_no, model_id, system_prompt, tool_codes, max_tool_rounds, max_output_tokens, timeout_seconds, created_by)
+  SELECT '6d200000-0000-4000-8000-000000000001', a.id, coalesce((SELECT max(v.version_no) FROM ai_agent_version v WHERE v.agent_id = a.id), 0) + 1,
+         '6d100000-0000-4000-8000-000000000001', 'Du lieu gia DB01.', ARRAY[]::text[], 1, 100, 60, '6d000000-0000-4000-8000-000000000001'
+    FROM ai_agent a WHERE a.code = 'sales';
+INSERT INTO ai_conversation (id, agent_id, employee_id) SELECT '6d300000-0000-4000-8000-000000000001', id, '6d000000-0000-4000-8000-000000000001' FROM ai_agent WHERE code = 'sales';
+INSERT INTO ai_run (id, conversation_id, agent_version_id, employee_id, provider_key, model_id_text, reserved_cost_micro_usd, deadline_at, worker_id)
+  VALUES ('6d400000-0000-4000-8000-000000000001', '6d300000-0000-4000-8000-000000000001', '6d200000-0000-4000-8000-000000000001', '6d000000-0000-4000-8000-000000000001',
+          'fake', 'fake-model-db01', 0, now() + interval '2 minutes', 'w-db01');
+SELECT 'DA TAO 1 luot ai_run gia; chay lai migration (phai TU CHOI o muc 0)';
+\ir ../prisma/migrations/20261210000000_ai_run_served_model/migration.sql
+SELECT 'KHONG DAT: migration KHONG tu choi khi ai_run co du lieu';
+ROLLBACK;

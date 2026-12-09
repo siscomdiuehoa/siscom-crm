@@ -24,7 +24,7 @@ export interface SweepReport {
   examined: number;
   timedOut: string[];
   abandoned: string[];
-  // Lượt mà một bên khác (chính tiến trình xử lý) đã kịp đóng trước: bộ quét không làm gì.
+  // Lượt mà một bên khác (chính tiến trình xử lý) đã kịp đóng trước, hoặc vừa báo nhịp sau khi bộ quét đọc: bộ quét không làm gì.
   lostRace: string[];
 }
 
@@ -35,7 +35,7 @@ export async function sweepOnce(store: SweepStorePort, now: Date, cfg: SweepConf
   for (const run of running) {
     const verdict = classifyStalled(run, now, cfg);
     if (verdict === null) continue;
-    const won = await store.closeBySweeper(run.id, verdict, SWEEP_ERROR[verdict], now);
+    const won = await store.closeBySweeper(run.id, verdict, SWEEP_ERROR[verdict], now, new Date(now.getTime() - cfg.heartbeatStaleMs));
     if (!won) report.lostRace.push(run.id);
     else if (verdict === 'TIMED_OUT') report.timedOut.push(run.id);
     else report.abandoned.push(run.id);

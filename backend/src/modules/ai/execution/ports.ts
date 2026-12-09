@@ -121,6 +121,8 @@ export interface CloseRunInput {
   costUncertain: boolean;
   // Số lần gửi yêu cầu tới nhà cung cấp trong lượt (ai_run.attempts, 0..1000).
   attempts: number;
+  // attempts có CHẮC CHẮN đúng không (ai_run.attempts_exact; PR286-R1-AUDIT-01). false = attempts chỉ là cận dưới.
+  attemptsExact: boolean;
   inputTokens: number;
   outputTokens: number;
   costMicroUsd: bigint;
@@ -154,8 +156,10 @@ export interface RunningRunView {
 
 export interface SweepStorePort {
   listRunning(): Promise<RunningRunView[]>;
-  // Cập nhật có điều kiện `status = RUNNING`; closed_by = SWEEPER; ghi audit_log trong cùng giao dịch. false = đã đóng trước.
-  closeBySweeper(runId: string, status: 'TIMED_OUT' | 'ABANDONED', errorCode: string, at: Date): Promise<boolean>;
+  // Cập nhật có điều kiện `status = RUNNING` VÀ điều kiện treo còn đúng ngay lúc đóng (PR286-R1-STATE-01): TIMED_OUT cần
+  // deadline_at < at; ABANDONED cần heartbeat_at < staleBefore (nhịp báo mới đến sau khi bộ quét đọc thì bộ quét thua).
+  // closed_by = SWEEPER; ghi audit_log trong cùng giao dịch. false = đã đóng trước hoặc lượt không còn treo.
+  closeBySweeper(runId: string, status: 'TIMED_OUT' | 'ABANDONED', errorCode: string, at: Date, staleBefore: Date): Promise<boolean>;
 }
 
 export type { BudgetRule };

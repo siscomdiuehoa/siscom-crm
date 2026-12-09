@@ -366,6 +366,10 @@ jobs:
           out="$(PGOPTIONS='-c r12rf.case=ai_run' bash scripts/ci/pg-sql-check.sh docs/AI_R1_ROLLBACK_REFUSE_TEST.sql.txt run migrator 2>&1)" && { echo "$out" | tail -8; echo 'KHONG DAT: rollback phai TU CHOI (AI_R1_ROLLBACK_REFUSE_TEST ai_run)'; exit 1; }
           echo "$out" | grep -E 'TU CHOI \(1\): con du lieu AI: ai_run=' >/dev/null || { echo "$out" | tail -20; echo 'KHONG DAT: khong thay thong bao TU CHOI (AI_R1_ROLLBACK_REFUSE_TEST ai_run)'; exit 1; }
           echo 'DAT (RED mong doi): AI_R1_ROLLBACK_REFUSE_TEST.sql.txt - rollback tu choi khi con luot chay'
+          # AI R1-5b-1 (review PR286-R1-DB-01): chay lai migration 20261210000000 khi ai_run da co luot => PHAI TU CHOI o muc 0 (khong doan gia tri cho luot cu)
+          out="$(bash scripts/ci/pg-sql-check.sh docs/AI_R1_5B1_MIGRATION_REFUSE_TEST.sql.txt run migrator 2>&1)" && { echo "$out" | tail -8; echo 'KHONG DAT: migration phai TU CHOI khi ai_run co du lieu'; exit 1; }
+          echo "$out" | grep -E 'TU CHOI: ai_run da co du lieu' >/dev/null || { echo "$out" | tail -20; echo 'KHONG DAT: khong thay thong bao TU CHOI cua migration (AI_R1_5B1_MIGRATION_REFUSE_TEST)'; exit 1; }
+          echo 'DAT (RED mong doi): AI_R1_5B1_MIGRATION_REFUSE_TEST.sql.txt - migration tu choi khi ai_run co du lieu'
           out="$(bash scripts/ci/pg-sql-check.sh docs/QUOTES_Q2_ROLLBACK_REFUSE_TEST.sql.txt run migrator 2>&1)" && { echo "$out" | tail -8; echo 'KHONG DAT: rollback phai TU CHOI (QUOTES_Q2_ROLLBACK_REFUSE_TEST)'; exit 1; }
           echo "$out" | grep -E 'TU CHOI: con 1 dong quote ' >/dev/null || { echo "$out" | tail -20; echo 'KHONG DAT: khong thay thong bao TU CHOI (QUOTES_Q2_ROLLBACK_REFUSE_TEST)'; exit 1; }
           echo 'DAT (RED mong doi): QUOTES_Q2_ROLLBACK_REFUSE_TEST.sql.txt - rollback tu choi khi con bao gia (ke ca da xoa mem)'

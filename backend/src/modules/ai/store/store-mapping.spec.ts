@@ -1,5 +1,5 @@
 import { fromMessageContent, normalizeServedModels, provenanceFromDb, providerRequestIdForDb, toDbRole, toMessageContent, unionInOrder } from './store-mapping';
-import { needsReconcile, validateReconcileInput } from './reconcile';
+import { needsReconcile, reconcilableByOneRequest, validateReconcileInput } from './reconcile';
 import { usageFor } from './run-store';
 
 describe('R1-5b-1 store-mapping — ánh xạ thuần giữa lõi Agent và bảng ai_*', () => {
@@ -73,7 +73,7 @@ describe('R1-5b-1 reconcile — luật thuần', () => {
   });
 
   it('kiểm dữ liệu đối soát: số nguyên không âm trong giới hạn cột, ghi chú 1..500 ký tự sau khi cắt khoảng trắng', () => {
-    const ok = { runId: 'x', actorEmployeeId: 'y', inputTokens: 1, outputTokens: 2, costMicroUsd: 3n, note: 'ghi chú', at: new Date() };
+    const ok = { runId: 'x', actorEmployeeId: 'y', inputTokens: 1, outputTokens: 2, costMicroUsd: 3n, note: 'ghi chú', at: new Date(), providerRequestId: 'req_1', providerRequestCount: 1 };
     expect(validateReconcileInput(ok)).toBe(true);
     expect(validateReconcileInput({ ...ok, inputTokens: 1.5 })).toBe(false);
     expect(validateReconcileInput({ ...ok, outputTokens: 2_147_483_648 })).toBe(false);
@@ -81,5 +81,17 @@ describe('R1-5b-1 reconcile — luật thuần', () => {
     expect(validateReconcileInput({ ...ok, note: ' '.repeat(3) })).toBe(false);
     expect(validateReconcileInput({ ...ok, note: 'a'.repeat(501) })).toBe(false);
     expect(validateReconcileInput({ ...ok, at: new Date('x') })).toBe(false);
+    expect(validateReconcileInput({ ...ok, providerRequestId: '  ' })).toBe(false);
+    expect(validateReconcileInput({ ...ok, providerRequestCount: 1.5 })).toBe(false);
+  });
+
+  it('PR286-R1-COST-02: chỉ đối soát bằng một mã yêu cầu khi lượt do tiến trình đóng, gửi CHẮC CHẮN đúng 1 lần và có mã yêu cầu', () => {
+    const ok = { closedBy: 'WORKER', attempts: 1, attemptsExact: true, providerRequestId: 'req_1' };
+    expect(reconcilableByOneRequest(ok)).toBe(true);
+    expect(reconcilableByOneRequest({ ...ok, attempts: 2 })).toBe(false);
+    expect(reconcilableByOneRequest({ ...ok, attemptsExact: false })).toBe(false);
+    expect(reconcilableByOneRequest({ ...ok, closedBy: 'SWEEPER' })).toBe(false);
+    expect(reconcilableByOneRequest({ ...ok, providerRequestId: null })).toBe(false);
+    expect(reconcilableByOneRequest({ ...ok, attempts: 0 })).toBe(false);
   });
 });

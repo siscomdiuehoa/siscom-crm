@@ -1,11 +1,14 @@
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient } from '../src/generated/prisma/client';
+import { pgPoolConfig } from '../src/prisma/pg-config';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import type { BeginRunInput, CloseRunInput } from '../src/modules/ai/execution/ports';
 import type { ToolCallLog } from '../src/modules/ai/execution/tool';
-import { sweepOnce } from '../src/modules/ai/execution/sweeper';
+import { DEFAULT_SWEEP_CONFIG, sweepOnce } from '../src/modules/ai/execution/sweeper';
 import { PrismaAgentConfigStore, PrismaConversationStore } from '../src/modules/ai/store/config-store';
 import { PrismaRunStore } from '../src/modules/ai/store/run-store';
 import { listRunsToReconcile, reconcileRun } from '../src/modules/ai/store/reconcile';
-import { assertTestConnection, createTestPrisma } from './helpers/test-db';
+import { assertTestConnection, createTestPrisma, testDatabase } from './helpers/test-db';
 import { ensureFixtures, Fixtures, makeEmployee, uniq } from './helpers/fixtures';
 
 // AI R1-5b-1: lớp lưu trữ PostgreSQL của lõi Agent. Chạy bằng siscom_app (TEST_DATABASE_URL) — đúng quyền của tiến trình
@@ -19,6 +22,10 @@ const RESERVE = 50_000n;
 
 let prisma: PrismaService;
 let prisma2: PrismaService; // tiến trình backend thứ hai (pool riêng)
+// PR286-R1-COST-01: hai "tiến trình" mà MỌI phiên mặc định REPEATABLE READ (như khi DB hoặc vai trò bị đặt
+// default_transaction_isolation khác) — lớp lưu trữ phải tự đặt READ COMMITTED, không dựa vào mặc định.
+let rrA: PrismaClient;
+let rrB: PrismaClient;
 let fx: Fixtures;
 let store: PrismaRunStore;
 let store2: PrismaRunStore;
@@ -67,6 +74,7 @@ function closeInput(o: Partial<CloseRunInput> = {}): CloseRunInput {
     servedModelUnknown: false,
     costUncertain: false,
     attempts: 1,
+    attemptsExact: true,
     inputTokens: 100,
     outputTokens: 20,
     costMicroUsd: 400n,
@@ -105,6 +113,12 @@ beforeAll(async () => {
   prisma = c.prisma;
   await assertTestConnection(prisma, c.name);
   prisma2 = createTestPrisma().prisma;
+  const rrClient = (): PrismaClient => {
+    const cfg = pgPoolConfig(testDatabase().url, 'TEST_DATABASE_URL');
+    return new PrismaClient({ adapter: new PrismaPg({ ...cfg, options: cfg.options + ' -c default_transaction_isolation=repeatable\\ read' }) });
+  };
+  rrA = rrClient();
+  rrB = rrClient();
   fx = await ensureFixtures(prisma);
   store = new PrismaRunStore(prisma);
   store2 = new PrismaRunStore(prisma2);
@@ -125,6 +139,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await prisma.$disconnect();
   await prisma2.$disconnect();
+  await rrA.$disconnect();
+  await rrB.$disconnect();
 });
 
 describe('AI R1-5b-1 — tạo lượt (begin)', () => {
@@ -187,6 +203,22 @@ describe('AI R1-5b-1 — tạo lượt (begin)', () => {
       const running = await prisma.aiRun.findMany({ where: { employeeId: emp, status: 'RUNNING' }, select: { reservedCostMicroUsd: true } });
       expect(running.reduce((a, r) => a + r.reservedCostMicroUsd, 0n)).toBeLessThanOrEqual(RESERVE * 3n);
       expect(await prisma.aiRun.count({ where: { employeeId: emp, status: 'REFUSED_BUDGET' } })).toBe(7);
+    }
+  }, 120000);
+
+  it(`PR286-R1-COST-01 ĐỒNG THỜI (${ROUNDS} vòng): phiên mặc định REPEATABLE READ — vẫn không vượt trần (giao dịch tự đặt READ COMMITTED)`, async () => {
+    const shown = await rrA.$queryRaw<{ d: string }[]>`SELECT current_setting('default_transaction_isolation') AS d`;
+    expect(shown[0].d).toBe('repeatable read');
+    const sA = new PrismaRunStore(rrA);
+    const sB = new PrismaRunStore(rrB);
+    for (let i = 0; i < ROUNDS; i++) {
+      const emp = await newEmployee();
+      await employeeBudget(emp, { maxCostMicroUsd: RESERVE * 3n });
+      const convs = await Promise.all(Array.from({ length: 10 }, () => newConversation(emp)));
+      const rs = await Promise.all(convs.map((c, k) => (k % 2 ? sB : sA).begin(beginInput(c, emp))));
+      expect(rs.filter((r) => r.ok)).toHaveLength(3);
+      const running = await prisma.aiRun.findMany({ where: { employeeId: emp, status: 'RUNNING' }, select: { reservedCostMicroUsd: true } });
+      expect(running.reduce((a, r) => a + r.reservedCostMicroUsd, 0n)).toBeLessThanOrEqual(RESERVE * 3n);
     }
   }, 120000);
 
@@ -279,8 +311,9 @@ describe('AI R1-5b-1 — đóng lượt, nhịp báo, nhật ký công cụ', ()
     let sweeperWins = 0;
     for (let i = 0; i < ROUNDS * 2; i++) {
       const emp = await newEmployee();
-      const { conv, runId } = await begun(emp);
-      const [w, s] = await Promise.all([store.close(runId, 'w-int-1', closeInput()), store2.closeBySweeper(runId, 'TIMED_OUT', 'SWEEP_DEADLINE', new Date())]);
+      const startedAt = new Date(Date.now() - 10 * 60_000);
+      const { conv, runId } = await begun(emp, store, { startedAt, deadlineAt: new Date(startedAt.getTime() + 60_000) });
+      const [w, s] = await Promise.all([store.close(runId, 'w-int-1', closeInput()), store2.closeBySweeper(runId, 'TIMED_OUT', 'SWEEP_DEADLINE', new Date(), new Date(0))]);
       expect(w !== s).toBe(true);
       const run = await runRow(runId);
       const audits = await prisma.auditLog.count({ where: { entityType: 'ai_run', entityId: runId, action: 'ai.run.sweep' } });
@@ -303,7 +336,7 @@ describe('AI R1-5b-1 — đóng lượt, nhịp báo, nhật ký công cụ', ()
     for (let i = 0; i < ROUNDS * 2; i++) {
       const emp = await newEmployee();
       const { runId } = await begun(emp);
-      const [a, s] = await Promise.all([store.appendToolCall(runId, 'w-int-1', 1, toolLog(), new Date()), store2.closeBySweeper(runId, 'ABANDONED', 'SWEEP_NO_HEARTBEAT', new Date())]);
+      const [a, s] = await Promise.all([store.appendToolCall(runId, 'w-int-1', 1, toolLog(), new Date()), store2.closeBySweeper(runId, 'ABANDONED', 'SWEEP_NO_HEARTBEAT', new Date(), new Date(Date.now() + 60_000))]);
       expect(s).toBe(true);
       expect(await prisma.aiToolCall.count({ where: { runId } })).toBe(a ? 1 : 0);
     }
@@ -327,10 +360,26 @@ describe('AI R1-5b-1 — đóng lượt, nhịp báo, nhật ký công cụ', ()
     const emp = await newEmployee();
     const { runId } = await begun(emp);
     const started = (await runRow(runId)).startedAt;
-    expect(await store.closeBySweeper(runId, 'ABANDONED', 'SWEEP_NO_HEARTBEAT', new Date(started.getTime() - 5_000))).toBe(true);
+    expect(await store.closeBySweeper(runId, 'ABANDONED', 'SWEEP_NO_HEARTBEAT', new Date(started.getTime() - 5_000), new Date(Date.now() + 60_000))).toBe(true);
     const run = await runRow(runId);
     expect(run).toMatchObject({ status: 'ABANDONED', closedBy: 'SWEEPER' });
     expect(run.finishedAt?.getTime()).toBe(started.getTime());
+  });
+
+  it('PR286-R1-STATE-01: nhịp báo mới đến SAU khi bộ quét đọc danh sách => bộ quét thua, không audit_log; hạn chót chưa qua => không đóng TIMED_OUT', async () => {
+    const emp = await newEmployee();
+    const startedAt = new Date(Date.now() - 10 * 60_000);
+    const { runId } = await begun(emp, store, { startedAt, deadlineAt: new Date(Date.now() + 10 * 60_000) });
+    const now = new Date();
+    const listed = (await store2.listRunning()).filter((r) => r.id === runId);
+    expect(listed).toHaveLength(1);
+    // Bộ quét đã đọc thấy mất nhịp; tiến trình báo nhịp ngay sau đó.
+    expect(await store.heartbeat(runId, 'w-int-1', new Date())).toBe(true);
+    const report = await sweepOnce({ listRunning: async () => listed, closeBySweeper: (...a) => store2.closeBySweeper(...a) }, now);
+    expect(report).toMatchObject({ abandoned: [], timedOut: [], lostRace: [runId] });
+    expect(await store2.closeBySweeper(runId, 'TIMED_OUT', 'SWEEP_DEADLINE', now, new Date(now.getTime() - DEFAULT_SWEEP_CONFIG.heartbeatStaleMs))).toBe(false);
+    expect((await runRow(runId)).status).toBe('RUNNING');
+    expect(await prisma.auditLog.count({ where: { entityType: 'ai_run', entityId: runId, action: 'ai.run.sweep' } })).toBe(0);
   });
 });
 
@@ -344,7 +393,7 @@ describe('AI R1-5b-1 — chi phí chưa chắc và đối soát', () => {
     const conv2 = await newConversation(emp);
     expect(await store.begin(beginInput(conv2, emp))).toMatchObject({ ok: false, reason: 'BUDGET_EXCEEDED' });
 
-    expect(await reconcileRun(prisma, { runId, actorEmployeeId: fx.empA, inputTokens: 100, outputTokens: 20, costMicroUsd: 400n, note: 'Đối soát thử theo trang nhà cung cấp', at: new Date() })).toEqual({ ok: true });
+    expect(await reconcileRun(prisma, { runId, actorEmployeeId: fx.empA, inputTokens: 100, outputTokens: 20, costMicroUsd: 400n, note: 'Đối soát thử theo trang nhà cung cấp', at: new Date(), providerRequestId: 'req-fake-1', providerRequestCount: 1 })).toEqual({ ok: true });
     const conv3 = await newConversation(emp);
     expect((await store.begin(beginInput(conv3, emp))).ok).toBe(true);
   });
@@ -356,7 +405,7 @@ describe('AI R1-5b-1 — chi phí chưa chắc và đối soát', () => {
     const unsure = await begun(emp);
     expect(await store.close(sure.runId, 'w-int-1', closeInput())).toBe(true);
     expect(await store.close(unsure.runId, 'w-int-1', closeInput({ costUncertain: true }))).toBe(true);
-    const ok = { actorEmployeeId: fx.empA, inputTokens: 120, outputTokens: 30, costMicroUsd: 540n, note: 'Đối soát thử', at: new Date(), requestId: `req-${uniq()}` };
+    const ok = { actorEmployeeId: fx.empA, inputTokens: 120, outputTokens: 30, costMicroUsd: 540n, note: 'Đối soát thử', at: new Date(), requestId: `req-${uniq()}`, providerRequestId: 'req-fake-1', providerRequestCount: 1 };
 
     expect(await reconcileRun(prisma, { ...ok, runId: running.runId })).toEqual({ ok: false, reason: 'STILL_RUNNING' });
     expect(await reconcileRun(prisma, { ...ok, runId: sure.runId })).toEqual({ ok: false, reason: 'NOT_NEEDED' });
@@ -377,12 +426,38 @@ describe('AI R1-5b-1 — chi phí chưa chắc và đối soát', () => {
     expect((await listRunsToReconcile(prisma, { limit: 200 })).map((r) => r.id)).not.toContain(unsure.runId);
   });
 
+  it('PR286-R1-COST-02: thiếu bằng chứng => INSUFFICIENT_EVIDENCE, không ghi gì, phần giữ chỗ vẫn bị tính', async () => {
+    const emp = await newEmployee();
+    const ev = { actorEmployeeId: fx.empA, inputTokens: 1, outputTokens: 1, costMicroUsd: 1n, note: 'Đối soát thử', at: new Date(), providerRequestId: 'req-fake-1', providerRequestCount: 1 };
+    const closedWith = async (o: Partial<CloseRunInput>): Promise<string> => {
+      const { runId } = await begun(emp);
+      expect(await store.close(runId, 'w-int-1', closeInput({ costUncertain: true, ...o }))).toBe(true);
+      return runId;
+    };
+    const many = await closedWith({ attempts: 3 });
+    const unsure = await closedWith({ attemptsExact: false });
+    const noReq = await closedWith({ providerRequestId: null });
+    const sure = await closedWith({});
+    const swept = (await begun(emp)).runId;
+    expect(await store.closeBySweeper(swept, 'ABANDONED', 'SWEEP_NO_HEARTBEAT', new Date(), new Date(Date.now() + 60_000))).toBe(true);
+    for (const runId of [many, unsure, noReq, swept]) expect(await reconcileRun(prisma, { ...ev, runId })).toEqual({ ok: false, reason: 'INSUFFICIENT_EVIDENCE' });
+    expect(await reconcileRun(prisma, { ...ev, runId: sure, providerRequestId: 'req-khac' })).toEqual({ ok: false, reason: 'INSUFFICIENT_EVIDENCE' });
+    expect(await reconcileRun(prisma, { ...ev, runId: sure, providerRequestCount: 2 })).toEqual({ ok: false, reason: 'INSUFFICIENT_EVIDENCE' });
+    for (const runId of [many, unsure, noReq, swept, sure]) expect((await runRow(runId)).reconciledAt).toBeNull();
+    expect(await runRow(swept)).toMatchObject({ attempts: 0, attemptsExact: false });
+    const pending = await listRunsToReconcile(prisma, { limit: 200 });
+    const flag = (id: string) => pending.find((r) => r.id === id)?.reconcilable;
+    expect([many, unsure, noReq, swept].map(flag)).toEqual([false, false, false, false]);
+    expect(flag(sure)).toBe(true);
+    expect(await reconcileRun(prisma, { ...ev, runId: sure })).toEqual({ ok: true });
+  });
+
   it(`ĐỒNG THỜI (${ROUNDS} vòng): hai người đối soát cùng lúc một lượt — đúng một lần ghi`, async () => {
     for (let i = 0; i < ROUNDS; i++) {
       const emp = await newEmployee();
       const { runId } = await begun(emp);
       expect(await store.close(runId, 'w-int-1', closeInput({ costUncertain: true }))).toBe(true);
-      const rs = await Promise.all([prisma, prisma2].map((db, k) => reconcileRun(db, { runId, actorEmployeeId: fx.empA, inputTokens: 1, outputTokens: 1, costMicroUsd: BigInt(k + 1), note: `Đối soát ${k}`, at: new Date() })));
+      const rs = await Promise.all([prisma, prisma2].map((db, k) => reconcileRun(db, { runId, actorEmployeeId: fx.empA, inputTokens: 1, outputTokens: 1, costMicroUsd: BigInt(k + 1), note: `Đối soát ${k}`, at: new Date(), providerRequestId: 'req-fake-1', providerRequestCount: 1 })));
       expect(rs.filter((r) => r.ok)).toHaveLength(1);
       expect(rs.filter((r) => !r.ok)).toEqual([{ ok: false, reason: 'ALREADY_RECONCILED' }]);
       expect(await prisma.auditLog.count({ where: { entityId: runId, action: 'ai.run.reconcile' } })).toBe(1);

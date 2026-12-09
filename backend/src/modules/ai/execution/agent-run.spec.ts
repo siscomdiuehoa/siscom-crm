@@ -741,14 +741,15 @@ describe('R1-5b-1 — số lần gửi yêu cầu tới nhà cung cấp (ai_run.
   it('một lời gọi, adapter không tự gửi lại: attempts = 1', async () => {
     const s = setup({ script: [{ text: 'ok' }] });
     expect(await s.ask()).toMatchObject({ status: 'SUCCEEDED' });
-    expect(s.w.onlyRun().attempts).toBe(1);
+    expect(s.w.onlyRun()).toMatchObject({ attempts: 1, attemptsExact: true });
   });
 
   it('model chính lỗi, model dự phòng trả lời: tính cả lời gọi lỗi => attempts = 2', async () => {
     const backup = new ScriptedProvider('backup', [{ text: 'dự phòng' }]);
     const s = setup({ script: [{ fail: 'UNAVAILABLE' }], extraProviders: [backup], version: { fallbackModel: modelRef({ providerKey: 'backup', modelId: 'model-b' }) } });
     expect(await s.ask()).toMatchObject({ status: 'SUCCEEDED' });
-    expect(s.w.onlyRun().attempts).toBe(2);
+    // Lời gọi tới model chính lỗi sau khi có thể đã gửi: không biết đã gửi 0 hay 1 lần => số lần không chắc chắn.
+    expect(s.w.onlyRun()).toMatchObject({ attempts: 2, attemptsExact: false });
   });
 
   it('vòng công cụ: adapter báo đã gửi 3 lần ở lời gọi đầu, 1 lần ở lời gọi sau => attempts = 4', async () => {
@@ -759,12 +760,38 @@ describe('R1-5b-1 — số lần gửi yêu cầu tới nhà cung cấp (ai_run.
     });
     (s.provider as { maxAttemptsPerCall?: number }).maxAttemptsPerCall = 3;
     expect(await s.ask()).toMatchObject({ status: 'SUCCEEDED' });
-    expect(s.w.onlyRun().attempts).toBe(4);
+    expect(s.w.onlyRun()).toMatchObject({ attempts: 4, attemptsExact: true });
   });
 
   it('lời gọi hỏng ngay (không có model dự phòng): vẫn đếm lần gửi đó => attempts = 1', async () => {
     const s = setup({ script: [{ fail: 'TIMEOUT' }] });
     expect(await s.ask()).toMatchObject({ status: 'FAILED' });
-    expect(s.w.onlyRun().attempts).toBe(1);
+    expect(s.w.onlyRun()).toMatchObject({ attempts: 1, attemptsExact: false });
+  });
+
+  it('PR286-R1-AUDIT-01: adapter có thể tự gửi lại rồi ném lỗi => số lần chỉ là cận dưới, không chắc chắn', async () => {
+    const s = setup({ script: [{ fail: 'UNAVAILABLE' }] });
+    (s.provider as { maxAttemptsPerCall?: number }).maxAttemptsPerCall = 3;
+    expect(await s.ask()).toMatchObject({ status: 'FAILED' });
+    expect(s.w.onlyRun()).toMatchObject({ attempts: 1, attemptsExact: false, costUncertain: true });
+  });
+
+  it('PR286-R1-AUDIT-01: adapter có thể tự gửi lại mà không báo số lần => không chắc chắn', async () => {
+    const s = setup({ script: [{ text: 'ok' }] });
+    (s.provider as { maxAttemptsPerCall?: number }).maxAttemptsPerCall = 3;
+    expect(await s.ask()).toMatchObject({ status: 'SUCCEEDED' });
+    expect(s.w.onlyRun()).toMatchObject({ attempts: 1, attemptsExact: false });
+  });
+
+  it('PR286-R1-AUDIT-01: yêu cầu bị chặn TRƯỚC khi gửi (kiểm hợp lệ ở lớp bọc) => không tính là một lần gửi, vẫn chắc chắn', async () => {
+    const s = setup({ version: { maxOutputTokens: 300_000 }, script: [{ text: 'không được tới đây' }] });
+    expect(await s.ask()).toMatchObject({ status: 'FAILED' });
+    expect(s.w.onlyRun()).toMatchObject({ attempts: 0, attemptsExact: true, costUncertain: false, errorCode: 'PROVIDER_INVALID_REQUEST' });
+  });
+
+  it('PR286-R1-AUDIT-01: adapter tự ném INVALID_REQUEST (có thể đã gửi) => lớp bọc coi là UNAVAILABLE, số lần không chắc chắn', async () => {
+    const s = setup({ script: [{ fail: 'INVALID_REQUEST' }] });
+    expect(await s.ask()).toMatchObject({ status: 'FAILED' });
+    expect(s.w.onlyRun()).toMatchObject({ attempts: 1, attemptsExact: false, errorCode: 'PROVIDER_UNAVAILABLE' });
   });
 });
