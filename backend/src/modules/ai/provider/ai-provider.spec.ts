@@ -11,7 +11,7 @@ const req = (o: Partial<NeutralRequest> = {}): NeutralRequest => ({
   requestId: 'r-1',
   ...o,
 });
-const okRes: NeutralResponse = { text: 'ok', toolCalls: [], finishReason: 'stop', usage: { inputTokens: 1, outputTokens: 1 }, providerRequestId: null };
+const okRes: NeutralResponse = { text: 'ok', toolCalls: [], finishReason: 'stop', usage: { inputTokens: 1, outputTokens: 1 }, providerRequestId: null, servedModel: null };
 
 // Adapter thử nghiệm tối giản khai báo ngay trong bài kiểm (không phải adapter của sản phẩm).
 const stub = (fn: (r: NeutralRequest, signal?: AbortSignal) => Promise<NeutralResponse>, key = 'stub'): AiProvider & { calls: number } => {

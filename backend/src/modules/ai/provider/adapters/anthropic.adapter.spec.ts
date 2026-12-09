@@ -160,10 +160,10 @@ describe('AnthropicAiProvider — câu trả lời', () => {
       usage: { input_tokens: 10, cache_creation_input_tokens: 3, cache_read_input_tokens: 4, output_tokens: 7 },
     })]);
     const r = await generateChecked(provider(api), req([user('Đếm')]), { timeoutMs: 5000 });
-    expect(r).toEqual({ text: 'Một. Hai.', toolCalls: [], finishReason: 'stop', usage: { inputTokens: 17, outputTokens: 7 }, providerRequestId: 'req_test_0001' });
+    expect(r).toEqual({ text: 'Một. Hai.', toolCalls: [], finishReason: 'stop', usage: { inputTokens: 17, outputTokens: 7 }, providerRequestId: 'req_test_0001', servedModel: MODEL, attempts: 1 });
   });
 
-  it('câu trả lời do model dự phòng viết: khối đánh dấu chuyển model bị bỏ qua, nội dung vẫn đọc được', async () => {
+  it('câu trả lời do model dự phòng viết: khối đánh dấu chuyển model bị bỏ qua, nội dung vẫn đọc được, và mã model THỰC trả lời được báo lại (PR283-R1-AUDIT-01)', async () => {
     const api = await fakeApi([ok({
       model: 'model-du-phong',
       content: [{ type: 'fallback', from: { model: MODEL }, to: { model: 'model-du-phong' } }, { type: 'text', text: 'Trả lời từ model dự phòng.' }],
@@ -171,7 +171,18 @@ describe('AnthropicAiProvider — câu trả lời', () => {
     })]);
     const r = await generateChecked(provider(api), req([user('x')]), { timeoutMs: 5000 });
     expect(r).toMatchObject({ text: 'Trả lời từ model dự phòng.', finishReason: 'stop', usage: { inputTokens: 20, outputTokens: 9 } });
-    expect(JSON.stringify(r)).not.toContain('model-du-phong');
+    // Mã model thực chỉ đi ra qua đúng một trường nhật ký; phần chữ và lời gọi công cụ không mang nó.
+    expect(r.servedModel).toBe('model-du-phong');
+    expect(JSON.stringify({ ...r, servedModel: null })).not.toContain('model-du-phong');
+  });
+
+  it('mã model nhà cung cấp báo về sai dạng hoặc thiếu thì servedModel là null, câu trả lời vẫn dùng được', async () => {
+    for (const model of [undefined, 5, '', 'có khoảng trắng', 'x'.repeat(121), ['a', 'b'].join(String.fromCharCode(10))]) {
+      const api = await fakeApi([ok({ model })]);
+      const r = await generateChecked(provider(api), req([user('x')]), { timeoutMs: 5000 });
+      expect(r.servedModel).toBeNull();
+      expect(r.text).toBe('Xin chào.');
+    }
   });
 
   it('lời gọi công cụ: nhận mã mới của SISCOM, không mang mã của nhà cung cấp ra ngoài', async () => {
@@ -259,7 +270,8 @@ describe('AnthropicAiProvider — lỗi, thử lại, thời gian chờ', () => 
 
   it('lỗi tạm thời rồi thành công: thử lại và trả kết quả', async () => {
     const api = await fakeApi([{ status: 529, body: {} }, { status: 429, body: {} }, ok()]);
-    expect((await provider(api).generate(req([user('x')]))).text).toBe('Xin chào.');
+    // PR284-R2-COST-02: adapter báo đã gửi 3 lần, để bộ chạy biết hai lần đầu có thể đã bị tính tiền mà không có số token.
+    expect(await generateChecked(provider(api), req([user('x')]), { timeoutMs: 5000 })).toMatchObject({ text: 'Xin chào.', attempts: 3 });
     expect(api.requests).toHaveLength(3);
   });
 
@@ -330,6 +342,9 @@ describe('AnthropicAiProvider — khoá và thông điệp của nhà cung cấp
 describe('AnthropicAiProvider — địa chỉ gửi khoá', () => {
   it('mặc định là địa chỉ chính thức, viết cứng', () => {
     expect(new AnthropicAiProvider({ apiKey: KEY }).endpoint).toBe('https://api.anthropic.com/v1/messages');
+    // PR284-R1-COST-01: adapter khai số lần gửi tối đa cho một lời gọi (lần đầu + 2 lần gửi lại), không phụ thuộc cấu hình độ trễ.
+    expect(new AnthropicAiProvider({ apiKey: KEY }).maxAttemptsPerCall).toBe(3);
+    expect(new AnthropicAiProvider({ apiKey: KEY, retryDelaysMs: [] }).maxAttemptsPerCall).toBe(3);
   });
 
   it.each(['https://example.test', 'http://api.anthropic.com', 'https://api.anthropic.com.example.test', 'http://10.0.0.5:8080', 'http://127.0.0.1.example.test', 'ftp://127.0.0.1', 'khong-phai-url'])(

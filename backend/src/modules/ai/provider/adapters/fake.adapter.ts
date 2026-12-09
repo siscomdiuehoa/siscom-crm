@@ -13,6 +13,8 @@ export interface FakeStep {
   finishReason?: NeutralFinishReason;
   delayMs?: number;
   fail?: AiProviderErrorKind;
+  // Mặc định adapter giả báo đúng model được yêu cầu; đặt giá trị khác (hoặc null) để thử trường hợp nhà cung cấp tự đổi model.
+  servedModel?: string | null;
 }
 
 export interface FakeOptions {
@@ -147,6 +149,7 @@ export class FakeAiProvider implements AiProvider {
       finishReason: step.finishReason ?? (toolCalls.length ? 'tool_calls' : 'stop'),
       usage: { inputTokens: estimateTokens(JSON.stringify(payload)), outputTokens: estimateTokens(text + JSON.stringify(step.toolCalls ?? [])) },
       providerRequestId,
+      servedModel: step.servedModel === undefined ? req.model : step.servedModel,
     };
   }
 }

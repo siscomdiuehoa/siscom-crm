@@ -160,7 +160,9 @@ function fromWire(json: unknown, requestId: string | null): NeutralResponse {
   if (!isObject(json.usage)) throw fail('BAD_RESPONSE');
   const u = json.usage;
   const inputTokens = tokens(u.input_tokens, true) + tokens(u.cache_creation_input_tokens, false) + tokens(u.cache_read_input_tokens, false);
-  return { text, toolCalls, finishReason: finish, usage: { inputTokens, outputTokens: tokens(u.output_tokens, true) }, providerRequestId: requestId };
+  // Model thực trả lời (PR283-R1-AUDIT-01): khác model được yêu cầu khi nhà cung cấp đã chuyển sang model dự phòng. Sai dạng thì bỏ (null).
+  const servedModel = typeof json.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$/.test(json.model) ? json.model : null;
+  return { text, toolCalls, finishReason: finish, usage: { inputTokens, outputTokens: tokens(u.output_tokens, true) }, providerRequestId: requestId, servedModel };
 }
 
 function kindOfStatus(status: number): AiProviderErrorKind {
@@ -204,6 +206,8 @@ export class AnthropicAiProvider implements AiProvider {
   readonly #apiKey: string;
   readonly #effort: AnthropicEffort;
   readonly #retryDelaysMs: readonly number[];
+  // Lần đầu + số lần tự gửi lại tối đa. Khai báo theo trần cứng, không theo cấu hình độ trễ, để việc giữ chỗ hạn mức không thiếu.
+  readonly maxAttemptsPerCall = MAX_RETRIES + 1;
   readonly #maxResponseBytes: number;
   readonly #refusalFallback: boolean;
 
@@ -229,7 +233,8 @@ export class AnthropicAiProvider implements AiProvider {
     for (let attempt = 0; ; attempt += 1) {
       let kind: AiProviderErrorKind;
       try {
-        return await this.#once(body, opts.signal);
+        // Báo số lần đã gửi (PR284-R2-COST-02): lần gửi trước bị lỗi không trả số token nhưng có thể đã bị tính tiền.
+        return { ...(await this.#once(body, opts.signal)), attempts: attempt + 1 };
       } catch (e) {
         // Chỉ lấy LOẠI lỗi. Đối tượng lỗi gốc (có thể chứa địa chỉ, tiêu đề hay thông điệp của nhà cung cấp) bị bỏ ở đây.
         kind = e instanceof AiProviderError ? e.kind : 'UNAVAILABLE';

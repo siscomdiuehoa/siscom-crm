@@ -54,6 +54,13 @@ export interface NeutralResponse {
   usage: { inputTokens: number; outputTokens: number };
   // Chỉ để ghi nhật ký lượt chạy; không bao giờ được đọc lại để dựng ngữ cảnh.
   providerRequestId: string | null;
+  // Mã model THỰC TẾ đã trả lời, do nhà cung cấp báo (PR283-R1-AUDIT-01): có thể khác model được yêu cầu khi nhà cung cấp
+  // tự chuyển sang model dự phòng. null = nhà cung cấp không báo. Chỉ để ghi nhật ký, như providerRequestId.
+  servedModel: string | null;
+  // Số lần adapter đã GỬI yêu cầu tới nhà cung cấp cho lời gọi này, tính cả lần thành công (PR284-R2-COST-02). Lớn hơn 1
+  // nghĩa là có lần gửi trước đó không nhận được số token: lần đó có thể đã bị tính tiền. Adapter không bao giờ tự gửi
+  // lại thì không cần khai; adapter có tự gửi lại mà không khai thì bộ chạy coi chi phí của lượt là chưa xác định.
+  attempts?: number;
 }
 
 // ───── Hợp đồng lỗi an toàn (PR280-R1-SEC-01) ─────
@@ -113,6 +120,7 @@ const TOOL_CALL_ID = /^tc_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 const MAX_OUTPUT_TOKENS_LIMIT = 200_000;
 const MAX_JSON_DEPTH = 64;
+const SERVED_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,119}$/;
 
 export const newToolCallId = (): string => `tc_${randomUUID()}`;
 export const isSiscomToolCallId = (v: unknown): v is string => typeof v === 'string' && TOOL_CALL_ID.test(v);
@@ -312,12 +320,14 @@ export function validateNeutralRequest(req: unknown): NeutralIssue[] {
 export function validateNeutralResponse(res: unknown, req: NeutralRequest): NeutralIssue[] {
   return guarded('response', (issues) => {
     if (!isObject(res)) { push(issues, 'response', 'NOT_OBJECT'); return; }
-    checkKeys(res, ['text', 'toolCalls', 'finishReason', 'usage', 'providerRequestId'], 'response', issues);
+    checkKeys(res, ['text', 'toolCalls', 'finishReason', 'usage', 'providerRequestId', 'servedModel', 'attempts'], 'response', issues);
+    if (res.attempts !== undefined && (typeof res.attempts !== 'number' || !Number.isInteger(res.attempts) || res.attempts < 1 || res.attempts > 10)) push(issues, 'attempts', 'BAD_TYPE');
 
     if (typeof res.text !== 'string') push(issues, 'text', 'BAD_TYPE');
     const finish = typeof res.finishReason === 'string' && (FINISH_REASONS as readonly string[]).includes(res.finishReason) ? res.finishReason : null;
     if (!finish) push(issues, 'finishReason', 'BAD_FINISH_REASON');
     if (res.providerRequestId !== null && typeof res.providerRequestId !== 'string') push(issues, 'providerRequestId', 'BAD_TYPE');
+    if (res.servedModel !== null && (typeof res.servedModel !== 'string' || !SERVED_MODEL.test(res.servedModel))) push(issues, 'servedModel', 'BAD_TYPE');
 
     if (!isObject(res.usage)) {
       push(issues, 'usage', 'NOT_OBJECT');
