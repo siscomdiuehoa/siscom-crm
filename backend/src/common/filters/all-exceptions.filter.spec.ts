@@ -67,6 +67,12 @@ describe('AllExceptionsFilter (B1.2.3, cộng thêm vào B1.1)', () => {
     expect(status).toBe(503);
     expect(body.error).toEqual({ code: 'QUICK_RETRY_LATER', message: 'Hệ thống đang bận.', details: { retryable: true } });
   });
+  // PR287-R1-BIZ-02: không kiểm lại được khoá => giao diện phải biết "chưa rõ đã lưu chưa" để gửi lại đúng khoá cũ, không báo "chưa lưu".
+  it('503 QUICK_OUTCOME_UNKNOWN giữ mã, thông điệp và details', () => {
+    const { status, body } = run(new DomainException(503, 'QUICK_OUTCOME_UNKNOWN', 'Chưa xác nhận được.', { retryable: true, outcomeUnknown: true }));
+    expect(status).toBe(503);
+    expect(body.error).toEqual({ code: 'QUICK_OUTCOME_UNKNOWN', message: 'Chưa xác nhận được.', details: { retryable: true, outcomeUnknown: true } });
+  });
   it('503 với mã khác và mọi 5xx khác vẫn là INTERNAL_ERROR, thông điệp chung', () => {
     const a = run(new DomainException(503, 'MA_KHAC', 'noi dung noi bo'));
     expect(a.status).toBe(503);

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { Actor, ACTOR_PROVIDER, ActorProvider, RequestCtx } from '../../common/auth/actor';
 import { DomainException } from '../../common/errors/domain.exception';
@@ -44,6 +44,11 @@ function stageSync<T>(prefix: string, fn: () => T): T {
   try { return fn(); } catch (e) { throw prefixed(prefix, e); }
 }
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+// Chỉ ghi MÃ lỗi vào nhật ký, không ghi thông điệp (có thể chứa dữ liệu).
+const errCode = (e: unknown): string => {
+  const c = typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined;
+  return typeof c === 'string' && /^[A-Z0-9_]{1,16}$/i.test(c) ? c : 'khong-ma';
+};
 
 // BIZ-02 — POST /quotes/quick (docs/QUOTES_DESIGN.md mục 34; kế hoạch bản 3 đã thẩm định PASS 09/12/2026).
 // Khách mới + người liên hệ chính + cơ hội mới + báo giá + nội dung phiên bản 1 ghi trong MỘT giao dịch REPEATABLE READ: đủ cả hoặc không có gì.
@@ -56,6 +61,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 // (kể cả trùng mã số thuế) kiểm lại clientQuoteId trong giao dịch MỚI trước — có báo giá thì áp 3.2.1, không có mới trả lỗi của lần thử.
 @Injectable()
 export class QuickQuoteService {
+  private readonly log = new Logger('QuickQuoteService');
   constructor(
     private readonly prisma: PrismaService,
     @Inject(ACTOR_PROVIDER) private readonly actors: ActorProvider,
@@ -80,7 +86,19 @@ export class QuickQuoteService {
     const { actor } = ctx;
     const scopeOf = this.scopeOf(actor);
     if (scopeOf('quote.create') === null) throw quoteErrors.forbidden('Không có quyền lập báo giá.');
-    const plan = this.prepare(actor, dto);
+    // PR287-R1-BIZ-01: sau kiểm cấu trúc (ValidationPipe) và quote.create, xét khoá TRƯỚC mọi kiểm nghiệp vụ của việc tạo mới
+    // (chọn khách / cơ hội, quyền tạo khách, người liên hệ…). Khoá đã có báo giá => chỉ áp 3.2.1, bỏ qua toàn bộ thân (3.2.2).
+    const prior = await this.checkKey(actor, scopeOf, dto.clientQuoteId);
+    if (prior) return prior;
+    let plan: Plan;
+    try {
+      plan = this.prepare(actor, dto);
+    } catch (e) {
+      // Một yêu cầu song song cùng khoá có thể vừa lưu xong giữa lần kiểm trên và lúc này: kiểm lại trước khi trả lỗi nghiệp vụ.
+      const again = await this.checkKey(actor, scopeOf, dto.clientQuoteId);
+      if (again) return again;
+      throw e;
+    }
     for (let attempt = 1; ; attempt++) {
       try {
         return await this.inTx((tx) => this.attempt(tx, ctx, scopeOf, dto, plan));
@@ -88,10 +106,22 @@ export class QuickQuoteService {
         const cls = classifyQuickError(e);
         if (cls.kind === 'retry' && attempt < MAX_ATTEMPTS) { await wait(retryDelayMs()); continue; }
         // Giao dịch lỗi đã huỷ. Kiểm lại khoá trong giao dịch MỚI (không dùng lại tx hỏng), đủ điều kiện 3.2.1.
-        const again = await this.inTx((tx) => this.replayIn(tx, actor, scopeOf, dto.clientQuoteId));
+        const again = await this.checkKey(actor, scopeOf, dto.clientQuoteId);
         if (again) return again;
         throw await this.toError(cls, e, actor, plan);
       }
+    }
+  }
+
+  // Đọc khoá trong một giao dịch riêng. 403 / 409 của 3.2.1 giữ nguyên. Mọi lỗi khác (mất kết nối, hết giờ, hết chỗ trong pool…)
+  // => không biết khoá đã có báo giá hay chưa => 503 QUICK_OUTCOME_UNKNOWN (PR287-R1-BIZ-02), không trả lỗi hàm ý "chắc chắn chưa lưu".
+  private async checkKey(actor: Actor, scopeOf: ScopeOf, key: string): Promise<QuickResult | null> {
+    try {
+      return await this.inTx((tx) => this.replayIn(tx, actor, scopeOf, key));
+    } catch (e) {
+      if (e instanceof DomainException) throw e;
+      this.log.warn(`BIZ-02: không kiểm được khoá báo giá nhanh (${classifyQuickError(e).kind}/${errCode(e)})`);
+      throw quickErrors.outcomeUnknown();
     }
   }
 

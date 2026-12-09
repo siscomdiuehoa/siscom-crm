@@ -185,6 +185,51 @@ describe('A / B — gửi lại cùng khoá (mục 3.2.1, 3.2.2)', () => {
     expect(rd.status).toBe(409);
     expect(rd.body.error?.code).toBe('QUICK_KEY_CONFLICT');
   });
+  // PR287-R1-BIZ-01: khoá đã có báo giá thì xét gửi lại TRƯỚC mọi kiểm nghiệp vụ của việc tạo mới.
+  it('R1-BIZ-01a đã lưu (khách mới), sau đó mất customer.create và contact.create nhưng còn quote.create / quote.read: gửi lại 200 replayed, không ghi gì', async () => {
+    const name = 'KH BIZ01a ' + TAG; const b = body({ customer: newCustomer(name) });
+    const r1 = await post('salesA', b);
+    expect(r1.status).toBe(201);
+    const before = await census(name); const audits = t.audit.entries.length;
+    // Đối chứng: không có khoá cũ thì thiếu customer.create bị từ chối (403) — chứng tỏ lần gửi lại dưới đây thật sự đi qua chỗ prepare sẽ chặn.
+    const fresh = await withScopes('salesA', { 'customer.create': undefined, 'contact.create': undefined }, () => post('salesA', body({ customer: newCustomer(name + ' mới') })));
+    expect(fresh.status).toBe(403);
+    const r2 = await withScopes('salesA', { 'customer.create': undefined, 'contact.create': undefined }, () => post('salesA', b));
+    expect(r2.status).toBe(200);
+    expect(r2.body.replayed).toBe(true);
+    expect(r2.body.data?.id).toBe(r1.body.data?.id);
+    expect(r2.body.data?.code).toBe(r1.body.data?.code);
+    expect(await census(name)).toEqual(before);
+    expect(t.audit.entries.length).toBe(audits);
+  });
+  it('R1-BIZ-01b cùng khoá đã lưu, thân đúng cấu trúc nhưng sai nghiệp vụ (chọn cả hai khách, T4, cơ hội người khác): 200 replayed, không tạo, không sửa', async () => {
+    const name = 'KH BIZ01b ' + TAG; const key = randomUUID();
+    const r1 = await post('salesA', body({ key, customer: newCustomer(name), itemName: 'Hạng mục gốc', lines: [ITEM(1)] }));
+    expect(r1.status).toBe(201);
+    const snap = async () => ({
+      census: await census(name),
+      quote: await prisma.quote.findUniqueOrThrow({ where: { id: key }, select: { version: true, itemName: true, opportunityId: true, updatedAt: true } }),
+      lines: await prisma.quoteLine.count({ where: { version: { quoteId: key } } }),
+      customers: await prisma.customer.count(), opportunities: await prisma.opportunity.count(),
+    });
+    const before = await snap(); const audits = t.audit.entries.length;
+    const variants = [
+      body({ key, customer: { id: cA.id, new: { name: name + ' X' } }, opportunity: {}, itemName: 'Sai 1' }),
+      body({ key, customer: newCustomer(name + ' T4'), opportunity: { id: oA.id }, itemName: 'Sai 2' }),
+      body({ key, customer: { id: cA.id }, opportunity: { id: oB.id }, itemName: 'Sai 3', lines: [ITEM(1), ITEM(2)] }),
+    ];
+    for (const v of variants) {
+      // Đối chứng: cùng thân với khoá MỚI thì bị từ chối (400 / 404).
+      expect([400, 404]).toContain((await post('salesA', { ...v, clientQuoteId: randomUUID() })).status);
+      const r = await post('salesA', v);
+      expect(r.status).toBe(200);
+      expect(r.body.replayed).toBe(true);
+      expect(r.body.data?.id).toBe(key);
+      expect(r.body.data?.itemName).toBe('Hạng mục gốc');
+    }
+    expect(await snap()).toEqual(before);
+    expect(t.audit.entries.length).toBe(audits);
+  });
   it('không có quote.create ngay từ đầu: 403, không ghi gì', async () => {
     const name = 'KH 403 ' + TAG;
     const r = await withScopes('salesA', { 'quote.create': undefined }, () => post('salesA', body({ customer: newCustomer(name) })));
