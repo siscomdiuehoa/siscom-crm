@@ -4,6 +4,10 @@ import { NeutralIssue, NeutralRequest, NeutralResponse, sanitizeIssues, validate
 // generateChecked(), không gọi thẳng adapter, để mọi lượt đều được kiểm định dạng và có hạn thời gian.
 export interface AiProvider {
   readonly key: string;
+  // true = yêu cầu RỜI hệ thống SISCOM (nhà cung cấp thật bên ngoài). Bộ chạy Agent áp chính sách dữ liệu đi ra
+  // (R1-5b-2, SEC-02) lên ĐÚNG yêu cầu cuối cùng gửi tới mọi nhà cung cấp có cờ này. Bắt buộc khai báo: không có giá trị
+  // mặc định, để một adapter mới không thể vô tình được coi là "nội bộ".
+  readonly isExternal: boolean;
   // Số lần adapter có thể gửi yêu cầu tới nhà cung cấp cho MỘT lời gọi generate (tính cả lần đầu). Không khai báo = 1.
   // Bộ chạy Agent dùng số này để giữ chỗ hạn mức cho cả các lần adapter tự gửi lại (PR284-R1-COST-01).
   readonly maxAttemptsPerCall?: number;

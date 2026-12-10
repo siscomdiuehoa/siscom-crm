@@ -118,6 +118,8 @@ const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
 
 export class FakeAiProvider implements AiProvider {
   readonly key: string;
+  // Adapter giả chạy trong tiến trình, không gửi gì ra ngoài.
+  readonly isExternal = false;
   readonly requests: NeutralRequest[] = [];
   readonly wirePayloads: unknown[] = [];
   private readonly wire: FakeWire;

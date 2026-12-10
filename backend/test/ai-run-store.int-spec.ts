@@ -34,6 +34,7 @@ let versionId: string;
 let modelId: string;
 let globalBudgetId: string;
 
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const assistant = (text: string) => ({ role: 'assistant' as const, parts: [{ type: 'text' as const, text }] });
 
 async function newEmployee(): Promise<string> {
@@ -46,7 +47,6 @@ async function employeeBudget(employeeId: string, o: { maxRuns?: number; maxCost
   await prisma.aiBudget.create({ data: { scopeType: 'EMPLOYEE', employeeId, period: 'MONTH', maxRuns: o.maxRuns ?? null, maxCostMicroUsd: o.maxCostMicroUsd ?? null } });
 }
 function beginInput(conversationId: string, employeeId: string, o: Partial<BeginRunInput> = {}): BeginRunInput {
-  const startedAt = new Date();
   return {
     conversationId,
     agentCode: 'sales',
@@ -55,8 +55,8 @@ function beginInput(conversationId: string, employeeId: string, o: Partial<Begin
     providerKey: 'fake',
     modelIdText: 'fake-model-a',
     reservedCostMicroUsd: RESERVE,
-    startedAt,
-    deadlineAt: new Date(startedAt.getTime() + 120_000),
+    timeoutMs: 120_000,
+    maxProducedMessages: 1,
     workerId: 'w-int-1',
     requestId: null,
     userMessage: { role: 'user', parts: [{ type: 'text', text: 'Câu hỏi thử' }] },
@@ -256,7 +256,7 @@ describe('AI R1-5b-1 — đóng lượt, nhịp báo, nhật ký công cụ', ()
     expect(await store.close(runId, 'w-int-1', input)).toBe(true);
     expect(await runRow(runId)).toMatchObject({ status: 'SUCCEEDED', closedBy: 'WORKER', servedModels: ['fake-model-a', 'fake-model-b'], servedModelUnknown: true, costUncertain: true, attempts: 3, costMicroUsd: 400n, dataClasses: ['CUSTOMER_DATA'], providerRequestId: 'req-fake-1' });
 
-    const listed = await new PrismaConversationStore(prisma).listMessages(conv);
+    const listed = await new PrismaConversationStore(prisma).listRecentMessages(conv, 40);
     expect(listed.map((m) => m.seq)).toEqual([1, 2, 3, 4]);
     expect(listed.slice(1).map((m) => m.message)).toEqual(input.messages.map((m) => m.message));
     expect(listed[2]).toMatchObject({ dataClasses: ['CUSTOMER_DATA'], sourceRefs: [customer], isReusable: true });
@@ -311,8 +311,9 @@ describe('AI R1-5b-1 — đóng lượt, nhịp báo, nhật ký công cụ', ()
     let sweeperWins = 0;
     for (let i = 0; i < ROUNDS * 2; i++) {
       const emp = await newEmployee();
-      const startedAt = new Date(Date.now() - 10 * 60_000);
-      const { conv, runId } = await begun(emp, store, { startedAt, deadlineAt: new Date(startedAt.getTime() + 60_000) });
+      // R1-5b-2: giờ bắt đầu do CSDL đặt; lượt "đã quá hạn" = thời hạn 1 ms rồi chờ qua hạn.
+      const { conv, runId } = await begun(emp, store, { timeoutMs: 1 });
+      await pause(5);
       const [w, s] = await Promise.all([store.close(runId, 'w-int-1', closeInput()), store2.closeBySweeper(runId, 'TIMED_OUT', 'SWEEP_DEADLINE', new Date(), new Date(0))]);
       expect(w !== s).toBe(true);
       const run = await runRow(runId);
@@ -344,8 +345,8 @@ describe('AI R1-5b-1 — đóng lượt, nhịp báo, nhật ký công cụ', ()
 
   it('bộ quét (sweepOnce) trên CSDL thật: lượt quá hạn chót => TIMED_OUT, nhật ký SYSTEM; lượt còn sống không bị đụng', async () => {
     const emp = await newEmployee();
-    const startedAt = new Date(Date.now() - 10 * 60_000);
-    const dead = await begun(emp, store, { startedAt, deadlineAt: new Date(startedAt.getTime() + 60_000) });
+    const dead = await begun(emp, store, { timeoutMs: 1 });
+    await pause(5);
     const alive = await begun(emp);
     const report = await sweepOnce(store, new Date());
     expect(report.timedOut).toContain(dead.runId);
@@ -368,13 +369,13 @@ describe('AI R1-5b-1 — đóng lượt, nhịp báo, nhật ký công cụ', ()
 
   it('PR286-R1-STATE-01: nhịp báo mới đến SAU khi bộ quét đọc danh sách => bộ quét thua, không audit_log; hạn chót chưa qua => không đóng TIMED_OUT', async () => {
     const emp = await newEmployee();
-    const startedAt = new Date(Date.now() - 10 * 60_000);
-    const { runId } = await begun(emp, store, { startedAt, deadlineAt: new Date(Date.now() + 10 * 60_000) });
-    const now = new Date();
+    // Hạn chót 20 phút; bộ quét chạy với đồng hồ đi trước 10 phút => thấy mất nhịp nhưng chưa quá hạn.
+    const { runId } = await begun(emp, store, { timeoutMs: 20 * 60_000 });
+    const now = new Date(Date.now() + 10 * 60_000);
     const listed = (await store2.listRunning()).filter((r) => r.id === runId);
     expect(listed).toHaveLength(1);
-    // Bộ quét đã đọc thấy mất nhịp; tiến trình báo nhịp ngay sau đó.
-    expect(await store.heartbeat(runId, 'w-int-1', new Date())).toBe(true);
+    // Bộ quét đã đọc thấy mất nhịp; tiến trình báo nhịp ngay sau đó (cùng đồng hồ với bộ quét).
+    expect(await store.heartbeat(runId, 'w-int-1', now)).toBe(true);
     const report = await sweepOnce({ listRunning: async () => listed, closeBySweeper: (...a) => store2.closeBySweeper(...a) }, now);
     expect(report).toMatchObject({ abandoned: [], timedOut: [], lostRace: [runId] });
     expect(await store2.closeBySweeper(runId, 'TIMED_OUT', 'SWEEP_DEADLINE', now, new Date(now.getTime() - DEFAULT_SWEEP_CONFIG.heartbeatStaleMs))).toBe(false);

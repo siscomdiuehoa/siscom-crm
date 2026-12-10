@@ -9,9 +9,13 @@ import { CustomersModule } from './modules/customers/customers.module';
 import { LookupsModule } from './modules/lookups/lookups.module';
 import { OpportunitiesModule } from './modules/opportunities/opportunities.module';
 import { QuotesModule } from './modules/quotes/quotes.module';
+import { aiModulesFromEnv } from './modules/ai/ai.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true, cache: true, validate: validateEnv }), PrismaModule, HealthModule, AuthApiModule, CustomersModule, LookupsModule, ActivitiesModule, OpportunitiesModule, AccountsModule, QuotesModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true, cache: true, validate: validateEnv }), PrismaModule, HealthModule, AuthApiModule, CustomersModule, LookupsModule, ActivitiesModule, OpportunitiesModule, AccountsModule, QuotesModule,
+    // R1-5b-2: module AI chỉ được nạp khi AI_CHAT_ENABLED=true (mặc định tắt => mọi đường /api/v1/ai/* là 404). Đọc SAU
+    // ConfigModule.forRoot ở phần tử đầu mảng (đã nạp .env vào process.env).
+    ...aiModulesFromEnv()],
 })
 export class AppModule {}

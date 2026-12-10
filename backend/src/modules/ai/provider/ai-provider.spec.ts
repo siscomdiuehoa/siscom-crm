@@ -15,7 +15,7 @@ const okRes: NeutralResponse = { text: 'ok', toolCalls: [], finishReason: 'stop'
 
 // Adapter thử nghiệm tối giản khai báo ngay trong bài kiểm (không phải adapter của sản phẩm).
 const stub = (fn: (r: NeutralRequest, signal?: AbortSignal) => Promise<NeutralResponse>, key = 'stub'): AiProvider & { calls: number } => {
-  const p = { key, calls: 0, generate: (r: NeutralRequest, o?: { signal?: AbortSignal }) => { p.calls += 1; return fn(r, o?.signal); } };
+  const p = { key, isExternal: false, calls: 0, generate: (r: NeutralRequest, o?: { signal?: AbortSignal }) => { p.calls += 1; return fn(r, o?.signal); } };
   return p;
 };
 const errorOf = async (p: Promise<unknown>): Promise<AiProviderError> => {

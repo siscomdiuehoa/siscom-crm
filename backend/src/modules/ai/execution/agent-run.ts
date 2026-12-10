@@ -3,7 +3,9 @@ import { AiProvider, AiProviderError, AiProviderErrorKind, AiProviderRegistry, g
 import { NeutralMessage, NeutralPart, NeutralRequest, NeutralResponse, validateNeutralMessages } from '../provider/neutral';
 import { ModelPrice, costMicroUsd, maxBillableAttempts, reserveMicroUsd } from './budget';
 import { DataClass, Provenance, SourceRef, emptyProvenance, isRestricted, mergeProvenance, normalizeClasses, sealProvenance, sourceRefKey } from './data-policy';
-import { AGENT_USE_PERMISSION, AgentCode, AgentConfigPort, AgentVersion, CloseRunInput, ConversationPort, InputGuardPort, ModelRef, RunStorePort, SourceAccessPort, StoredMessage } from './ports';
+import { AI_EGRESS_ALLOWED_CLASSES, ApprovedExternal, EGRESS_CODES, EgressCode, EgressMeta, approvedPromptClass, checkEgress, isInProcess } from './egress';
+import { AI_HISTORY_MESSAGE_WINDOW, maxProducedMessages } from './limits';
+import { AGENT_USE_PERMISSION, CONVERSATION_FULL, AgentCode, AgentConfigPort, AgentVersion, CloseRunInput, CloseRunOutcome, ConversationPort, InputGuardPort, ModelRef, RunStorePort, SourceAccessPort, StoredMessage } from './ports';
 import { OfferedTool, PermissionGate, ToolRegistry, offerTools, runToolCall } from './tool';
 
 // Agent Execution (docs/SISCOM_AI_ARCHITECTURE_R0.md mục 4.1, 5.3, 5.3a, 13; docs/SISCOM_AI_R1_DB_PLAN.md mục 3.6, 3.6a, 3.11).
@@ -42,6 +44,9 @@ export interface AgentRunDeps {
   workerId: string;
   now?: () => Date;
   limits?: Partial<RunLimits>;
+  // Danh sách câu được phép gửi ra nhà cung cấp bên ngoài (service truyền danh sách trong guard/approved-external-prompts.ts).
+  // Không truyền = không câu nào được phép (fail-closed).
+  egressApproved?: ApprovedExternal;
 }
 
 export interface AgentRunInput {
@@ -52,7 +57,22 @@ export interface AgentRunInput {
   requestId: string | null;
 }
 
-export const RUN_REJECT_REASONS = ['EMPTY_INPUT', 'INPUT_TOO_LONG', 'AGENT_UNAVAILABLE', 'FORBIDDEN', 'CONVERSATION_NOT_FOUND', 'CONVERSATION_BUSY', 'PROVIDER_NOT_CONFIGURED', 'INPUT_RESTRICTED', 'INPUT_CHECK_FAILED'] as const;
+export const RUN_REJECT_REASONS = [
+  'EMPTY_INPUT',
+  'INPUT_TOO_LONG',
+  'AGENT_UNAVAILABLE',
+  'FORBIDDEN',
+  'CONVERSATION_NOT_FOUND',
+  'CONVERSATION_BUSY',
+  'PROVIDER_NOT_CONFIGURED',
+  'INPUT_RESTRICTED',
+  'INPUT_CHECK_FAILED',
+  // R1-5b-2: L2 và Q3 (do lớp lưu trữ quyết trong giao dịch begin), chính sách dữ liệu đi ra (SEC-02).
+  CONVERSATION_FULL,
+  'RATE_LIMITED_MINUTE',
+  'RATE_LIMITED_DAY',
+  ...EGRESS_CODES,
+] as const;
 export type RunRejectReason = (typeof RUN_REJECT_REASONS)[number];
 
 export type AgentRunResult =
@@ -65,6 +85,9 @@ export type AgentRunResult =
   | { status: 'CLOSED_EXTERNALLY'; runId: string };
 
 const MAX_PROVIDER_TIMEOUT_MS = 300_000;
+const NOTHING_APPROVED: ApprovedExternal = Object.freeze({ prompts: [], systemPrompts: [] });
+// Đứng thay cho một nhà cung cấp không lấy được khi kiểm chính sách đi ra: coi là bên ngoài; không bao giờ được gọi.
+const EXTERNAL_PLACEHOLDER: AiProvider = { key: 'unknown', isExternal: true, generate: () => Promise.reject(new Error('AI_EGRESS_PLACEHOLDER')) };
 const size = (v: unknown): number => Buffer.byteLength(JSON.stringify(v), 'utf8');
 const textPart = (text: string): NeutralPart => ({ type: 'text', text });
 
@@ -94,7 +117,10 @@ function groupTurns(stored: readonly StoredMessage[]): Turn[] {
 // không mang lớp Restricted, người đang hỏi được xem mọi lớp dữ liệu VÀ qua được luật truy cập của mọi đối tượng nguồn.
 // Kiểm lại ở MỖI lượt bằng Actor hiện tại: quyền có thể đã đổi sau khi nội dung được lưu.
 async function usableTurn(turn: Turn, actor: Actor, deps: AgentRunDeps, accessCache: Map<string, boolean>): Promise<boolean> {
+  const first = turn.messages[0];
   const last = turn.messages[turn.messages.length - 1];
+  // Lượt bị cửa sổ L1 cắt mất phần đầu (không còn câu hỏi, có thể còn kết quả công cụ mồ côi) thì bỏ cả lượt (BIZ-01).
+  if (!first || first.message.role !== 'user') return false;
   if (!last || last.message.role !== 'assistant' || !last.message.parts.every((p) => p.type === 'text')) return false;
   if (validateNeutralMessages(turn.messages.map((m) => m.message)).length > 0) return false;
   for (const m of turn.messages) {
@@ -113,8 +139,15 @@ async function usableTurn(turn: Turn, actor: Actor, deps: AgentRunDeps, accessCa
   return true;
 }
 
-async function loadHistory(conversationId: string, actor: Actor, deps: AgentRunDeps, limits: RunLimits, budgetBytes: number): Promise<{ messages: NeutralMessage[]; provenance: Provenance }> {
-  const turns = groupTurns(await deps.conversations.listMessages(conversationId));
+interface LoadedHistory {
+  items: StoredMessage[];
+  messages: NeutralMessage[];
+  provenance: Provenance;
+}
+
+async function loadHistory(conversationId: string, actor: Actor, deps: AgentRunDeps, limits: RunLimits, budgetBytes: number): Promise<LoadedHistory> {
+  // L1: chỉ đọc AI_HISTORY_MESSAGE_WINDOW tin gần nhất; lượt bị cắt ở mép cửa sổ bị usableTurn loại.
+  const turns = groupTurns(await deps.conversations.listRecentMessages(conversationId, AI_HISTORY_MESSAGE_WINDOW));
   const accessCache = new Map<string, boolean>();
   const usable: Turn[] = [];
   for (const t of turns) if (await usableTurn(t, actor, deps, accessCache)) usable.push(t);
@@ -129,7 +162,7 @@ async function loadHistory(conversationId: string, actor: Actor, deps: AgentRunD
     picked.unshift(usable[i]);
   }
   const all = picked.flatMap((t) => t.messages);
-  return { messages: all.map((m) => m.message), provenance: mergeProvenance(all) };
+  return { items: all, messages: all.map((m) => m.message), provenance: mergeProvenance(all) };
 }
 
 const failKind = (e: unknown): AiProviderErrorKind => (e instanceof AiProviderError ? e.kind : 'UNAVAILABLE');
@@ -187,8 +220,6 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
   if (inputClasses === null) return { status: 'REJECTED', reason: 'INPUT_CHECK_FAILED' };
   if (inputClasses.some(isRestricted)) return { status: 'REJECTED', reason: 'INPUT_RESTRICTED' };
   if (!inputClasses.every((c) => deps.permissions.canSeeClass(actor, c))) return { status: 'REJECTED', reason: 'INPUT_CHECK_FAILED' };
-  // Câu hỏi không gắn với đối tượng nguồn nào: có dữ liệu khách hàng thì lượt này không được tái dùng (mục 3.11).
-  const inputProvenance = sealProvenance({ dataClasses: inputClasses, sourceRefs: [], isReusable: true });
 
   const agent = await deps.agents.get(input.agentCode);
   const version: AgentVersion | null = agent && agent.isEnabled ? agent.currentVersion : null;
@@ -201,6 +232,64 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
   const registered = new Set(deps.providers.keys());
   if (!registered.has(version.model.providerKey)) return { status: 'REJECTED', reason: 'PROVIDER_NOT_CONFIGURED' };
   const fallback: ModelRef | null = version.fallbackModel && version.fallbackModel.isEnabled && registered.has(version.fallbackModel.providerKey) ? version.fallbackModel : null;
+  const providerOf = (key: string): AiProvider | null => {
+    try {
+      return deps.providers.get(key);
+    } catch {
+      return null;
+    }
+  };
+
+  // ── Chính sách dữ liệu đi ra (SEC-02). Có model nào của cấu hình là nhà cung cấp bên ngoài thì câu hỏi phải nằm NGUYÊN VĂN
+  // trong danh sách Owner đã duyệt, mang lớp Owner khai, và lớp đó phải nằm trong danh sách được phép đi ra. ──
+  const approved = deps.egressApproved ?? NOTHING_APPROVED;
+  const isExternalKey = (key: string): boolean => {
+    const p = providerOf(key);
+    return p === null || !isInProcess(p);
+  };
+  const candidates: ModelRef[] = [version.model, ...(fallback ? [fallback] : [])];
+  let messageClasses: DataClass[] = inputClasses;
+  if (candidates.some((m) => isExternalKey(m.providerKey))) {
+    const declared = approvedPromptClass(input.text, approved);
+    if (declared === null) return { status: 'REJECTED', reason: 'INPUT_NOT_APPROVED_FOR_EXTERNAL' };
+    if (!inputClasses.every((c) => AI_EGRESS_ALLOWED_CLASSES.includes(c)) || !deps.permissions.canSeeClass(actor, declared)) return { status: 'REJECTED', reason: 'INPUT_NOT_ALLOWED_FOR_PROVIDER' };
+    messageClasses = normalizeClasses([...inputClasses, declared]) ?? [declared];
+  }
+  // Câu hỏi không gắn với đối tượng nguồn nào: có dữ liệu khách hàng thì lượt này không được tái dùng (mục 3.11).
+  const inputProvenance = sealProvenance({ dataClasses: messageClasses, sourceRefs: [], isReusable: true });
+
+  // ── Dựng ngữ cảnh TRƯỚC khi tạo lượt: bị chặn bởi chính sách đi ra thì không ghi gì cả. ──
+  // Danh sách công cụ theo quyền của người hỏi (lần kiểm thứ nhất). Model không dùng được công cụ thì không đưa công cụ nào.
+  const offered: OfferedTool[] = version.model.supportsTools ? offerTools(deps.tools, version.toolCodes, actor, deps.permissions) : [];
+  const tools = offered.map((t) => t.neutral);
+  const userMessage: NeutralMessage = { role: 'user', parts: [textPart(input.text)] };
+  const fixedBytes = size({ system: version.systemPrompt, tools, user: userMessage });
+  const history = await loadHistory(conversation.id, actor, deps, limits, limits.maxContextBytes - fixedBytes);
+  const produced: NeutralMessage[] = [];
+  const buildRequest = (m: ModelRef, requestId: string): NeutralRequest => ({
+    model: m.modelId,
+    system: version.systemPrompt,
+    messages: [...history.messages, userMessage, ...produced],
+    tools: m.supportsTools ? tools : [],
+    maxOutputTokens: version.maxOutputTokens,
+    requestId,
+  });
+  const egressMeta = (): EgressMeta[] => [
+    ...history.items.map((m): EgressMeta => ({ origin: 'history', dataClasses: m.dataClasses, runProviderKey: m.runProviderKey })),
+    { origin: 'input', dataClasses: messageClasses, runProviderKey: null },
+    ...produced.map((): EgressMeta => ({ origin: 'produced', dataClasses: [], runProviderKey: null })),
+  ];
+  // Kiểm ĐÚNG yêu cầu sẽ gửi tới ĐÚNG nhà cung cấp (V3-SEC-01). Nhà cung cấp không lấy được thì coi là bên ngoài.
+  const egressOf = (m: ModelRef, req: NeutralRequest): EgressCode | null => {
+    const p = providerOf(m.providerKey);
+    if (p !== null && isInProcess(p)) return null;
+    const v = checkEgress(req, egressMeta(), p ?? EXTERNAL_PLACEHOLDER, approved, isExternalKey);
+    return v.ok ? null : v.code;
+  };
+  for (const m of candidates) {
+    const blocked = egressOf(m, buildRequest(m, 'precheck'));
+    if (blocked !== null) return { status: 'REJECTED', reason: blocked };
+  }
 
   // ── Giữ chỗ hạn mức và tạo lượt. Bị từ chối ở đây thì nhà cung cấp chưa hề được gọi. ──
   // Giữ chỗ cho MỌI lần gửi có thể bị tính tiền: các vòng công cụ, câu trả lời cuối, lần chuyển sang model dự phòng, và
@@ -212,10 +301,6 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
     maxInputTokensPerCall: limits.maxContextBytes,
     maxOutputTokensPerCall: version.maxOutputTokens,
   });
-  const startedAt = now();
-  const deadlineMs = startedAt.getTime() + version.timeoutSeconds * 1000;
-  const userMessage: NeutralMessage = { role: 'user', parts: [textPart(input.text)] };
-
   const begun = await deps.runs.begin({
     conversationId: conversation.id,
     agentCode: input.agentCode,
@@ -224,18 +309,20 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
     providerKey: version.model.providerKey,
     modelIdText: version.model.modelId,
     reservedCostMicroUsd: reserved,
-    startedAt,
-    deadlineAt: new Date(deadlineMs),
+    timeoutMs: version.timeoutSeconds * 1000,
+    maxProducedMessages: maxProducedMessages(version.maxToolRounds),
     workerId: deps.workerId,
     requestId: input.requestId,
     userMessage,
     userMessageDataClasses: inputProvenance.dataClasses,
   });
   if (!begun.ok) {
-    if (begun.reason === 'CONVERSATION_BUSY') return { status: 'REJECTED', reason: 'CONVERSATION_BUSY' };
-    return { status: 'REFUSED_BUDGET', runId: begun.runId, reason: begun.reason };
+    if (begun.reason === 'NO_GLOBAL_BUDGET' || begun.reason === 'BUDGET_EXCEEDED') return { status: 'REFUSED_BUDGET', runId: begun.runId, reason: begun.reason };
+    return { status: 'REJECTED', reason: begun.reason };
   }
   const runId = begun.runId;
+  // Hạn chót do lớp lưu trữ đặt theo đồng hồ CSDL (giá trị đã ghi vào ai_run.deadline_at).
+  const deadlineMs = begun.deadlineAt.getTime();
 
   // ── Trạng thái của lượt. ──
   let model: ModelRef = version.model;
@@ -260,14 +347,6 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
   let costUncertain = false;
   let provenance: Provenance = emptyProvenance();
   const priciest = (inTok: number, outTok: number): bigint => prices.map((p) => costMicroUsd(p, inTok, outTok)).reduce((a, b) => (a > b ? a : b));
-  const produced: NeutralMessage[] = [];
-  const providerOf = (key: string): AiProvider | null => {
-    try {
-      return deps.providers.get(key);
-    } catch {
-      return null;
-    }
-  };
   // Lời gọi vừa ném lỗi: lỗi trước khi gửi thì không tính là một lần gửi; lỗi khác thì số lần gửi không còn chắc chắn.
   const countFailedSend = (e: unknown): void => {
     if (PRE_SEND_KINDS.includes(failKind(e))) sentAttempts -= 1;
@@ -281,7 +360,7 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
     return p !== null && attemptsPerCall(p) === 1;
   };
 
-  const close = async (status: CloseRunInput['status'], errorCode: string | null, messages: CloseRunInput['messages']): Promise<boolean> =>
+  const close = async (status: CloseRunInput['status'], errorCode: string | null, messages: CloseRunInput['messages']): Promise<CloseRunOutcome> =>
     deps.runs.close(runId, deps.workerId, {
       status,
       finishedAt: now(),
@@ -302,7 +381,7 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
       messages,
     });
   const stop = async (status: 'FAILED' | 'TIMED_OUT', errorCode: string): Promise<AgentRunResult> =>
-    (await close(status, errorCode, [])) ? { status, runId, errorCode } : { status: 'CLOSED_EXTERNALLY', runId };
+    (await close(status, errorCode, [])) !== false ? { status, runId, errorCode } : { status: 'CLOSED_EXTERNALLY', runId };
 
   // Nhịp báo trong lúc chờ nhà cung cấp hoặc công cụ, để bộ quét không coi lượt còn sống là bị bỏ dở.
   const beat = setInterval(() => {
@@ -311,12 +390,6 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
   beat.unref?.();
 
   try {
-    // Danh sách công cụ theo quyền của người hỏi (lần kiểm thứ nhất). Model không dùng được công cụ thì không đưa công cụ nào.
-    const offered: OfferedTool[] = model.supportsTools ? offerTools(deps.tools, version.toolCodes, actor, deps.permissions) : [];
-    const tools = offered.map((t) => t.neutral);
-
-    const fixedBytes = size({ system: version.systemPrompt, tools, user: userMessage });
-    const history = await loadHistory(conversation.id, actor, deps, limits, limits.maxContextBytes - fixedBytes);
     provenance = mergeProvenance([history.provenance, inputProvenance]);
 
     for (;;) {
@@ -325,15 +398,10 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
       if (!(await deps.runs.heartbeat(runId, deps.workerId, now()))) return { status: 'CLOSED_EXTERNALLY', runId };
 
       calls += 1;
-      const req: NeutralRequest = {
-        model: model.modelId,
-        system: version.systemPrompt,
-        messages: [...history.messages, userMessage, ...produced],
-        tools: model.supportsTools ? tools : [],
-        maxOutputTokens: version.maxOutputTokens,
-        requestId: `${runId}:${calls}`,
-      };
+      const req = buildRequest(model, `${runId}:${calls}`);
       if (size(req) > limits.maxContextBytes) return await stop('FAILED', 'CONTEXT_TOO_LARGE');
+      const blocked = egressOf(model, req);
+      if (blocked !== null) return await stop('FAILED', blocked);
 
       let res: NeutralResponse;
       const timeoutMs = Math.min(remaining, MAX_PROVIDER_TIMEOUT_MS);
@@ -351,9 +419,12 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
         }
         switchedToFallback = true;
         model = fallback;
+        const fallbackReq: NeutralRequest = { ...req, model: model.modelId, tools: model.supportsTools ? tools : [] };
+        const fallbackBlocked = egressOf(model, fallbackReq);
+        if (fallbackBlocked !== null) return await stop('FAILED', fallbackBlocked);
         try {
           sentAttempts += 1;
-          res = await generateChecked(deps.providers.get(model.providerKey), { ...req, model: model.modelId, tools: model.supportsTools ? tools : [] }, { timeoutMs: Math.min(left, MAX_PROVIDER_TIMEOUT_MS) });
+          res = await generateChecked(deps.providers.get(model.providerKey), fallbackReq, { timeoutMs: Math.min(left, MAX_PROVIDER_TIMEOUT_MS) });
         } catch (e2) {
           countFailedSend(e2);
           if (!certainlyNotBilled(e2, model.providerKey)) costUncertain = true;
@@ -416,7 +487,9 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
       const sealed = mergeProvenance([provenance]);
       provenance = sealed;
       const won = await close('SUCCEEDED', null, produced.map((message) => ({ message, dataClasses: sealed.dataClasses, sourceRefs: sealed.sourceRefs, isReusable: sealed.isReusable })));
-      if (!won) return { status: 'CLOSED_EXTERNALLY', runId };
+      if (won === false) return { status: 'CLOSED_EXTERNALLY', runId };
+      // L2 kiểm lại lúc ghi: cuộc trò chuyện đã đầy, lượt bị đóng FAILED và câu trả lời KHÔNG được lưu hay trả về.
+      if (won === CONVERSATION_FULL) return { status: 'FAILED', runId, errorCode: CONVERSATION_FULL };
       return {
         status: 'SUCCEEDED',
         runId,

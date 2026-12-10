@@ -1,5 +1,6 @@
 import type { PrismaClient } from '../../../generated/prisma/client';
 import { AGENT_CODES, AgentCode, AgentConfig, AgentConfigPort, ConversationPort, ConversationRef, ModelRef, StoredMessage } from '../execution/ports';
+import { AI_HISTORY_MESSAGE_WINDOW } from '../execution/limits';
 import { DbMessageRole, fromMessageContent, provenanceFromDb } from './store-mapping';
 
 // Hiện thực bằng Prisma của AgentConfigPort và ConversationPort (R1-5b-1). Chỉ ĐỌC. Cấu hình Agent và cuộc trò chuyện
@@ -83,17 +84,22 @@ export class PrismaConversationStore implements ConversationPort {
     return { id: row.id, agentCode: row.agent.code, employeeId: row.employeeId };
   }
 
-  async listMessages(conversationId: string): Promise<StoredMessage[]> {
+  // L1 (BIZ-01): đọc theo seq GIẢM dần + take, rồi đảo lại. Tin cũ hơn cửa sổ không được đọc.
+  async listRecentMessages(conversationId: string, limit: number): Promise<StoredMessage[]> {
+    const take = Math.max(0, Math.min(Math.floor(limit), AI_HISTORY_MESSAGE_WINDOW));
+    if (take === 0) return [];
     const rows = await this.db.aiMessage.findMany({
       where: { conversationId },
-      orderBy: { seq: 'asc' },
-      select: { seq: true, runId: true, role: true, content: true, contentVersion: true, dataClasses: true, sourceRefs: true, isReusable: true },
+      orderBy: { seq: 'desc' },
+      take,
+      select: { seq: true, runId: true, role: true, content: true, contentVersion: true, dataClasses: true, sourceRefs: true, isReusable: true, run: { select: { providerKey: true } } },
     });
-    return rows.map((r) => ({
+    return rows.reverse().map((r) => ({
       seq: r.seq,
       runId: r.runId,
       message: fromMessageContent(r.role as DbMessageRole, r.content, r.contentVersion),
       ...provenanceFromDb(r.dataClasses, r.sourceRefs, r.isReusable),
+      runProviderKey: r.run?.providerKey ?? null,
     }));
   }
 }

@@ -86,7 +86,21 @@ function validateAiEnv(str: (k: string) => string, nodeEnv: string, errors: stri
   if (anthropicKey && (!ANTHROPIC_KEY_SHAPE.test(anthropicKey) || anthropicKey.includes('CHANGE_ME'))) errors.push('ANTHROPIC_API_KEY sai định dạng (20 đến 300 ký tự in được, không có khoảng trắng) hoặc vẫn là giá trị mẫu');
   if (anthropicRaw === 'true' && !anthropicKey) errors.push('Thiếu ANTHROPIC_API_KEY khi AI_ANTHROPIC_ENABLED=true');
 
-  return { AI_FAKE_PROVIDER_ENABLED: fakeRaw === 'true', AI_PROVIDER_TIMEOUT_MS: timeout, AI_ANTHROPIC_ENABLED: anthropicRaw === 'true', ANTHROPIC_API_KEY: anthropicKey || undefined };
+  // R1-5b-2: API trò chuyện AI. Mặc định TẮT: module AI không được nạp và mọi đường /api/v1/ai/* trả 404. Bộ quét lượt treo
+  // chạy cùng module (mặc định bật khi module được nạp; đặt false để tắt riêng bộ quét).
+  const chatRaw = (str('AI_CHAT_ENABLED') || 'false').toLowerCase();
+  if (chatRaw !== 'true' && chatRaw !== 'false') errors.push('AI_CHAT_ENABLED phải là true hoặc false');
+  const sweeperRaw = (str('AI_SWEEPER_ENABLED') || 'true').toLowerCase();
+  if (sweeperRaw !== 'true' && sweeperRaw !== 'false') errors.push('AI_SWEEPER_ENABLED phải là true hoặc false');
+
+  return {
+    AI_FAKE_PROVIDER_ENABLED: fakeRaw === 'true',
+    AI_PROVIDER_TIMEOUT_MS: timeout,
+    AI_ANTHROPIC_ENABLED: anthropicRaw === 'true',
+    ANTHROPIC_API_KEY: anthropicKey || undefined,
+    AI_CHAT_ENABLED: chatRaw === 'true',
+    AI_SWEEPER_ENABLED: sweeperRaw === 'true',
+  };
 }
 
 // B1.3.2-A: JWT_ACCESS_SECRET chưa bắt buộc (module auth chưa bật). Gói C đổi thành true khi nhập AuthApiModule.

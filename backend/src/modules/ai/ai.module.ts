@@ -1,0 +1,56 @@
+import { MiddlewareConsumer, Module, NestModule, type Type } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { NextFunction, Request, Response } from 'express';
+import { AuthModule } from '../../common/auth/auth.module';
+import { PrismaModule } from '../../prisma/prisma.module';
+import { PrismaService } from '../../prisma/prisma.service';
+import { AI_PROVIDER_REGISTRY, AiChatService } from './ai-chat.service';
+import { AiController } from './ai.controller';
+import { buildProviderRegistry } from './provider/adapters';
+import { PrismaRunStore } from './store/run-store';
+import { AI_SWEEPER_OPTIONS, AI_SWEEP_STORE, AiSweeperService, DEFAULT_AI_SWEEPER_OPTIONS } from './sweeper.service';
+
+export function aiNoStore(_req: Request, res: Response, next: NextFunction): void {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+}
+
+const flag = (config: ConfigService, key: string, def: boolean): boolean => {
+  const v = config.get<unknown>(key);
+  return typeof v === 'boolean' ? v : def;
+};
+
+// Module AI (R1-5b-2): API trò chuyện + bộ quét. Sổ nhà cung cấp dựng từ biến môi trường bằng buildProviderRegistry — giữ
+// NGUYÊN hai lớp chặn production của R1-3 / R1-4 (adapter giả và Anthropic không bao giờ được đăng ký khi NODE_ENV=production).
+@Module({
+  imports: [AuthModule, PrismaModule],
+  controllers: [AiController],
+  providers: [
+    {
+      provide: AI_PROVIDER_REGISTRY,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) =>
+        buildProviderRegistry({
+          NODE_ENV: String(config.get('NODE_ENV') ?? 'development'),
+          AI_FAKE_PROVIDER_ENABLED: flag(config, 'AI_FAKE_PROVIDER_ENABLED', false),
+          AI_ANTHROPIC_ENABLED: flag(config, 'AI_ANTHROPIC_ENABLED', false),
+          ANTHROPIC_API_KEY: typeof config.get('ANTHROPIC_API_KEY') === 'string' ? (config.get('ANTHROPIC_API_KEY') as string) : undefined,
+        }),
+    },
+    { provide: AI_SWEEP_STORE, inject: [PrismaService], useFactory: (prisma: PrismaService) => new PrismaRunStore(prisma) },
+    { provide: AI_SWEEPER_OPTIONS, inject: [ConfigService], useFactory: (config: ConfigService) => ({ ...DEFAULT_AI_SWEEPER_OPTIONS, enabled: flag(config, 'AI_SWEEPER_ENABLED', true) }) },
+    AiChatService,
+    AiSweeperService,
+  ],
+})
+export class AiModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(aiNoStore).forRoutes(AiController);
+  }
+}
+
+// Module AI chỉ được nạp khi AI_CHAT_ENABLED=true (đọc sau khi ConfigModule đã nạp .env). Giá trị sai dạng đã bị validateEnv
+// chặn lúc khởi động; ở đây chỉ "true" nguyên văn mới bật.
+export function aiModulesFromEnv(env: NodeJS.ProcessEnv = process.env): Type[] {
+  return String(env.AI_CHAT_ENABLED ?? '').trim().toLowerCase() === 'true' ? [AiModule] : [];
+}

@@ -1,7 +1,8 @@
 import type { Prisma, PrismaClient } from '../../../generated/prisma/client';
 import { BudgetRule, BudgetUsage, RunStatus, applicableBudgets, chargeableMicroUsd, countsAsRun, decideBudget, periodStart } from '../execution/budget';
 import { sealProvenance } from '../execution/data-policy';
-import type { BeginRunInput, BeginRunResult, CloseRunInput, RunStorePort, RunningRunView, SweepStorePort } from '../execution/ports';
+import { CONVERSATION_FULL, type BeginRunInput, type BeginRunResult, type CloseRunInput, type CloseRunOutcome, type RunStorePort, type RunningRunView, type SweepStorePort } from '../execution/ports';
+import { AI_MAX_MESSAGES_PER_CONVERSATION, conversationHasRoom, decideRate, rateWindow } from '../execution/limits';
 import type { ToolCallLog } from '../execution/tool';
 import { MESSAGE_CONTENT_VERSION, normalizeServedModels, providerRequestIdForDb, sourceRefsToJson, toDbRole, toMessageContent, unionInOrder } from './store-mapping';
 
@@ -37,6 +38,7 @@ export interface RunStoreOptions {
 const DEFAULTS: RunStoreOptions = { txTimeoutMs: 10_000, txMaxWaitMs: 5_000 };
 
 const BUSY: BeginRunResult = { ok: false, reason: 'CONVERSATION_BUSY', runId: null };
+const FULL: BeginRunResult = { ok: false, reason: 'CONVERSATION_FULL', runId: null };
 
 const isUniqueViolation = (e: unknown): boolean => typeof e === 'object' && e !== null && (e as { code?: unknown }).code === 'P2002';
 
@@ -113,35 +115,52 @@ export class PrismaRunStore implements RunStorePort, SweepStorePort {
     try {
       return await this.tx(async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${AI_RUN_BEGIN_LOCK_KEY}, 0))`;
-        const iso = await tx.$queryRaw<{ iso: string }[]>`SELECT current_setting('transaction_isolation') AS iso`;
-        if (iso[0]?.iso !== 'read committed') throw new Error(`AI_RUN_BEGIN_ISOLATION: can READ COMMITTED, dang la ${iso[0]?.iso ?? '?'}`);
+        // Đồng hồ CSDL lấy NGAY SAU khi giữ khoá (R1-5b-2 RATE-01, TEST-01): mọi phép đếm, hạn mức và giờ ghi vào lượt dùng
+        // CÙNG giá trị này. clock_timestamp() (không phải now()) để thời gian chờ khoá được tính: now() là giờ bắt đầu giao dịch.
+        const clock = await tx.$queryRaw<{ iso: string; at: Date }[]>`SELECT current_setting('transaction_isolation') AS iso, clock_timestamp() AS at`;
+        if (clock[0]?.iso !== 'read committed') throw new Error(`AI_RUN_BEGIN_ISOLATION: can READ COMMITTED, dang la ${clock[0]?.iso ?? '?'}`);
+        const dbNow = clock[0].at;
+        if (!(dbNow instanceof Date) || Number.isNaN(dbNow.getTime())) throw new Error('AI_RUN_BEGIN_CLOCK');
         const busy = await tx.aiRun.findFirst({ where: { conversationId: input.conversationId, status: 'RUNNING' }, select: { id: true } });
         if (busy) return BUSY;
+
+        // Q3: trần số lượt của nhân viên, TRƯỚC và độc lập với hạn mức chi phí. Bị chặn ở đây thì không ghi dòng nào.
+        const win = rateWindow(dbNow);
+        const counted = { employeeId: input.employeeId, status: { not: 'REFUSED_BUDGET' as const } };
+        const minute = await tx.aiRun.count({ where: { ...counted, startedAt: { gt: win.minuteAfter } } });
+        const day = await tx.aiRun.count({ where: { ...counted, startedAt: { gte: win.dayFrom } } });
+        const rate = decideRate({ minute, day });
+        if (rate !== 'OK') return { ok: false, reason: rate, runId: null };
+
+        // L2: cuộc trò chuyện phải còn chỗ cho tin của người hỏi + mọi tin lượt này có thể ghi.
+        const existing = await tx.aiMessage.count({ where: { conversationId: input.conversationId } });
+        if (!conversationHasRoom(existing, input.maxProducedMessages)) return FULL;
 
         const who = { agentCode: input.agentCode, employeeId: input.employeeId };
         const rules = await loadBudgetRules(tx);
         const applicable = applicableBudgets(rules, who);
         // Chỉ đọc các lượt từ đầu kỳ sớm nhất trong các dòng áp dụng (tháng hoặc ngày, giờ Việt Nam).
-        const since = applicable === null || applicable.length === 0 ? input.startedAt : new Date(Math.min(...applicable.map((r) => periodStart(r.period, input.startedAt).getTime())));
+        const since = applicable === null || applicable.length === 0 ? dbNow : new Date(Math.min(...applicable.map((r) => periodStart(r.period, dbNow).getTime())));
         const rows = applicable === null ? [] : await loadUsageRows(tx, since);
-        const decision = decideBudget(rules, who, (rule) => usageFor(rule, rows, who, input.startedAt), input.reservedCostMicroUsd);
+        const decision = decideBudget(rules, who, (rule) => usageFor(rule, rows, who, dbNow), input.reservedCostMicroUsd);
 
+        const deadlineAt = new Date(dbNow.getTime() + input.timeoutMs);
         const base = {
           conversationId: input.conversationId,
           agentVersionId: input.agentVersionId,
           employeeId: input.employeeId,
           providerKey: input.providerKey,
           modelIdText: input.modelIdText,
-          startedAt: input.startedAt,
-          deadlineAt: input.deadlineAt,
-          heartbeatAt: input.startedAt,
+          startedAt: dbNow,
+          deadlineAt,
+          heartbeatAt: dbNow,
           workerId: input.workerId,
           requestId: input.requestId,
         };
         if (!decision.ok) {
           // Lượt bị từ chối vẫn được ghi (nhật ký); không giữ chỗ, không tin nhắn.
           const refused = await tx.aiRun.create({
-            data: { ...base, status: 'REFUSED_BUDGET', reservedCostMicroUsd: 0n, closedBy: 'WORKER', finishedAt: input.startedAt, errorCode: decision.reason },
+            data: { ...base, status: 'REFUSED_BUDGET', reservedCostMicroUsd: 0n, closedBy: 'WORKER', finishedAt: dbNow, errorCode: decision.reason },
             select: { id: true },
           });
           return { ok: false, reason: decision.reason, runId: refused.id };
@@ -162,8 +181,8 @@ export class PrismaRunStore implements RunStorePort, SweepStorePort {
             isReusable: prov.isReusable,
           },
         });
-        await touchConversation(tx, input.conversationId, prov.dataClasses, input.startedAt);
-        return { ok: true, runId: run.id };
+        await touchConversation(tx, input.conversationId, prov.dataClasses, dbNow);
+        return { ok: true, runId: run.id, startedAt: dbNow, deadlineAt };
       });
     } catch (e) {
       // Chỉ mục duy nhất uq_ai_run_one_running_per_conversation là chốt chặn cuối (ví dụ một đường ghi khác không qua khoá):
@@ -204,11 +223,47 @@ export class PrismaRunStore implements RunStorePort, SweepStorePort {
     });
   }
 
-  async close(runId: string, workerId: string, input: CloseRunInput): Promise<boolean> {
+  async close(runId: string, workerId: string, input: CloseRunInput): Promise<CloseRunOutcome> {
     return this.tx(async (tx) => {
       const held = await tx.$queryRaw<{ conversation_id: string }[]>`SELECT conversation_id::text AS conversation_id FROM public.ai_run WHERE id = ${runId}::uuid AND status = 'RUNNING' AND worker_id = ${workerId} FOR UPDATE`;
       if (held.length === 0) return false;
       const conversationId = held[0].conversation_id;
+
+      // L2 kiểm LẠI lúc ghi câu trả lời (lớp chặn thứ hai; begin đã giữ chỗ). Vượt trần thì KHÔNG ghi tin nào: lượt kết thúc
+      // FAILED / CONVERSATION_FULL và có nhật ký. Khoá dòng cuộc trò chuyện để hai lần đóng không cùng đếm một con số cũ.
+      if (input.status === 'SUCCEEDED' && input.messages.length > 0) {
+        await tx.$queryRaw`SELECT id FROM public.ai_conversation WHERE id = ${conversationId}::uuid FOR UPDATE`;
+        const existing = await tx.aiMessage.count({ where: { conversationId } });
+        if (existing + input.messages.length > AI_MAX_MESSAGES_PER_CONVERSATION) {
+          const served = normalizeServedModels(input.servedModels, input.servedModelUnknown);
+          await tx.aiRun.update({
+            where: { id: runId },
+            data: {
+              status: 'FAILED',
+              finishedAt: input.finishedAt,
+              closedBy: 'WORKER',
+              providerKey: input.providerKey,
+              modelIdText: input.requestedModelIdText,
+              servedModels: served.servedModels,
+              servedModelUnknown: served.servedModelUnknown,
+              costUncertain: input.costUncertain,
+              attempts: input.attempts,
+              attemptsExact: input.attemptsExact,
+              inputTokens: input.inputTokens,
+              outputTokens: input.outputTokens,
+              costMicroUsd: input.costMicroUsd,
+              toolRounds: input.toolRounds,
+              dataClasses: [...input.dataClasses],
+              providerRequestId: providerRequestIdForDb(input.providerRequestId),
+              errorCode: CONVERSATION_FULL,
+            },
+          });
+          await tx.auditLog.create({
+            data: { actorType: 'SYSTEM', action: 'ai.run.conversation_full', entityType: 'ai_run', entityId: runId, summary: 'Cuoc tro chuyen het cho (L2): khong ghi cau tra loi', changes: { status: 'FAILED', errorCode: CONVERSATION_FULL, existing, adding: input.messages.length } },
+          });
+          return CONVERSATION_FULL;
+        }
+      }
 
       if (input.status === 'SUCCEEDED' && input.messages.length > 0) {
         let seq = await nextMessageSeq(tx, conversationId);

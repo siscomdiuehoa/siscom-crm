@@ -4,7 +4,8 @@ import { AiProvider, AiProviderError, AiProviderErrorKind, AiProviderRegistry } 
 import { JsonObject, NeutralFinishReason, NeutralRequest, NeutralResponse, newToolCallId } from '../../provider/neutral';
 import { BudgetRule, BudgetUsage, RunStatus, chargeableMicroUsd, countsAsRun, decideBudget, periodStart } from '../budget';
 import { DataClass, SourceRef, sealProvenance, sourceRefKey } from '../data-policy';
-import { AgentCode, AgentConfig, AgentConfigPort, AgentVersion, BeginRunInput, BeginRunResult, CloseRunInput, ConversationPort, ConversationRef, InputGuardPort, ModelRef, RunStorePort, RunningRunView, SourceAccessPort, StoredMessage, SweepStorePort } from '../ports';
+import { AI_MAX_MESSAGES_PER_CONVERSATION, conversationHasRoom, decideRate, rateWindow } from '../limits';
+import { AgentCode, AgentConfig, AgentConfigPort, AgentVersion, BeginRunInput, BeginRunResult, CloseRunInput, CloseRunOutcome, CONVERSATION_FULL, ConversationPort, ConversationRef, InputGuardPort, ModelRef, RunStorePort, RunningRunView, SourceAccessPort, StoredMessage, SweepStorePort } from '../ports';
 import { PermissionGate, ToolCallLog } from '../tool';
 
 // CHỈ DÙNG TRONG BÀI KIỂM. Hiện thực trong bộ nhớ của các cổng ở ports.ts, giữ đúng các luật mà lớp lưu trữ thật phải giữ
@@ -47,7 +48,7 @@ export interface MemRun {
 // Sao chép qua JSON, đúng như dữ liệu đi qua cột JSONB: thứ đọc ra luôn là đối tượng thuần, tách khỏi bản đang giữ trong bộ nhớ.
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
-type MemMessage = StoredMessage & { conversationId: string };
+type MemMessage = Omit<StoredMessage, 'runProviderKey'> & { conversationId: string };
 
 export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePort, PermissionGate {
   readonly agents = new Map<AgentCode, AgentConfig>();
@@ -71,7 +72,12 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
   readonly agentPort: AgentConfigPort = { get: async (code) => this.agents.get(code) ?? null };
   readonly conversationPort: ConversationPort = {
     get: async (id) => this.conversationsById.get(id) ?? null,
-    listMessages: async (id) => this.messages.filter((m) => m.conversationId === id).map((m) => clone(m)),
+    listRecentMessages: async (id, limit) =>
+      this.messages
+        .filter((m) => m.conversationId === id)
+        .sort((a, b) => a.seq - b.seq)
+        .slice(-Math.max(0, limit))
+        .map((m) => ({ ...clone(m), runProviderKey: m.runId ? (this.runsById.get(m.runId)?.providerKey ?? null) : null })),
   };
 
   now = (): Date => new Date(this.clock.getTime());
@@ -131,7 +137,7 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
   private nextSeq(conversationId: string): number {
     return this.messages.filter((m) => m.conversationId === conversationId).length + 1;
   }
-  private newRun(input: BeginRunInput, status: RunStatus): MemRun {
+  private newRun(input: BeginRunInput, status: RunStatus, startedAt: Date): MemRun {
     const running = status === 'RUNNING';
     const run: MemRun = {
       id: randomUUID(),
@@ -152,10 +158,10 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
       costMicroUsd: 0n,
       reservedCostMicroUsd: running ? input.reservedCostMicroUsd : 0n,
       reconciledCostMicroUsd: null,
-      startedAt: input.startedAt,
-      deadlineAt: input.deadlineAt,
-      heartbeatAt: input.startedAt,
-      finishedAt: running ? null : input.startedAt,
+      startedAt,
+      deadlineAt: new Date(startedAt.getTime() + input.timeoutMs),
+      heartbeatAt: startedAt,
+      finishedAt: running ? null : startedAt,
       workerId: input.workerId,
       closedBy: running ? null : 'WORKER',
       toolRounds: 0,
@@ -169,17 +175,24 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
   }
 
   // ── RunStorePort ──
+  // Cùng thứ tự kiểm với PrismaRunStore.begin: bận → Q3 → L2 → hạn mức. Đồng hồ của thế giới giả thay cho đồng hồ CSDL.
   async begin(input: BeginRunInput): Promise<BeginRunResult> {
+    const at = this.now();
     if ([...this.runsById.values()].some((r) => r.conversationId === input.conversationId && r.status === 'RUNNING')) return { ok: false, reason: 'CONVERSATION_BUSY', runId: null };
-    const decision = decideBudget(this.budgets, { agentCode: input.agentCode, employeeId: input.employeeId }, (rule) => this.usage(rule, input.employeeId, input.startedAt), input.reservedCostMicroUsd);
+    const win = rateWindow(at);
+    const mine = [...this.runsById.values()].filter((r) => r.employeeId === input.employeeId && countsAsRun(r.status));
+    const rate = decideRate({ minute: mine.filter((r) => r.startedAt.getTime() > win.minuteAfter.getTime()).length, day: mine.filter((r) => r.startedAt.getTime() >= win.dayFrom.getTime()).length });
+    if (rate !== 'OK') return { ok: false, reason: rate, runId: null };
+    if (!conversationHasRoom(this.nextSeq(input.conversationId) - 1, input.maxProducedMessages)) return { ok: false, reason: 'CONVERSATION_FULL', runId: null };
+    const decision = decideBudget(this.budgets, { agentCode: input.agentCode, employeeId: input.employeeId }, (rule) => this.usage(rule, input.employeeId, at), input.reservedCostMicroUsd);
     if (!decision.ok) {
-      const refused = this.newRun(input, 'REFUSED_BUDGET');
+      const refused = this.newRun(input, 'REFUSED_BUDGET', at);
       refused.errorCode = decision.reason;
       return { ok: false, reason: decision.reason, runId: refused.id };
     }
-    const run = this.newRun(input, 'RUNNING');
+    const run = this.newRun(input, 'RUNNING', at);
     this.messages.push({ conversationId: input.conversationId, seq: this.nextSeq(input.conversationId), runId: run.id, message: clone(input.userMessage), ...sealProvenance({ dataClasses: [...input.userMessageDataClasses], sourceRefs: [], isReusable: true }) });
-    return { ok: true, runId: run.id };
+    return { ok: true, runId: run.id, startedAt: at, deadlineAt: run.deadlineAt };
   }
 
   async heartbeat(runId: string, workerId: string, at: Date): Promise<boolean> {
@@ -197,9 +210,10 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
     return true;
   }
 
-  async close(runId: string, workerId: string, input: CloseRunInput): Promise<boolean> {
+  async close(runId: string, workerId: string, input: CloseRunInput): Promise<CloseRunOutcome> {
     const run = this.runsById.get(runId);
     if (!run || run.status !== 'RUNNING' || run.workerId !== workerId) return false;
+    const full = input.status === 'SUCCEEDED' && input.messages.length > 0 && this.nextSeq(run.conversationId) - 1 + input.messages.length > AI_MAX_MESSAGES_PER_CONVERSATION;
     Object.assign(run, {
       status: input.status,
       finishedAt: input.finishedAt,
@@ -219,6 +233,11 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
       providerRequestId: input.providerRequestId,
       errorCode: input.errorCode,
     });
+    if (full) {
+      Object.assign(run, { status: 'FAILED', errorCode: CONVERSATION_FULL });
+      this.auditLog.push({ action: 'ai.run.conversation_full', runId, reason: CONVERSATION_FULL });
+      return CONVERSATION_FULL;
+    }
     if (input.status === 'SUCCEEDED') {
       for (const m of input.messages) this.messages.push({ conversationId: run.conversationId, seq: this.nextSeq(run.conversationId), runId, message: clone(m.message), dataClasses: [...m.dataClasses], sourceRefs: clone(m.sourceRefs), isReusable: m.isReusable });
     }
@@ -289,6 +308,8 @@ export interface ScriptStep {
 export class ScriptedProvider implements AiProvider {
   readonly requests: NeutralRequest[] = [];
   private readonly script: ScriptStep[];
+  // Mặc định là nhà cung cấp trong tiến trình (như adapter giả); bài kiểm chính sách dữ liệu đi ra đặt true.
+  isExternal = false;
 
   constructor(readonly key: string, script: ScriptStep[] = [], readonly maxAttemptsPerCall?: number, readonly verifiedServedModels?: Readonly<Record<string, readonly string[]>>) {
     this.script = [...script];
