@@ -138,9 +138,20 @@ export class OpportunityWritesService {
     const { actor } = ctx;
     const scopeOf = this.scopeOf(actor);
     if (scopeOf('opportunity.create') === null) throw opportunityErrors.forbidden('Không có quyền tạo cơ hội.');
+    return this.inTx(async (tx) => {
+      const created = await this.createInTx(tx, ctx, dto);
+      return this.reads.detailIn(tx, actor, scopeOf, created.id);
+    });
+  }
+
+  // BIZ-02 (tách lõi): phần GHI của "tạo cơ hội", chạy trong transaction của người gọi. Lỗi DB để nguyên (người gọi tự đổi sang lỗi nghiệp vụ).
+  async createInTx(tx: Tx, ctx: RequestCtx, dto: CreateOpportunityDto): Promise<{ id: string; code: string }> {
+    const { actor } = ctx;
+    const scopeOf = this.scopeOf(actor);
+    if (scopeOf('opportunity.create') === null) throw opportunityErrors.forbidden('Không có quyền tạo cơ hội.');
     const errs: FieldError[] = [];
     const closeDate = dateOf(dto.expectedCloseDate, 'expectedCloseDate', errs);
-    return this.inTx(async (tx) => {
+    {
       if (!(await this.lockCustomer(tx, dto.customerId))) throw opportunityErrors.customerNotFound();
       const c = await tx.customer.findFirst({ where: { id: dto.customerId }, select: { deletedAt: true, ownerId: true, owner: { select: { departmentId: true } } } });
       if (!c || c.deletedAt !== null) throw opportunityErrors.customerNotFound();
@@ -183,8 +194,8 @@ export class OpportunityWritesService {
         changes: { customerId: dto.customerId, ownerId: c.ownerId, typeCode: type.code, stageCode: stage.code, isProjectLinked: linked },
         actorEmployeeId: actor.employeeId, requestId: ctx.requestId,
       });
-      return this.reads.detailIn(tx, actor, scopeOf, created.id);
-    });
+      return created;
+    }
   }
 
   // ───── PATCH /opportunities/:id ─────

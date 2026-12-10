@@ -19,8 +19,10 @@ const CODES: Record<number, string> = {
 };
 const FALLBACK_5XX = 'Lỗi hệ thống. Vui lòng thử lại sau.';
 
-// P1: chỉ hai mã này của DomainException(503) được trả nguyên mã + thông điệp (xem accounts.errors.ts).
-const EXPOSED_503: ReadonlySet<string> = new Set(['ACCOUNT_ADMIN_UNAVAILABLE', 'SYSTEM_REQUESTER_UNAVAILABLE']);
+// P1: chỉ các mã này của DomainException(503) được trả nguyên mã + thông điệp (xem accounts.errors.ts).
+// BIZ-02: QUICK_RETRY_LATER (quick-quote.errors.ts) — giao diện cần mã + retryable để biết gửi lại ĐÚNG khoá cũ là an toàn.
+// PR287-R1-BIZ-02: QUICK_OUTCOME_UNKNOWN — không kiểm lại được khoá, chưa rõ đã lưu hay chưa; giao diện gửi lại đúng khoá cũ để biết kết quả.
+const EXPOSED_503: ReadonlySet<string> = new Set(['ACCOUNT_ADMIN_UNAVAILABLE', 'SYSTEM_REQUESTER_UNAVAILABLE', 'QUICK_RETRY_LATER', 'QUICK_OUTCOME_UNKNOWN']);
 
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {

@@ -25,5 +25,7 @@ import { CustomersExportService, DbExportAccess, EXPORT_ACCESS, EXPORT_CONFIG, e
     { provide: EXPORT_ACCESS, useClass: DbExportAccess },
     { provide: EXPORT_CONFIG, useFactory: () => exportConfigFromEnv() },
   ],
+  // BIZ-02: QuickQuoteModule gọi prepareCreate / createInTx trong giao dịch của nó.
+  exports: [CustomersService, ContactsService],
 })
 export class CustomersModule {}
