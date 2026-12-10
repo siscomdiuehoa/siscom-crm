@@ -21,6 +21,7 @@ import { AccountsRoute } from './features/accounts/AccountsPage.jsx';
 import { QuoteRoute } from './features/quotes/QuoteView.jsx';
 import { QuotesListRoute } from './features/quotes/QuotesPage.jsx';
 import { QuoteNewRoute } from './features/quotes/QuoteNewPage.jsx';
+import { activeLeaveGuard, clearLeaveGuard, createHashNavigator } from './app/leaveGuard.js';
 import { QuotePrintRoute } from './features/quotes/QuotePrint.jsx';
 import { MyQuoteDefaultsRoute, QuoteTemplatesRoute } from './features/quotes/QuoteSetup.jsx';
 import { parseQuotesRoute, quotesNav } from './features/quotes/quotesModel.js';
@@ -148,13 +149,21 @@ function SiscomCrmApp({ session = null, customerApi = undefined } = {}) {
   const [q, setQ] = React.useState('');
   const [toasts, setToasts] = React.useState([]);
   const [dlg, setDlg] = React.useState(null);
+  // Bộ điều hướng theo địa chỉ (#/…) có chốt rời trang (src/app/leaveGuard.js): hỏi trước khi rời bằng cả navigate() lẫn hashchange
+  // (liên kết href="#/…", nút quay lại / tiến tới). Không có chốt => y như trước: đặt location.hash, hashchange thì chuyển trang.
+  // Tạo NGAY ở lần vẽ đầu, khi địa chỉ đúng là trang đang hiện — tạo muộn (ở lần đổi địa chỉ đầu tiên) thì chính lần đó lọt qua chốt.
+  const [hashNavigator] = React.useState(() => {
+    const norm = (x) => '#' + String(x || '').replace(/^#/, '');
+    return createHashNavigator({ getHash: () => norm(location.hash), setHash: (h) => { location.hash = String(h).replace(/^#/, ''); }, onRoute: (h) => setRoute(parseRoute(h)), ask: (o) => setDlg(o) });
+  });
+  const hashNav = () => hashNavigator;
 
   React.useEffect(() => {
     const m = window.matchMedia('(prefers-color-scheme: dark)'); const h = (e) => setSysDark(e.matches);
     m.addEventListener('change', h);
     const r = () => { setMobile(mq()); if (window.innerWidth < 1280) setCollapsed(true); };
     window.addEventListener('resize', r);
-    const hc = () => setRoute(parseRoute(location.hash));
+    const hc = () => hashNav().onHashChange();   // BIZ-02 PR B: trang có việc chưa xong (chốt rời trang) => đặt lại địa chỉ và hỏi trước
     window.addEventListener('hashchange', hc);
     return () => { m.removeEventListener('change', h); window.removeEventListener('resize', r); window.removeEventListener('hashchange', hc); };
   }, []);
@@ -165,7 +174,13 @@ function SiscomCrmApp({ session = null, customerApi = undefined } = {}) {
   React.useEffect(() => { if (boot.report.migrated) toast({ tone: 'success', title: 'Đã nâng cấp dữ liệu lên phiên bản 2', message: 'Dữ liệu khách hàng cũ được giữ nguyên; bản sao lưu: ' + boot.report.backupKey }); }, []);
   React.useEffect(() => { setNavOpen(false); const m = document.querySelector('main'); if (m) m.scrollTop = 0; }, [route.page, route.id]);
 
-  const navigate = (path) => { if (init) setRoute(parseRoute(path)); else location.hash = path; };
+  const navigate = (path) => {
+    if (!init) { hashNav().navigate(path); return; }
+    // Bản xem trước (init): không dùng địa chỉ — chuyển trang trực tiếp, vẫn hỏi khi trang đang có chốt rời trang.
+    const g = activeLeaveGuard();
+    if (g) { setDlg({ ...g, onConfirm: () => { clearLeaveGuard(); setRoute(parseRoute(path)); } }); return; }
+    setRoute(parseRoute(path));
+  };
   const toast = (t) => { const id = Date.now() + Math.random(); setToasts((l) => [...l.slice(-3), { id, ...t }]); setTimeout(() => setToasts((l) => l.filter((x) => x.id !== id)), 4500); };
   const confirm = (o) => setDlg(o);
   const commit = (fn) => {
