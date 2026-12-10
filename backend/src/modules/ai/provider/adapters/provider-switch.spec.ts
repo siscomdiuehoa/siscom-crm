@@ -18,7 +18,8 @@ describe('T17 — đổi nhà cung cấp giữa cuộc trò chuyện', () => {
     const ref: SourceRef = { type: 'customer', id: randomUUID() };
     w.grant(actor.employeeId, 'ai.sales.use');
     w.grant(actor.employeeId, 'customer.read', 'OWN');
-    w.allowClasses(actor.employeeId, ['CUSTOMER_DATA']);
+    // Như cổng thật: người dùng được Agent xem được INTERNAL_KNOWLEDGE; tin chưa phân loại xem như lớp này (PR290-R1-SEC-03).
+    w.allowClasses(actor.employeeId, ['INTERNAL_KNOWLEDGE', 'CUSTOMER_DATA']);
     w.setReaders(ref, [actor.employeeId]);
     w.budgets = [{ id: 'g', scopeType: 'GLOBAL', agentCode: null, employeeId: null, period: 'MONTH', maxCostMicroUsd: 1_000_000_000n, maxRuns: null }];
     const conv = w.addConversation('sales', actor.employeeId);

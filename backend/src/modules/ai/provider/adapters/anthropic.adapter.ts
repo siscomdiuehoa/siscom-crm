@@ -201,6 +201,7 @@ const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
 
 export class AnthropicAiProvider implements AiProvider {
   readonly key = ANTHROPIC_PROVIDER_KEY;
+  readonly isExternal = true;
   readonly endpoint: string;
   // Trường riêng thật của JavaScript: không hiện trong JSON.stringify, Object.entries hay khi in đối tượng ra nhật ký.
   readonly #apiKey: string;

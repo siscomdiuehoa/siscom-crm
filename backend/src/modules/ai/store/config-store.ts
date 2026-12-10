@@ -1,5 +1,7 @@
 import type { PrismaClient } from '../../../generated/prisma/client';
-import { AGENT_CODES, AgentCode, AgentConfig, AgentConfigPort, ConversationPort, ConversationRef, ModelRef, StoredMessage } from '../execution/ports';
+import { RUN_STATUSES, RunStatus } from '../execution/budget';
+import { AGENT_CODES, AgentCode, AgentConfig, AgentConfigPort, ConversationPort, ConversationRef, ModelRef, RunOrigin, StoredMessage } from '../execution/ports';
+import { AI_HISTORY_MESSAGE_WINDOW } from '../execution/limits';
 import { DbMessageRole, fromMessageContent, provenanceFromDb } from './store-mapping';
 
 // Hiện thực bằng Prisma của AgentConfigPort và ConversationPort (R1-5b-1). Chỉ ĐỌC. Cấu hình Agent và cuộc trò chuyện
@@ -19,6 +21,28 @@ interface ModelRow {
 }
 
 const MODEL_SELECT = { providerKey: true, modelId: true, supportsTools: true, isEnabled: true, inputPriceMicroUsdPerMtok: true, outputPriceMicroUsdPerMtok: true } as const;
+
+// PR290-R1-SEC-01: nguồn gốc của tin lịch sử = dấu vết của CHÍNH lượt đã sinh ra nó (xem RunOrigin trong ports.ts).
+const RUN_ORIGIN_SELECT = { status: true, closedBy: true, providerKey: true, modelIdText: true, servedModels: true, servedModelUnknown: true, toolRounds: true } as const;
+interface RunOriginRow {
+  status: string;
+  closedBy: string | null;
+  providerKey: string;
+  modelIdText: string;
+  servedModels: string[];
+  servedModelUnknown: boolean;
+  toolRounds: number;
+}
+// Giá trị lạ (không thể có theo ràng buộc CSDL) được đọc về dạng "không chắc": trạng thái RUNNING, người đóng null.
+const runOriginFromDb = (r: RunOriginRow): RunOrigin => ({
+  status: (RUN_STATUSES as readonly string[]).includes(r.status) ? (r.status as RunStatus) : 'RUNNING',
+  closedBy: r.closedBy === 'WORKER' || r.closedBy === 'SWEEPER' ? r.closedBy : null,
+  providerKey: r.providerKey,
+  modelIdText: r.modelIdText,
+  servedModels: [...r.servedModels],
+  servedModelUnknown: r.servedModelUnknown,
+  toolRounds: r.toolRounds,
+});
 
 const toModelRef = (m: ModelRow): ModelRef => ({
   providerKey: m.providerKey,
@@ -83,17 +107,22 @@ export class PrismaConversationStore implements ConversationPort {
     return { id: row.id, agentCode: row.agent.code, employeeId: row.employeeId };
   }
 
-  async listMessages(conversationId: string): Promise<StoredMessage[]> {
+  // L1 (BIZ-01): đọc theo seq GIẢM dần + take, rồi đảo lại. Tin cũ hơn cửa sổ không được đọc.
+  async listRecentMessages(conversationId: string, limit: number): Promise<StoredMessage[]> {
+    const take = Math.max(0, Math.min(Math.floor(limit), AI_HISTORY_MESSAGE_WINDOW));
+    if (take === 0) return [];
     const rows = await this.db.aiMessage.findMany({
       where: { conversationId },
-      orderBy: { seq: 'asc' },
-      select: { seq: true, runId: true, role: true, content: true, contentVersion: true, dataClasses: true, sourceRefs: true, isReusable: true },
+      orderBy: { seq: 'desc' },
+      take,
+      select: { seq: true, runId: true, role: true, content: true, contentVersion: true, dataClasses: true, sourceRefs: true, isReusable: true, run: { select: RUN_ORIGIN_SELECT } },
     });
-    return rows.map((r) => ({
+    return rows.reverse().map((r) => ({
       seq: r.seq,
       runId: r.runId,
       message: fromMessageContent(r.role as DbMessageRole, r.content, r.contentVersion),
       ...provenanceFromDb(r.dataClasses, r.sourceRefs, r.isReusable),
+      runOrigin: r.run ? runOriginFromDb(r.run) : null,
     }));
   }
 }

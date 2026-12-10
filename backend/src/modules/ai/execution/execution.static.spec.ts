@@ -34,7 +34,7 @@ describe('ranh giới của phần lõi Agent Execution', () => {
   const files = walk(DIR);
 
   it('có đủ các tệp lõi', () => {
-    expect(files.filter(isProduction).map((f) => relative(DIR, f)).sort()).toEqual(['agent-run.ts', 'budget.ts', 'data-policy.ts', 'ports.ts', 'sweeper.ts', 'tool.ts']);
+    expect(files.filter(isProduction).map((f) => relative(DIR, f)).sort()).toEqual(['agent-run.ts', 'budget.ts', 'data-policy.ts', 'egress.ts', 'limits.ts', 'ports.ts', 'sweeper.ts', 'tool.ts']);
   });
 
   it('mã lõi và phần hỗ trợ bài kiểm chỉ import tệp cùng thư mục, tầng trung lập, kiểu Actor và node:crypto', () => {
