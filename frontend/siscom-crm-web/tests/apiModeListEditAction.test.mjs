@@ -333,3 +333,49 @@ test('BIZ-02 E2/E3 cấp App: có chốt rời trang => đổi địa chỉ lầ
     } finally { await l.unmount(); }
   } finally { release(); w.addEventListener = prevAdd; w.removeEventListener = prevRemove; globalThis.location = prevLoc; w.location = prevLoc; }
 });
+
+// PR289-R1-NAV-01 (review vòng 1) — App THẬT với hashchange đến TRỄ như trình duyệt thật: gán location.hash / bấm quay lại đổi địa chỉ NGAY,
+// còn sự kiện xếp hàng và chạy sau (trình xử lý đọc địa chỉ hiện tại). Kiểm lần lượt: quay lại hai lần liên tiếp; quay lại khi hộp hỏi đang mở;
+// "Ở lại trang"; hai lệnh điều hướng khi hộp còn mở; "Vẫn rời trang" rồi quay lại trước khi tới đích; hộp hỏi cũ khi trang đổi theo đường khác.
+test('PR289-R1-NAV-01 cấp App: hashchange đến trễ / xen kẽ => không lần nào vượt chốt; chốt chỉ gỡ khi tới đúng đích; hộp hỏi cũ tự đóng khi trang đổi', async () => {
+  fetchImpl = okServer;
+  const w = globalThis.window; const prevAdd = w.addEventListener; const prevRemove = w.removeEventListener; const prevLoc = globalThis.location;
+  const hs = [];
+  w.addEventListener = (t, f) => { if (t === 'hashchange') hs.push(f); };
+  w.removeEventListener = (t, f) => { const i = hs.indexOf(f); if (t === 'hashchange' && i >= 0) hs.splice(i, 1); };
+  let h = ''; const q = [];
+  const change = (v) => { const n = String(v).startsWith('#') ? String(v) : '#' + v; if (n === h) return; h = n; q.push(n); };
+  const loc = { search: '', get hash() { return h; }, set hash(v) { change(v); } };
+  const deliver = async () => { await act(async () => { while (q.length) { q.shift(); hs.slice().forEach((f) => f({ type: 'hashchange' })); } }); await settle(); };
+  globalThis.location = loc; w.location = loc;
+  let on = true; let release = () => {};
+  const btn = (root, label) => byTag(root, 'button').find((b) => text(b).trim() === label);
+  const asking = (root) => /Rời trang khi báo giá chưa lưu xong\?/.test(text(root));
+  try {
+    const l = await mount(true, '#/customers'); await deliver();
+    try {
+      const guard = await servers[servers.length - 1].ssrLoadModule('/src/app/leaveGuard.js');
+      release = guard.setLeaveGuard(() => (on ? { title: 'Rời trang khi báo giá chưa lưu xong?', description: 'd', confirmLabel: 'Vẫn rời trang', cancelLabel: 'Ở lại trang' } : null));
+      change('#/pipeline'); change('#/'); await deliver();
+      assert.equal(loc.hash, '#/customers', 'quay lại hai lần liên tiếp => địa chỉ về đúng trang'); assert.ok(asking(l.container)); assert.match(text(l.container), /Máy Chủ/);
+      change('#/pipeline'); await deliver();
+      assert.equal(loc.hash, '#/customers', 'quay lại khi hộp đang mở => vẫn chặn'); assert.ok(asking(l.container)); assert.match(text(l.container), /Máy Chủ/);
+      await act(async () => { click(btn(l.container, 'Ở lại trang')); }); await deliver();
+      assert.equal(asking(l.container), false); assert.equal(loc.hash, '#/customers'); assert.ok(guard.activeLeaveGuard(), 'ở lại => chốt còn');
+      await act(async () => { click(byLabel(l.container, /^Mở chi tiết để sửa$/)[0]); }); await deliver();
+      assert.ok(asking(l.container)); assert.equal(loc.hash, '#/customers', 'navigate() có chốt => chưa đổi địa chỉ');
+      change('#/pipeline'); await deliver();
+      assert.ok(asking(l.container)); assert.equal(loc.hash, '#/customers');
+      await act(async () => { click(btn(l.container, 'Vẫn rời trang')); });
+      assert.equal(loc.hash, '#/pipeline', 'đồng ý => đi tới đích MỚI NHẤT');
+      change('#/customers'); await deliver();   // quay lại trước khi hashchange của lần rời kịp chạy
+      assert.equal(loc.hash, '#/customers'); assert.match(text(l.container), /Máy Chủ/, 'vẫn ở danh sách khách');
+      assert.ok(guard.activeLeaveGuard(), 'chưa từng tới đích => chốt KHÔNG bị gỡ');
+      change('#/pipeline'); await deliver();
+      assert.equal(loc.hash, '#/customers', 'lần rời sau vẫn bị chặn'); assert.ok(asking(l.container));
+      on = false;   // như "lưu xong": trang bỏ chốt và tự chuyển sang trang khác trong khi hộp hỏi cũ còn mở
+      await act(async () => { click(byLabel(l.container, /^Mở chi tiết để sửa$/)[0]); }); await deliver();
+      assert.equal(loc.hash, '#/customers/' + ID); assert.equal(asking(l.container), false, 'trang đã đổi => hộp hỏi cũ tự đóng');
+    } finally { await l.unmount(); }
+  } finally { release(); w.addEventListener = prevAdd; w.removeEventListener = prevRemove; globalThis.location = prevLoc; w.location = prevLoc; }
+});

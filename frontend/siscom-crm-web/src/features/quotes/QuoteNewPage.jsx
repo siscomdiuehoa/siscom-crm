@@ -52,6 +52,7 @@ export function QuoteNewPage({ ui }) {
   const [autoWait, setAutoWait] = React.useState(false);   // đang chờ / đang chạy lần tự gửi lại (Q3)
   const autoUsedFor = React.useRef(null);                   // khoá đã dùng lần tự gửi lại
   const lastForm = React.useRef(null);                      // biểu mẫu của lần bấm "Lưu báo giá" (ghi nhớ mặc định sau khi lưu xong)
+  const [savedQuote, setSavedQuote] = React.useState(null);   // báo giá vừa lưu { id, code } — nút mở lại ở khung "Tình trạng lưu"
   const alive = React.useRef(true);
   React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const guarded = QUICK_GUARDED.has(qs.phase);
@@ -136,18 +137,29 @@ export function QuoteNewPage({ ui }) {
   const today = React.useMemo(() => todayVN(), []);
   const draft = React.useMemo(() => (template ? draftFromTemplate(template, today) : null), [template, today]);
 
-  // Lưu xong (201, hoặc 200 replayed của lần gửi lại): ghi nhớ mặc định như trước, báo, rồi mở báo giá.
-  const onSaved = async (r) => {
+  // Lưu xong (201, hoặc 200 replayed của lần gửi lại): báo và MỞ báo giá ngay; ghi nhớ mặc định chạy sau, không chờ (PR289-R1-STATE-01):
+  // thao tác phụ lỗi / treo không chặn việc mở báo giá, không đổi trạng thái lưu nên không thể gửi lại hay tạo báo giá thứ hai.
+  const onSaved = (r) => {
     const data = r.data; const form = lastForm.current || {};
     let sent = {}; try { sent = JSON.parse(qsRef.current.snapshot || '{}'); } catch (e) { sent = {}; }
+    setSavedQuote({ id: data.id, code: data.code });   // khung "Tình trạng lưu" luôn có nút mở báo giá đã lưu
+    if (r.replayed) ui.toast({ tone: 'warning', title: 'Báo giá ' + data.code + ' đã được lưu trước đó', message: 'Nội dung lần gửi lại không được áp dụng. Kiểm tra và sửa trên báo giá nếu cần.' });
+    else ui.toast({ tone: 'success', title: 'Đã tạo báo giá', message: data.code + (sent.opportunity && sent.opportunity.new && data.opportunity ? ' · cơ hội ' + data.opportunity.code : '') + (sent.customer && sent.customer.new && data.customer ? ' · khách hàng mới ' + data.customer.code : '') });
+    ui.navigate('/quotes/' + data.id);
+    try { rememberDefaults(data, form, sent); } catch (e) { /* thao tác phụ: báo giá đã lưu và đã mở */ }
+  };
+  // Chạy một thao tác ghi nhớ ở nền: lỗi (kể cả ném ngay / Promise reject) hoặc { ok: false } => chỉ nhắc; treo => không ảnh hưởng gì.
+  const inBackground = (run, warn) => {
+    let p; try { p = Promise.resolve(run()); } catch (e) { p = Promise.reject(e); }
+    p.then((d) => { if (!d || !d.ok) ui.toast(warn); }, () => ui.toast(warn));
+  };
+  const rememberDefaults = (data, form, sent) => {
     // Người dùng sửa chức vụ / điện thoại / email người báo giá => ghi lại làm mặc định cá nhân cho các báo giá sau (ô để trống = giữ mặc định cũ).
-    // Ghi không được thì báo giá vẫn đã lưu xong: chỉ nhắc, không chặn.
     if (mine0 && typeof quotes.saveMyDefaults === 'function') {
       const pick = (k) => { const x = trimmed(form[k]); return x || mine0[k] || null; };
       const next = { quoterTitle: pick('quoterTitle'), quoterPhone: pick('quoterPhone'), quoterEmail: pick('quoterEmail'), paymentInfo: mine0.paymentInfo || '' };
       if (['quoterTitle', 'quoterPhone', 'quoterEmail'].some((k) => next[k] !== (mine0[k] || null))) {
-        const d = await quotes.saveMyDefaults(next);
-        if (!d.ok) ui.toast({ tone: 'warning', title: 'Chưa ghi nhớ được thông tin người báo giá', message: 'Báo giá đã lưu. Lần sau các ô người báo giá vẫn hiện giá trị cũ.' });
+        inBackground(() => quotes.saveMyDefaults(next), { tone: 'warning', title: 'Chưa ghi nhớ được thông tin người báo giá', message: 'Báo giá đã lưu. Lần sau các ô người báo giá vẫn hiện giá trị cũ.' });
       }
     }
     // Mục 29: người dùng đã sửa câu chào / điều khoản / thông tin tài khoản / ghi chú nội bộ => ghi nhớ bốn giá trị của báo giá VỪA LƯU cho đúng loại này.
@@ -155,12 +167,8 @@ export function QuoteNewPage({ ui }) {
     const v1 = (data.versions || [])[0];
     const tid = sent.quote && sent.quote.templateId;
     if (v1 && tid && typeof quotes.saveMyTemplateDefaults === 'function' && NOTE_KEYS.some((k) => trimmed(form[k]) !== trimmed(base[k]))) {
-      const d = await quotes.saveMyTemplateDefaults(tid, Object.fromEntries(NOTE_KEYS.map((k) => [k, v1[k] || ''])));
-      if (!d.ok) ui.toast({ tone: 'warning', title: 'Chưa ghi nhớ được điều khoản cho loại báo giá này', message: 'Báo giá đã lưu. Lần sau các ô này vẫn hiện giá trị cũ.' });
+      inBackground(() => quotes.saveMyTemplateDefaults(tid, Object.fromEntries(NOTE_KEYS.map((k) => [k, v1[k] || '']))), { tone: 'warning', title: 'Chưa ghi nhớ được điều khoản cho loại báo giá này', message: 'Báo giá đã lưu. Lần sau các ô này vẫn hiện giá trị cũ.' });
     }
-    if (r.replayed) ui.toast({ tone: 'warning', title: 'Báo giá ' + data.code + ' đã được lưu trước đó', message: 'Nội dung lần gửi lại không được áp dụng. Kiểm tra và sửa trên báo giá nếu cần.' });
-    else ui.toast({ tone: 'success', title: 'Đã tạo báo giá', message: data.code + (sent.opportunity && sent.opportunity.new && data.opportunity ? ' · cơ hội ' + data.opportunity.code : '') + (sent.customer && sent.customer.new && data.customer ? ' · khách hàng mới ' + data.customer.code : '') });
-    ui.navigate('/quotes/' + data.id);
   };
 
   // Gửi ĐÚNG bản chụp của khoá hiện tại (B3) rồi chuyển trạng thái theo kết quả.
@@ -186,7 +194,7 @@ export function QuoteNewPage({ ui }) {
   const finish = async (res) => {
     if (!res) return { handled: true };
     const { r, n } = res;
-    if (n.phase === 'saved') { await onSaved(r); return { ok: true, data: r.data }; }
+    if (n.phase === 'saved') { onSaved(r); return { ok: true, data: r.data }; }
     if (n.phase !== 'editing') { setErrs({}); return { handled: true }; }
     // Máy chủ từ chối rõ ràng ở khoá CHƯA từng chưa rõ: chắc chắn chưa lưu gì => sửa rồi lưu lại (cùng khoá; khoá trùng ngẫu nhiên thì đã đổi khoá).
     const e = (r && r.error) || {};
@@ -248,6 +256,11 @@ export function QuoteNewPage({ ui }) {
       <span style={{ flex: 1, minWidth: 0 }}>Không xác minh được lần lưu trước, có thể báo giá đã được lưu. Hãy mở danh sách báo giá để kiểm tra: nếu đã có thì mở báo giá đó để làm tiếp; chỉ khi chắc chắn chưa có mới lập báo giá khác.</span>
       <a href="#/quotes" target="_blank" rel="noopener noreferrer" style={{ font: 'var(--type-sm)' }}>Mở danh sách báo giá (tab mới)</a>
       <Button size="sm" variant="ghost" onClick={abandon}>Tôi đã kiểm tra, lập báo giá khác</Button>
+    </div>
+  ) : qs.phase === 'saved' && savedQuote ? (
+    <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-2)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      <span style={{ flex: 1, minWidth: 0 }}>Đã lưu báo giá {savedQuote.code}.</span>
+      <Button size="sm" variant="secondary" icon="file-text" onClick={() => ui.navigate('/quotes/' + savedQuote.id)}>{'Mở báo giá ' + savedQuote.code}</Button>
     </div>
   ) : qs.phase === 'sending' ? (
     <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-2)' }}>Đang lưu báo giá…</div>

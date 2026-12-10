@@ -599,6 +599,46 @@ describe('Báo giá — trang "Tạo báo giá"', () => {
     } finally { await m.unmount(); }
   });
 
+  // PR289-R1-STATE-01 (review vòng 1): báo giá đã lưu thì việc MỞ báo giá không được phụ thuộc vào hai thao tác phụ "ghi nhớ mặc định"
+  // (người báo giá — saveMyDefaults; điều khoản theo loại — saveMyTemplateDefaults): thao tác phụ lỗi (Promise reject) hay treo (không bao giờ xong)
+  // thì vẫn mở ngay báo giá đã lưu, không gửi lại, không tạo báo giá thứ hai; khung "Tình trạng lưu" luôn có nút mở báo giá đã lưu.
+  it('PR289-R1-STATE-01: lưu xong mà ghi nhớ mặc định LỖI hoặc TREO => vẫn mở ngay báo giá đã lưu; chỉ MỘT lệnh lưu; khung trạng thái có nút mở báo giá', async () => {
+    const cases = [
+      ['saveMyDefaults', 'lỗi', () => Promise.reject(new Error('mất mạng'))],
+      ['saveMyDefaults', 'treo', () => new Promise(() => {})],
+      ['saveMyTemplateDefaults', 'lỗi', () => Promise.reject(new Error('mất mạng'))],
+      ['saveMyTemplateDefaults', 'treo', () => new Promise(() => {})],
+    ];
+    const unhandled = []; const onUnhandled = (e) => unhandled.push(e); process.on('unhandledRejection', onUnhandled);
+    try {
+      for (const [fn, kind, impl] of cases) {
+        const label = fn + ' ' + kind;
+        const f = server({ opps: fn === 'saveMyDefaults' ? [opp(1)] : [], defaults: { saved: true, quoterTitle: 'Kinh doanh 1', quoterPhone: '0900 111 222', quoterEmail: 'kd1@example.test', paymentInfo: 'STK 000111', updatedAt: null } });
+        const m = await openPage(f, undefined, { fullName: 'Người Dùng Mẫu' });
+        try {
+          m.ui.customerApi.quotes[fn] = impl;
+          const d = m.container;
+          if (fn === 'saveMyDefaults') { await chooseCustomer(d); await fill(d, /Hạng mục/, 'Ống gió'); await fill(d, /Chức vụ/, 'Trưởng nhóm'); }
+          else { await chooseCustomer(d); await chooseType(d, /Cung cấp thiết bị/); await pickField(d, /Loại báo giá/, /Gas lạnh/); await fill(d, /Hạng mục/, 'Nạp gas'); await fill(d, /^Điều khoản/, 'Bảo hành 6 tháng'); }
+          await press(d, /^Lưu báo giá$/);
+          assert.equal(f.quick().length, 1, label + ': có lưu báo giá');
+          const id = f.quick()[0].body.clientQuoteId;
+          assert.deepEqual(m.nav, ['/quotes/' + id], label + ': mở ngay báo giá đã lưu, không chờ ghi nhớ mặc định');
+          assert.ok(m.toasts.some((t) => t.tone === 'success' && t.title === 'Đã tạo báo giá'), label + ': báo đã tạo');
+          if (kind === 'lỗi') assert.ok(m.toasts.some((t) => t.tone === 'warning' && /Chưa ghi nhớ được/.test(t.title || '')), label + ': nhắc chưa ghi nhớ được');
+          assert.match(text(d), /Đã lưu báo giá BG-0009/, label + ': khung trạng thái báo đã lưu');
+          await press(d, /^Mở báo giá BG-0009$/);
+          assert.deepEqual(m.nav, ['/quotes/' + id, '/quotes/' + id], label + ': nút mở báo giá đã lưu');
+          const again = buttonByText(d, /^Lưu báo giá$/); if (again) await doAct(() => click(again));
+          await wait(QUICK_AUTO_RETRY_MS + 100);
+          assert.equal(f.quick().length, 1, label + ': thao tác phụ lỗi / treo KHÔNG gửi lại, không tạo báo giá thứ hai');
+        } finally { await m.unmount(); }
+      }
+      await new Promise((r) => setTimeout(r, 20));
+      assert.deepEqual(unhandled, [], 'không có lỗi bị bỏ rơi (unhandled rejection)');
+    } finally { process.off('unhandledRejection', onUnhandled); }
+  });
+
   it('BIZ-02 E1–E4: đang gửi / chưa rõ / chưa xác minh => chặn tải lại (beforeunload) và hỏi khi điều hướng / đổi địa chỉ; đang soạn / đã lưu => không', async () => {
     const w = globalThis.window; const prevAdd = w.addEventListener; const prevRemove = w.removeEventListener; const hs = new Set();
     w.addEventListener = (type, h) => { if (type === 'beforeunload') hs.add(h); }; w.removeEventListener = (type, h) => { if (type === 'beforeunload') hs.delete(h); };

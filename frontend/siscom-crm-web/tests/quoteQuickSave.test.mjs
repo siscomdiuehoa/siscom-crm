@@ -155,7 +155,9 @@ describe('BIZ-02 PR B — chốt rời trang (E2–E4)', () => {
     const t = setup(); const release = setLeaveGuard(() => ({ title: 'Rời trang?', description: 'd' }));
     try {
       t.nav.navigate('/customers'); assert.equal(t.hash, '#/quotes/new'); assert.equal(t.asks.length, 1); assert.equal(t.asks[0].title, 'Rời trang?');
-      t.nav.navigate('/customers'); t.asks[1].onConfirm(); assert.equal(t.hash, '#/customers'); assert.equal(activeLeaveGuard(), null, 'rời rồi thì gỡ chốt');
+      t.nav.navigate('/customers'); t.asks[1].onConfirm(); assert.equal(t.hash, '#/customers');
+      assert.ok(activeLeaveGuard(), 'PR289-R1-NAV-01: mới đồng ý, CHƯA tới đích => chưa gỡ chốt');
+      t.nav.onHashChange(); assert.equal(activeLeaveGuard(), null, 'tới đúng đích đã đồng ý rồi mới gỡ chốt');
     } finally { release(); }
   });
   it('E3: có chốt, đổi location.hash (liên kết #/…, nút quay lại) => đặt lại #/quotes/new rồi hỏi; ở lại => không chuyển trang; rời => đi', () => {
@@ -174,6 +176,69 @@ describe('BIZ-02 PR B — chốt rời trang (E2–E4)', () => {
       t.nav.navigate('/a'); assert.equal(t.hash, '#/a'); assert.equal(t.asks.length, 0);
       on = true; t.nav.navigate('/b'); assert.equal(t.hash, '#/a'); assert.equal(t.asks.length, 1);
       const other = setLeaveGuard(() => ({ title: 'mới' })); release(); assert.equal(activeLeaveGuard().title, 'mới'); other(); assert.equal(activeLeaveGuard(), null);
+    } finally { release(); }
+  });
+});
+
+// PR289-R1-NAV-01 (review vòng 1): trình duyệt thật đổi địa chỉ NGAY nhưng phát hashchange SAU (xếp hàng); trình xử lý đọc địa chỉ HIỆN TẠI lúc chạy.
+// Các bài dưới dựng đúng mô hình đó để kiểm: quay lại / tiến tới liên tiếp, hai lệnh điều hướng khi hộp hỏi còn mở, sự kiện đến trễ / xen kẽ,
+// rồi người dùng chọn ở lại hay xác nhận rời — không đường nào được vượt chốt, và chốt chỉ được gỡ khi đã tới ĐÚNG đích người dùng đồng ý.
+describe('PR289-R1-NAV-01 — chốt rời trang khi hashchange đến trễ / xen kẽ', () => {
+  const S = '#/quotes/new';
+  const GUARD = () => ({ title: 'Rời trang?' });
+  const browser = () => {
+    let hash = S; const q = []; const routes = []; const asks = []; const dismissed = [];
+    const change = (h) => { if (h === hash) return; hash = h; q.push(h); };   // gán cùng địa chỉ => trình duyệt không phát hashchange
+    const nav = createHashNavigator({ getHash: () => hash, setHash: change, onRoute: (h) => routes.push(h), ask: (o) => asks.push(o), dismiss: (id) => dismissed.push(id) });
+    return { nav, routes, asks, dismissed, get hash() { return hash; }, user: change, flush() { while (q.length) { q.shift(); nav.onHashChange(); } }, last: () => asks[asks.length - 1] };
+  };
+  it('quay lại / tiến tới liên tiếp trước khi hashchange kịp chạy => địa chỉ về đúng trang, hỏi MỘT lần, không chuyển trang; ở lại => chốt còn, bấm tiếp vẫn hỏi; đồng ý => tới đích cuối', () => {
+    const b = browser(); const release = setLeaveGuard(GUARD);
+    try {
+      b.user('#/quotes'); b.user('#/pipeline'); b.user('#/customers'); b.flush();
+      assert.equal(b.hash, S); assert.equal(b.asks.length, 1); assert.deepEqual(b.routes, [], 'không chuyển trang, kể cả "chuyển" về chính trang đang ở');
+      b.asks[0].onCancel(); assert.ok(activeLeaveGuard(), 'ở lại => chốt còn nguyên');
+      b.user('#/pipeline'); b.flush(); assert.equal(b.hash, S); assert.equal(b.asks.length, 2); assert.deepEqual(b.routes, []);
+      b.last().onConfirm(); assert.ok(activeLeaveGuard(), 'chưa tới đích => chưa gỡ chốt'); b.flush();
+      assert.equal(b.hash, '#/pipeline'); assert.deepEqual(b.routes, ['#/pipeline']); assert.equal(activeLeaveGuard(), null, 'tới đích => gỡ chốt');
+    } finally { release(); }
+  });
+  it('hai lệnh navigate() khi hộp hỏi còn mở => chỉ hộp mới nhất có hiệu lực; "Vẫn rời trang" ở hộp cũ không đi đâu, không gỡ chốt', () => {
+    const b = browser(); const release = setLeaveGuard(GUARD);
+    try {
+      b.nav.navigate('/customers'); b.nav.navigate('/pipeline'); assert.equal(b.asks.length, 2);
+      b.asks[0].onConfirm(); b.flush();
+      assert.equal(b.hash, S); assert.deepEqual(b.routes, []); assert.ok(activeLeaveGuard(), 'hộp cũ => chốt còn nguyên');
+      b.asks[1].onConfirm(); b.flush(); assert.equal(b.hash, '#/pipeline'); assert.deepEqual(b.routes, ['#/pipeline']);
+    } finally { release(); }
+  });
+  it('đã bấm "Vẫn rời trang" nhưng quay lại trước khi tới đích (hashchange đến trễ) => vẫn ở trang, chốt KHÔNG bị gỡ, lần rời sau vẫn hỏi', () => {
+    const b = browser(); const release = setLeaveGuard(GUARD);
+    try {
+      b.nav.navigate('/customers'); b.asks[0].onConfirm(); assert.equal(b.hash, '#/customers');
+      b.user(S); b.flush();
+      assert.equal(b.hash, S); assert.deepEqual(b.routes, []); assert.ok(activeLeaveGuard(), 'chưa từng tới đích => chốt còn');
+      b.user('#/customers'); b.flush();
+      assert.equal(b.hash, S, 'đồng ý cũ không còn hiệu lực => đặt lại và hỏi'); assert.equal(b.asks.length, 2); assert.deepEqual(b.routes, []);
+    } finally { release(); }
+  });
+  it('điều hướng tới CHÍNH trang đang ở khi có chốt => không rời đâu cả: không hỏi, không gỡ chốt (trước đây đồng ý ở đây làm mất chốt)', () => {
+    const b = browser(); const release = setLeaveGuard(GUARD);
+    try {
+      b.nav.navigate('/quotes/new'); b.flush();
+      assert.equal(b.asks.length, 0); assert.ok(activeLeaveGuard()); assert.deepEqual(b.routes, []);
+      b.user('#/pipeline'); b.flush(); assert.equal(b.hash, S); assert.equal(b.asks.length, 1, 'rời thật thì vẫn hỏi');
+    } finally { release(); }
+  });
+  it('hộp hỏi đã CŨ vì trang đã đổi theo đường khác (lưu xong tự mở báo giá) => hộp được đóng; "Vẫn rời trang" ở hộp cũ không đi đâu, không gỡ chốt của trang mới', () => {
+    let on = true; const b = browser(); let release = setLeaveGuard(() => (on ? GUARD() : null));
+    try {
+      b.nav.navigate('/customers'); const old = b.asks[0];
+      on = false; b.nav.navigate('/quotes/Q1'); b.flush();
+      assert.deepEqual(b.routes, ['#/quotes/Q1']); assert.deepEqual(b.dismissed, [old.navId], 'trang đổi => đóng hộp hỏi cũ');
+      release(); release = setLeaveGuard(GUARD);   // trang mới có chốt riêng
+      old.onConfirm(); b.flush();
+      assert.equal(b.hash, '#/quotes/Q1'); assert.deepEqual(b.routes, ['#/quotes/Q1']); assert.ok(activeLeaveGuard(), 'chốt của trang mới còn nguyên');
     } finally { release(); }
   });
 });

@@ -154,7 +154,8 @@ function SiscomCrmApp({ session = null, customerApi = undefined } = {}) {
   // Tạo NGAY ở lần vẽ đầu, khi địa chỉ đúng là trang đang hiện — tạo muộn (ở lần đổi địa chỉ đầu tiên) thì chính lần đó lọt qua chốt.
   const [hashNavigator] = React.useState(() => {
     const norm = (x) => '#' + String(x || '').replace(/^#/, '');
-    return createHashNavigator({ getHash: () => norm(location.hash), setHash: (h) => { location.hash = String(h).replace(/^#/, ''); }, onRoute: (h) => setRoute(parseRoute(h)), ask: (o) => setDlg(o) });
+    return createHashNavigator({ getHash: () => norm(location.hash), setHash: (h) => { location.hash = String(h).replace(/^#/, ''); }, onRoute: (h) => setRoute(parseRoute(h)), ask: (o) => setDlg(o),
+      dismiss: (id) => setDlg((d) => (d && d.navId === id ? null : d)) });   // trang đã đổi => đóng hộp hỏi rời trang cũ (PR289-R1-NAV-01)
   });
   const hashNav = () => hashNavigator;
 
@@ -183,6 +184,7 @@ function SiscomCrmApp({ session = null, customerApi = undefined } = {}) {
   };
   const toast = (t) => { const id = Date.now() + Math.random(); setToasts((l) => [...l.slice(-3), { id, ...t }]); setTimeout(() => setToasts((l) => l.filter((x) => x.id !== id)), 4500); };
   const confirm = (o) => setDlg(o);
+  const closeDlg = () => { const c = dlg && dlg.onCancel; setDlg(null); if (typeof c === 'function') c(); };   // huỷ / đóng hộp => báo cho bên mở hộp (ví dụ hộp hỏi rời trang)
   const commit = (fn) => {
     try { const next = fn(dbRef.current, { user: userRef.current }); dbRef.current = next; setDb(next); return { ok: true }; }
     catch (e) { if (e instanceof RepoError) { toast({ tone: 'error', title: e.title || 'Không thực hiện được', message: e.message }); return { ok: false, error: e.message }; } throw e; }
@@ -269,8 +271,8 @@ function SiscomCrmApp({ session = null, customerApi = undefined } = {}) {
         </div>
       ) : null}
       {session ? <ChangePasswordDialog open={pwOpen} session={session} onClose={() => setPwOpen(false)} onDone={() => { setPwOpen(false); toast({ tone: 'success', title: CHANGE_PASSWORD_UI_TEXT.title, message: CHANGE_PASSWORD_UI_TEXT.success }); }} /> : null}
-      <Modal open={!!dlg} onClose={() => setDlg(null)} size="sm" icon={dlg && dlg.icon} tone={dlg && dlg.tone} title={dlg ? dlg.title : ''} description={dlg && dlg.description}
-        footer={dlg ? <><Button variant="secondary" onClick={() => setDlg(null)}>{dlg.cancelLabel || 'Huỷ'}</Button><Button variant={dlg.tone === 'error' ? 'danger' : 'primary'} onClick={() => { const f = dlg.onConfirm; setDlg(null); f && f(); }}>{dlg.confirmLabel || 'Xác nhận'}</Button></> : null} />
+      <Modal open={!!dlg} onClose={closeDlg} size="sm" icon={dlg && dlg.icon} tone={dlg && dlg.tone} title={dlg ? dlg.title : ''} description={dlg && dlg.description}
+        footer={dlg ? <><Button variant="secondary" onClick={closeDlg}>{dlg.cancelLabel || 'Huỷ'}</Button><Button variant={dlg.tone === 'error' ? 'danger' : 'primary'} onClick={() => { const f = dlg.onConfirm; setDlg(null); f && f(); }}>{dlg.confirmLabel || 'Xác nhận'}</Button></> : null} />
       <div className="sg-toast-stack">{toasts.map((t) => <Toast key={t.id} {...t} onClose={() => setToasts((l) => l.filter((x) => x.id !== t.id))} />)}</div>
     </div>
   );
