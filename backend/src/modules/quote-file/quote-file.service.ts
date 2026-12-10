@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ACTOR_PROVIDER, type ActorProvider, type RequestCtx } from '../../common/auth/actor';
 import { DomainException } from '../../common/errors/domain.exception';
@@ -56,14 +56,15 @@ export interface ReadResult {
   contacts: FoundContacts;
 }
 
-const on = (config: ConfigService, key: string): boolean => config.get<unknown>(key) === true;
+// Không có ConfigService (bộ kiểm tích hợp dựng AiModule riêng, không có ConfigModule): mọi công tắc coi là TẮT.
+const on = (config: ConfigService | undefined, key: string): boolean => config?.get<unknown>(key) === true;
 
 @Injectable()
 export class QuoteFileService {
   private readonly logger = new Logger('QuoteFile');
 
   constructor(
-    private readonly config: ConfigService,
+    @Optional() private readonly config: ConfigService | undefined,
     @Inject(ACTOR_PROVIDER) private readonly actors: ActorProvider,
     @Inject(QUOTE_FILE_READER) private readonly reader: FileReadPort,
     private readonly store: QuoteFileStore,

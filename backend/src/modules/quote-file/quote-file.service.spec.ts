@@ -145,4 +145,13 @@ describe('QuoteFileEnabledGuard — chặn trước khi nhận tệp khi công t
     const on = new QuoteFileEnabledGuard(new ConfigService({ QUOTE_FILE_READER_ENABLED: true }));
     expect(on.canActivate()).toBe(true);
   });
+
+  // Bộ kiểm tích hợp dựng AiModule (có QuoteFileModule) không có ConfigModule: tính năng phải coi là TẮT, không lỗi khởi động.
+  it('không có ConfigService: lớp chặn và dịch vụ đều coi là tắt', () => {
+    const { QuoteFileEnabledGuard } = jest.requireActual('./quote-file.controller') as typeof import('./quote-file.controller');
+    expect(() => new QuoteFileEnabledGuard(undefined).canActivate()).toThrow(DomainException);
+    const svc = new QuoteFileService(undefined, new FakeActors({ 'quote.create': 'ALL' }), { read: jest.fn() } as never, new QuoteFileStore(), new ReadLimiter());
+    expect(svc.enabled()).toBe(false);
+    expect(svc.status({ actor: { employeeId: 'e1' } } as never)).toEqual({ enabled: false, ai: false });
+  });
 });

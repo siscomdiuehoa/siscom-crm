@@ -1,4 +1,4 @@
-import { CanActivate, Controller, Get, HttpCode, Injectable, Post, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { CanActivate, Controller, Get, HttpCode, Injectable, Optional, Post, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
@@ -11,9 +11,10 @@ import { quoteFileErrors, QuoteFileService, type UploadedFileLike } from './quot
 // Công tắc tắt: chặn ngay ở lớp guard, TRƯỚC khi multer nhận nội dung tệp (guard chạy trước interceptor).
 @Injectable()
 export class QuoteFileEnabledGuard implements CanActivate {
-  constructor(private readonly config: ConfigService) {}
+  constructor(@Optional() private readonly config: ConfigService | undefined) {}
   canActivate(): boolean {
-    if (this.config.get<unknown>('QUOTE_FILE_READER_ENABLED') !== true) throw quoteFileErrors.disabled();
+    // Không có ConfigService => coi là tắt.
+    if (this.config?.get<unknown>('QUOTE_FILE_READER_ENABLED') !== true) throw quoteFileErrors.disabled();
     return true;
   }
 }
