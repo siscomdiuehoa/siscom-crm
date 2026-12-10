@@ -1,6 +1,7 @@
 import type { AiProvider } from '../provider/ai-provider';
 import type { NeutralRequest } from '../provider/neutral';
 import type { DataClass } from './data-policy';
+import type { RunOrigin } from './ports';
 
 // Chính sách dữ liệu đi ra nhà cung cấp BÊN NGOÀI (kế hoạch R1-5b-2 bản 3, SEC-02; ghi chú R15B2-V3-SEC-01 / V3-SEC-02).
 // Áp lên ĐÚNG yêu cầu cuối cùng sẽ gửi (NeutralRequest), không lên một bản dựng trước: bộ chạy gọi lại hàm này ngay trước MỖI
@@ -26,8 +27,8 @@ export type EgressOrigin = 'history' | 'input' | 'produced';
 export interface EgressMeta {
   origin: EgressOrigin;
   dataClasses: readonly DataClass[];
-  // Nhà cung cấp của lượt đã sinh ra tin (chỉ có nghĩa với tin lịch sử).
-  runProviderKey: string | null;
+  // Dấu vết của lượt đã sinh ra tin (chỉ có nghĩa với tin lịch sử; null = không thuộc lượt nào).
+  runOrigin: RunOrigin | null;
 }
 
 export const EGRESS_CODES = ['INPUT_NOT_APPROVED_FOR_EXTERNAL', 'INPUT_NOT_ALLOWED_FOR_PROVIDER', 'EGRESS_SYSTEM_PROMPT', 'EGRESS_HISTORY', 'EGRESS_INPUT', 'EGRESS_TOOLS'] as const;
@@ -56,7 +57,9 @@ export const isInProcess = (provider: AiProvider): boolean => provider.isExterna
 
 const allowedClasses = (classes: readonly DataClass[]): boolean => classes.length > 0 && classes.every((c) => AI_EGRESS_ALLOWED_CLASSES.includes(c));
 
-export function checkEgress(req: NeutralRequest, meta: readonly EgressMeta[], provider: AiProvider, approved: ApprovedExternal, isExternalKey: (providerKey: string) => boolean): EgressVerdict {
+// isCertainExternalOrigin: true CHỈ KHI chắc chắn tin lịch sử do một nhà cung cấp bên ngoài sinh ra (bộ chạy truyền vào
+// isCertainExternalOrigin của agent-run.ts, tra theo danh sách nhà cung cấp đang đăng ký). Không chắc = từ chối.
+export function checkEgress(req: NeutralRequest, meta: readonly EgressMeta[], provider: AiProvider, approved: ApprovedExternal, isCertainExternalOrigin: (origin: RunOrigin) => boolean): EgressVerdict {
   if (isInProcess(provider)) return { ok: true };
   if (meta.length !== req.messages.length) return { ok: false, code: 'EGRESS_INPUT' };
   if (req.tools.length > 0) return { ok: false, code: 'EGRESS_TOOLS' };
@@ -75,9 +78,10 @@ export function checkEgress(req: NeutralRequest, meta: readonly EgressMeta[], pr
       if (approvedPromptClass(text, approved) === null) return { ok: false, code: info.origin === 'history' ? 'EGRESS_HISTORY' : 'INPUT_NOT_APPROVED_FOR_EXTERNAL' };
     }
     if (!allowedClasses(info.dataClasses)) return { ok: false, code: info.origin === 'history' ? 'EGRESS_HISTORY' : 'INPUT_NOT_ALLOWED_FOR_PROVIDER' };
-    // V3-SEC-02: lịch sử chỉ được gửi lại cho nhà cung cấp bên ngoài khi nó do một nhà cung cấp bên ngoài sinh ra. Câu trả lời
-    // của adapter giả không bao giờ đi ra ngoài, dù data_classes của nó hợp lệ.
-    if (info.origin === 'history' && (info.runProviderKey === null || !isExternalKey(info.runProviderKey))) return { ok: false, code: 'EGRESS_HISTORY' };
+    // V3-SEC-02, PR290-R1-SEC-01: lịch sử chỉ được gửi lại cho nhà cung cấp bên ngoài khi CHẮC CHẮN nó do một nhà cung cấp
+    // bên ngoài sinh ra. Câu trả lời của adapter giả, của lượt không rõ nguồn hay của lượt đã đổi nhà cung cấp giữa chừng không
+    // bao giờ đi ra ngoài, dù data_classes của nó hợp lệ.
+    if (info.origin === 'history' && (info.runOrigin === null || !isCertainExternalOrigin(info.runOrigin))) return { ok: false, code: 'EGRESS_HISTORY' };
   }
   return { ok: true };
 }

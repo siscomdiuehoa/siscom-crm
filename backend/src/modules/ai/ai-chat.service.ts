@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { ACTOR_PROVIDER, ActorProvider, Permission, RequestCtx } from '../../common/auth/actor';
 import { DomainException } from '../../common/errors/domain.exception';
 import { PrismaService } from '../../prisma/prisma.service';
-import { AgentRunResult, RunRejectReason, runAgentTurn } from './execution/agent-run';
-import { DataClass, isRestricted } from './execution/data-policy';
+import { AgentRunResult, RunRejectReason, canViewStored, runAgentTurn } from './execution/agent-run';
+import { DataClass } from './execution/data-policy';
 import { AI_HISTORY_MESSAGE_WINDOW } from './execution/limits';
 import { AGENT_CODES, AGENT_USE_PERMISSION, AgentCode, SourceAccessPort } from './execution/ports';
 import { ToolRegistry } from './execution/tool';
@@ -172,11 +172,14 @@ export class AiChatService {
     // L1: chỉ đọc cửa sổ tin gần nhất.
     const stored = await this.conversations.listRecentMessages(conv.id, AI_HISTORY_MESSAGE_WINDOW);
     const messages: ChatMessageView[] = [];
+    // Cùng luật với ngữ cảnh gửi model (canViewStored, PR290-R1-SEC-02 / SEC-03): kiểm lớp, kiểm quyền theo từng đối tượng
+    // nguồn qua SourceAccessPort, tin chưa phân loại xem như INTERNAL_KNOWLEDGE. Kết quả kiểm đối tượng chỉ nhớ trong request này.
+    const accessCache = new Map<string, boolean>();
     for (const m of stored) {
       if (m.message.role !== 'user' && m.message.role !== 'assistant') continue;
       const text = m.message.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('');
       if (!text) continue;
-      const visible = m.dataClasses.every((c: DataClass) => !isRestricted(c) && this.gate.canSeeClass(ctx.actor, c));
+      const visible = await canViewStored(ctx.actor, m, this.gate, this.access, accessCache);
       messages.push({ seq: m.seq, role: m.message.role, text: visible ? text : null, hidden: !visible });
     }
     return { ...conv, messages };

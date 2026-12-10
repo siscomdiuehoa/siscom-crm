@@ -5,7 +5,7 @@ import { JsonObject, NeutralFinishReason, NeutralRequest, NeutralResponse, newTo
 import { BudgetRule, BudgetUsage, RunStatus, chargeableMicroUsd, countsAsRun, decideBudget, periodStart } from '../budget';
 import { DataClass, SourceRef, sealProvenance, sourceRefKey } from '../data-policy';
 import { AI_MAX_MESSAGES_PER_CONVERSATION, conversationHasRoom, decideRate, rateWindow } from '../limits';
-import { AgentCode, AgentConfig, AgentConfigPort, AgentVersion, BeginRunInput, BeginRunResult, CloseRunInput, CloseRunOutcome, CONVERSATION_FULL, ConversationPort, ConversationRef, InputGuardPort, ModelRef, RunStorePort, RunningRunView, SourceAccessPort, StoredMessage, SweepStorePort } from '../ports';
+import { AgentCode, AgentConfig, AgentConfigPort, AgentVersion, BeginRunInput, BeginRunResult, CloseRunInput, CloseRunOutcome, CONVERSATION_FULL, ConversationPort, ConversationRef, InputGuardPort, ModelRef, RunOrigin, RunStorePort, RunningRunView, SourceAccessPort, StoredMessage, SweepStorePort } from '../ports';
 import { PermissionGate, ToolCallLog } from '../tool';
 
 // CHỈ DÙNG TRONG BÀI KIỂM. Hiện thực trong bộ nhớ của các cổng ở ports.ts, giữ đúng các luật mà lớp lưu trữ thật phải giữ
@@ -48,7 +48,7 @@ export interface MemRun {
 // Sao chép qua JSON, đúng như dữ liệu đi qua cột JSONB: thứ đọc ra luôn là đối tượng thuần, tách khỏi bản đang giữ trong bộ nhớ.
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
-type MemMessage = Omit<StoredMessage, 'runProviderKey'> & { conversationId: string };
+type MemMessage = Omit<StoredMessage, 'runOrigin'> & { conversationId: string };
 
 export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePort, PermissionGate {
   readonly agents = new Map<AgentCode, AgentConfig>();
@@ -77,8 +77,15 @@ export class MemoryWorld implements SourceAccessPort, RunStorePort, SweepStorePo
         .filter((m) => m.conversationId === id)
         .sort((a, b) => a.seq - b.seq)
         .slice(-Math.max(0, limit))
-        .map((m) => ({ ...clone(m), runProviderKey: m.runId ? (this.runsById.get(m.runId)?.providerKey ?? null) : null })),
+        .map((m) => ({ ...clone(m), runOrigin: this.originOf(m.runId) })),
   };
+
+  // Như config-store: dấu vết đọc từ dòng lượt (PR290-R1-SEC-01). Tin của lượt không tồn tại => null.
+  originOf(runId: string | null): RunOrigin | null {
+    const r = runId ? this.runsById.get(runId) : undefined;
+    if (!r) return null;
+    return { status: r.status, closedBy: r.closedBy, providerKey: r.providerKey, modelIdText: r.modelIdText, servedModels: [...r.servedModels], servedModelUnknown: r.servedModelUnknown, toolRounds: r.toolRounds };
+  }
 
   now = (): Date => new Date(this.clock.getTime());
   advance(ms: number): void {

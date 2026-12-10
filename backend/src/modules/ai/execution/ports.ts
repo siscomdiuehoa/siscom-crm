@@ -52,14 +52,27 @@ export interface ConversationRef {
   employeeId: string;
 }
 
+// Dấu vết của lượt đã sinh ra một tin, đọc từ CHÍNH dòng ai_run (PR290-R1-SEC-01). Không suy từ cấu hình Agent hay từ model
+// chính: providerKey / modelIdText là của lời gọi CUỐI do tiến trình chạy lượt ghi khi đóng (begin ghi model chính, close ghi
+// đè bằng nhà cung cấp thực tế đã trả lời). Lượt do bộ quét đóng vẫn giữ giá trị lúc tạo lượt => không dùng làm nguồn gốc.
+export interface RunOrigin {
+  status: RunStatus;
+  closedBy: 'WORKER' | 'SWEEPER' | null;
+  providerKey: string;
+  modelIdText: string;
+  servedModels: string[];
+  servedModelUnknown: boolean;
+  toolRounds: number;
+}
+
 // Một dòng ai_message đã lưu.
 export interface StoredMessage extends Provenance {
   seq: number;
   runId: string | null;
   message: NeutralMessage;
-  // Nhà cung cấp ghi ở lượt đã sinh ra tin này (ai_run.provider_key). Chính sách dữ liệu đi ra dùng nó để KHÔNG gửi cho nhà
-  // cung cấp bên ngoài những câu trả lời do adapter giả sinh ra (R15B2-V3-SEC-02). null = không thuộc lượt nào / không rõ.
-  runProviderKey: string | null;
+  // Nguồn gốc theo lượt đã sinh ra tin. Chính sách dữ liệu đi ra dùng nó để KHÔNG gửi cho nhà cung cấp bên ngoài những tin
+  // không chắc chắn do chính nhà cung cấp bên ngoài sinh ra (R15B2-V3-SEC-02, PR290-R1-SEC-01). null = không thuộc lượt nào.
+  runOrigin: RunOrigin | null;
 }
 
 export interface ConversationPort {

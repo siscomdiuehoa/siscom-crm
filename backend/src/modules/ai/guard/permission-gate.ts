@@ -9,7 +9,9 @@ import type { PermissionGate } from '../execution/tool';
 // canSeeClass theo docs/SISCOM_AI_ARCHITECTURE_R0.md mục 11.2, dùng các mã quyền ĐÃ CÓ (PR này không thêm mã quyền nào):
 //   - PUBLIC_KNOWLEDGE, INTERNAL_KNOWLEDGE: có quyền dùng ít nhất một Agent (ai.sales.use / ai.knowledge.use). Mã knowledge.read
 //     của mục 11.1 chưa tồn tại; quyền dùng Agent là điều kiện hẹp nhất hiện có.
-//   - CUSTOMER_DATA: có customer.read (phạm vi theo từng đối tượng do SourceAccessPort quyết — R1-5b-2 là deny-all).
+//   - CUSTOMER_DATA: có customer.read. Đây CHỈ là cổng theo lớp; quyền theo TỪNG khách do SourceAccessPort quyết, và tin
+//     CUSTOMER_DATA không gắn đối tượng nguồn nào thì không ai xem được (canViewStored trong agent-run.ts, PR290-R1-SEC-02).
+//     R1-5b-2 chưa nối SourceAccessPort với luật của module khách hàng (từ chối tất cả), nên tin CUSTOMER_DATA luôn bị ẩn.
 //   - SELLING_PRICE: KHÔNG cấp (knowledge.price.selling chưa tồn tại; ô chưa chốt mặc định không cấp).
 //   - PURCHASE_PRICE, GROSS_MARGIN, FINANCIAL_DATA (Restricted): KHÔNG cấp cho ai trong R1.
 const AI_USE: readonly Permission[] = ['ai.sales.use', 'ai.knowledge.use'];

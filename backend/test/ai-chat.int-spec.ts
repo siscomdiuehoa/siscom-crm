@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { INestApplication, LoggerService, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { Request } from 'express';
@@ -205,6 +206,50 @@ describe('R1-5b-2 API — quyền kiểm lại ở MỖI request (A7, SEC-03)', 
     const one = await as(me).get(`${AI}/conversations/${conv}`);
     expect(one.body.data.messages.map((m: { text: string | null; hidden: boolean }) => [m.text, m.hidden])).toEqual([[null, true], [null, true]]);
     expect(JSON.stringify(one.body)).not.toContain('0912345678');
+  });
+
+  // PR290-R1-SEC-02: dữ liệu khách hàng chỉ hiện khi kiểm được quyền với TỪNG đối tượng nguồn. R1-5b-2 chưa nối cổng truy cập
+  // theo đối tượng (từ chối tất cả), nên mọi tin mang CUSTOMER_DATA đều bị ẩn, kể cả khi người xem còn customer.read.
+  it('PR290-R1-SEC-02 — còn customer.read nhưng tin không gắn khách cụ thể nào để kiểm quyền => ẩn, kể cả với người đã gõ', async () => {
+    const me = await person();
+    const conv = await conversation(me);
+    expect((await send(me, conv, 'Khách số 0912345678 hỏi bảo hành')).status).toBe(200);
+    const one = await as(me).get(`${AI}/conversations/${conv}`);
+    expect(one.body.data.messages.map((m: { text: string | null; hidden: boolean }) => [m.text, m.hidden])).toEqual([[null, true], [null, true]]);
+    expect(JSON.stringify(one.body)).not.toContain('0912345678');
+  });
+
+  it('PR290-R1-SEC-02 — tin gắn khách cụ thể: quyền theo đối tượng chưa xác minh được (R1-5b-2 từ chối tất cả) => ẩn dù còn customer.read', async () => {
+    const me = await person();
+    const conv = await conversation(me);
+    const refs = [{ type: 'customer', id: randomUUID() }];
+    await prisma.aiMessage.createMany({
+      data: [
+        { conversationId: conv, seq: 1, role: 'USER', content: { parts: [{ type: 'text', text: 'Khách Thủ Đức mua gì?' }] }, dataClasses: ['CUSTOMER_DATA'], sourceRefs: refs, isReusable: true },
+        { conversationId: conv, seq: 2, role: 'ASSISTANT', content: { parts: [{ type: 'text', text: 'Khách Thủ Đức mua ống gió vải.' }] }, dataClasses: ['CUSTOMER_DATA'], sourceRefs: refs, isReusable: true },
+      ],
+    });
+    const one = await as(me).get(`${AI}/conversations/${conv}`);
+    expect(one.status).toBe(200);
+    expect(one.body.data.messages.map((m: { text: string | null; hidden: boolean }) => [m.text, m.hidden])).toEqual([[null, true], [null, true]]);
+    expect(JSON.stringify(one.body)).not.toContain('Thủ Đức');
+  });
+
+  // PR290-R1-SEC-03: tin chưa phân loại (lớp rỗng: InputGuard không thấy dấu hiệu nhạy cảm nào, lượt không dùng dữ liệu nguồn)
+  // được xem như INTERNAL_KNOWLEDGE. Chỉ chủ cuộc trò chuyện đọc được (người khác 404), và chỉ khi còn quyền dùng Agent.
+  it('PR290-R1-SEC-03 — tin chưa phân loại: chủ cuộc trò chuyện thấy; người khác 404; tin chưa phân loại nhưng gắn đối tượng nguồn => ẩn', async () => {
+    const me = await person({ 'ai.knowledge.use': 'ALL' });
+    const conv = await conversation(me);
+    expect((await send(me, conv, 'Cách treo ống gió vải.')).status).toBe(200);
+    const stored = await prisma.aiMessage.findMany({ where: { conversationId: conv }, orderBy: { seq: 'asc' }, select: { dataClasses: true } });
+    expect(stored.map((m) => m.dataClasses)).toEqual([[], []]);
+    let one = await as(me).get(`${AI}/conversations/${conv}`);
+    expect(one.body.data.messages.map((m: { role: string; hidden: boolean }) => [m.role, m.hidden])).toEqual([['user', false], ['assistant', false]]);
+    expect((await as(await person()).get(`${AI}/conversations/${conv}`)).status).toBe(404);
+    await prisma.aiMessage.create({ data: { conversationId: conv, seq: 3, role: 'ASSISTANT', content: { parts: [{ type: 'text', text: 'Báo giá số 7 có gì' }] }, dataClasses: [], sourceRefs: [{ type: 'quote', id: randomUUID() }], isReusable: true } });
+    one = await as(me).get(`${AI}/conversations/${conv}`);
+    expect(one.body.data.messages.map((m: { hidden: boolean }) => m.hidden)).toEqual([false, false, true]);
+    expect(JSON.stringify(one.body)).not.toContain('Báo giá số 7');
   });
 });
 

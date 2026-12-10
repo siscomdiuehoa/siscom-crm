@@ -43,7 +43,8 @@ function setup(o: { script?: ScriptStep[]; version?: Partial<AgentVersion>; tool
   const actor: Actor = { employeeId: randomUUID(), departmentId: null };
   w.grant(actor.employeeId, 'ai.sales.use');
   w.grant(actor.employeeId, 'customer.read', 'OWN');
-  w.allowClasses(actor.employeeId, o.classes ?? ['PUBLIC_KNOWLEDGE', 'CUSTOMER_DATA', 'SELLING_PRICE']);
+  // Người dùng được Agent luôn xem được INTERNAL_KNOWLEDGE ở cổng thật (ai.*.use); tin chưa phân loại xem như lớp này (PR290-R1-SEC-03).
+  w.allowClasses(actor.employeeId, o.classes ?? ['PUBLIC_KNOWLEDGE', 'INTERNAL_KNOWLEDGE', 'CUSTOMER_DATA', 'SELLING_PRICE']);
   w.budgets = [GLOBAL];
   const version = agentVersion(o.version);
   w.agents.set('sales', { code: 'sales', isEnabled: true, currentVersion: version });

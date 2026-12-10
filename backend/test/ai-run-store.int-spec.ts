@@ -682,15 +682,37 @@ describe('AI R1-5b-2 — L2 trần 400 tin một cuộc trò chuyện', () => {
     expect(audit[0]).toMatchObject({ actorType: 'SYSTEM', entityType: 'ai_run' });
   });
 
-  it('L1 — đọc 40 tin GẦN NHẤT theo thứ tự tăng dần, kèm nhà cung cấp của lượt sinh ra tin', async () => {
+  it('L1 — đọc 40 tin GẦN NHẤT theo thứ tự tăng dần, kèm dấu vết của lượt sinh ra tin', async () => {
     const emp = await newEmployee();
     const conv = await filled(emp, 45);
     const r = await store.begin(beginInput(conv, emp));
     if (!r.ok) throw new Error('mong đợi lượt được tạo');
     const got = await new PrismaConversationStore(prisma).listRecentMessages(conv, 40);
     expect(got.map((m) => m.seq)).toEqual(Array.from({ length: 40 }, (_v, i) => i + 7));
-    expect(got[got.length - 1]).toMatchObject({ seq: 46, runId: r.runId, runProviderKey: 'fake' });
-    expect(got[0].runProviderKey).toBeNull();
+    expect(got[got.length - 1]).toMatchObject({ seq: 46, runId: r.runId, runOrigin: { status: 'RUNNING', closedBy: null, providerKey: 'fake', modelIdText: 'fake-model-a', servedModels: [], servedModelUnknown: false, toolRounds: 0 } });
+    expect(got[0].runOrigin).toBeNull();
     expect((await new PrismaConversationStore(prisma).listRecentMessages(conv, 1_000)).length).toBe(40);
+  });
+
+  it('PR290-R1-SEC-01 — nguồn gốc lấy từ dòng lượt SAU khi đóng: nhà cung cấp và model của lời gọi cuối, không phải model chính lúc tạo lượt', async () => {
+    const emp = await newEmployee();
+    const conv = await filled(emp, 0);
+    const r = await store.begin(beginInput(conv, emp, { providerKey: 'ext-chinh', modelIdText: 'model-chinh' }));
+    if (!r.ok) throw new Error('mong đợi lượt được tạo');
+    // Model chính 'ext-chinh' hỏng, model dự phòng 'fake' trả lời: tiến trình chạy lượt đóng với nhà cung cấp thực tế.
+    expect(await store.close(r.runId, 'w-int-1', closeInput({ providerKey: 'fake', requestedModelIdText: 'fake-model-b', servedModels: ['fake-model-b'] }))).toBe(true);
+    const got = await new PrismaConversationStore(prisma).listRecentMessages(conv, 40);
+    const origin = { status: 'SUCCEEDED', closedBy: 'WORKER', providerKey: 'fake', modelIdText: 'fake-model-b', servedModels: ['fake-model-b'], servedModelUnknown: false, toolRounds: 0 };
+    expect(got.map((m) => [m.message.role, m.runOrigin])).toEqual([['user', origin], ['assistant', origin]]);
+  });
+
+  it('PR290-R1-SEC-01 — lượt do bộ quét đóng giữ nhà cung cấp lúc tạo lượt và được đánh dấu SWEEPER (bộ chạy coi là không chắc)', async () => {
+    const emp = await newEmployee();
+    const conv = await filled(emp, 0);
+    const r = await store.begin(beginInput(conv, emp, { providerKey: 'ext-chinh', modelIdText: 'model-chinh' }));
+    if (!r.ok) throw new Error('mong đợi lượt được tạo');
+    expect(await store.closeBySweeper(r.runId, 'ABANDONED', 'SWEEP_NO_HEARTBEAT', new Date(), new Date(Date.now() + 60_000))).toBe(true);
+    const [m] = await new PrismaConversationStore(prisma).listRecentMessages(conv, 40);
+    expect(m.runOrigin).toEqual({ status: 'ABANDONED', closedBy: 'SWEEPER', providerKey: 'ext-chinh', modelIdText: 'model-chinh', servedModels: [], servedModelUnknown: false, toolRounds: 0 });
   });
 });

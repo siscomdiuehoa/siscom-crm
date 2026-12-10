@@ -5,7 +5,7 @@ import { ModelPrice, costMicroUsd, maxBillableAttempts, reserveMicroUsd } from '
 import { DataClass, Provenance, SourceRef, emptyProvenance, isRestricted, mergeProvenance, normalizeClasses, sealProvenance, sourceRefKey } from './data-policy';
 import { AI_EGRESS_ALLOWED_CLASSES, ApprovedExternal, EGRESS_CODES, EgressCode, EgressMeta, approvedPromptClass, checkEgress, isInProcess } from './egress';
 import { AI_HISTORY_MESSAGE_WINDOW, maxProducedMessages } from './limits';
-import { AGENT_USE_PERMISSION, CONVERSATION_FULL, AgentCode, AgentConfigPort, AgentVersion, CloseRunInput, CloseRunOutcome, ConversationPort, InputGuardPort, ModelRef, RunStorePort, SourceAccessPort, StoredMessage } from './ports';
+import { AGENT_USE_PERMISSION, CONVERSATION_FULL, AgentCode, AgentConfigPort, AgentVersion, CloseRunInput, CloseRunOutcome, ConversationPort, InputGuardPort, ModelRef, RunOrigin, RunStorePort, SourceAccessPort, StoredMessage } from './ports';
 import { OfferedTool, PermissionGate, ToolRegistry, offerTools, runToolCall } from './tool';
 
 // Agent Execution (docs/SISCOM_AI_ARCHITECTURE_R0.md mục 4.1, 5.3, 5.3a, 13; docs/SISCOM_AI_R1_DB_PLAN.md mục 3.6, 3.6a, 3.11).
@@ -113,8 +113,43 @@ function groupTurns(stored: readonly StoredMessage[]): Turn[] {
   return out;
 }
 
+// PR290-R1-SEC-02 / SEC-03: luật xem MỘT tin đã lưu, dùng CHUNG cho màn hình lịch sử (AiChatService.getConversation) và ngữ
+// cảnh gửi model (loadHistory), kiểm bằng quyền HIỆN TẠI ở mỗi lần đọc. Không chắc là không xem.
+//   - Lớp Restricted: không bao giờ.
+//   - Chưa phân loại (lớp rỗng — InputGuard không thấy dấu hiệu nhạy cảm nào và lượt không dùng dữ liệu nguồn nào, vì mọi dữ
+//     liệu nguồn đều mang lớp và được gộp vào câu trả lời): xem như INTERNAL_KNOWLEDGE, lớp hẹp nhất ngoài PUBLIC (SEC-03).
+//   - CUSTOMER_DATA: phải gắn ít nhất một đối tượng nguồn để kiểm quyền theo TỪNG đối tượng; không gắn => không xem (SEC-02).
+//   - Mọi đối tượng nguồn, bất kể lớp, phải đọc được qua SourceAccessPort (luật của module sở hữu). Cổng ném lỗi hoặc trả giá
+//     trị khác true nguyên văn => không xem.
+// accessCache chỉ sống trong MỘT lần đọc (một request); không giữ kết quả giữa các request, nên thu hồi quyền có hiệu lực ngay.
+export const UNCLASSIFIED_VIEW_CLASS: DataClass = 'INTERNAL_KNOWLEDGE';
+export async function canViewStored(actor: Actor, m: Pick<Provenance, 'dataClasses' | 'sourceRefs'>, gate: Pick<PermissionGate, 'canSeeClass'>, access: SourceAccessPort, accessCache: Map<string, boolean> = new Map()): Promise<boolean> {
+  try {
+    const classes = m.dataClasses.length > 0 ? m.dataClasses : [UNCLASSIFIED_VIEW_CLASS];
+    for (const c of classes) if (isRestricted(c) || gate.canSeeClass(actor, c) !== true) return false;
+    if (m.dataClasses.includes('CUSTOMER_DATA') && m.sourceRefs.length === 0) return false;
+    for (const ref of m.sourceRefs) {
+      const key = sourceRefKey(ref);
+      let ok = accessCache.get(key);
+      if (ok === undefined) {
+        try {
+          ok = (await access.canRead(actor, ref)) === true;
+        } catch {
+          ok = false;
+        }
+        accessCache.set(key, ok);
+      }
+      if (!ok) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Một lượt cũ chỉ được nạp lại khi: đã hoàn tất (kết thúc bằng câu trả lời dạng chữ), mọi tin nhắn đều được phép tái dùng,
-// không mang lớp Restricted, người đang hỏi được xem mọi lớp dữ liệu VÀ qua được luật truy cập của mọi đối tượng nguồn.
+// không mang lớp Restricted, người đang hỏi được xem mọi lớp dữ liệu VÀ qua được luật truy cập của mọi đối tượng nguồn
+// (canViewStored).
 // Kiểm lại ở MỖI lượt bằng Actor hiện tại: quyền có thể đã đổi sau khi nội dung được lưu.
 async function usableTurn(turn: Turn, actor: Actor, deps: AgentRunDeps, accessCache: Map<string, boolean>): Promise<boolean> {
   const first = turn.messages[0];
@@ -125,16 +160,7 @@ async function usableTurn(turn: Turn, actor: Actor, deps: AgentRunDeps, accessCa
   if (validateNeutralMessages(turn.messages.map((m) => m.message)).length > 0) return false;
   for (const m of turn.messages) {
     if (!m.isReusable) return false;
-    for (const c of m.dataClasses) if (isRestricted(c) || !deps.permissions.canSeeClass(actor, c)) return false;
-    for (const ref of m.sourceRefs) {
-      const key = sourceRefKey(ref);
-      let ok = accessCache.get(key);
-      if (ok === undefined) {
-        ok = (await deps.access.canRead(actor, ref)) === true;
-        accessCache.set(key, ok);
-      }
-      if (!ok) return false;
-    }
+    if (!(await canViewStored(actor, m, deps.permissions, deps.access, accessCache))) return false;
   }
   return true;
 }
@@ -193,6 +219,26 @@ export function servedMatches(provider: AiProvider, requested: string, served: s
   if (typeof map !== 'object' || map === null || !Object.prototype.hasOwnProperty.call(map, requested)) return false;
   const list: unknown = (map as Record<string, unknown>)[requested];
   return Array.isArray(list) && list.includes(served);
+}
+
+// PR290-R1-SEC-01: tin lịch sử có CHẮC CHẮN do một nhà cung cấp bên ngoài sinh ra không. Chỉ dựa vào dòng ai_run của lượt đã
+// sinh ra tin và danh sách nhà cung cấp đang đăng ký; mọi điều kiện phải cùng đúng, thiếu một là "không chắc" => không gửi lại.
+//   - Lượt SUCCEEDED do chính tiến trình chạy lượt đóng: chỉ khi đó provider_key / model_id_text là của lời gọi cuối (lời gọi
+//     đã sinh ra câu trả lời). Lượt do bộ quét đóng vẫn giữ model chính ghi lúc tạo lượt.
+//   - Không có vòng công cụ: nhà cung cấp bên ngoài không bao giờ được nhận công cụ, nên lượt có vòng công cụ là lượt đã có
+//     nhà cung cấp khác tham gia.
+//   - Khoá nhà cung cấp tra được trong danh sách ĐANG đăng ký và khai isExternal === true nguyên văn. Khoá không còn đăng ký
+//     (ví dụ adapter giả đã tắt) là KHÔNG RÕ, không phải "bên ngoài".
+//   - Mọi model thực tế nhà cung cấp báo về đều khớp model đã yêu cầu ở lời gọi cuối (servedMatches); không báo model = không
+//     chắc. Chỉ lời gọi CÓ trả lời mới ghi served_models, và chuyển sang model dự phòng chỉ xảy ra sau một lời gọi lỗi, nên lượt
+//     không có vòng công cụ có đúng một câu trả lời; điều kiện này là lớp phòng thủ thêm cho dòng ai_run lệch.
+export function isCertainExternalOrigin(origin: RunOrigin, providerOf: (key: string) => AiProvider | null): boolean {
+  if (origin.status !== 'SUCCEEDED' || origin.closedBy !== 'WORKER') return false;
+  if (origin.toolRounds !== 0) return false;
+  const p = providerOf(origin.providerKey);
+  if (p === null || p.isExternal !== true) return false;
+  if (origin.servedModelUnknown || origin.servedModels.length === 0) return false;
+  return origin.servedModels.every((s) => servedMatches(p, origin.modelIdText, s));
 }
 
 export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Promise<AgentRunResult> {
@@ -275,15 +321,15 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
     requestId,
   });
   const egressMeta = (): EgressMeta[] => [
-    ...history.items.map((m): EgressMeta => ({ origin: 'history', dataClasses: m.dataClasses, runProviderKey: m.runProviderKey })),
-    { origin: 'input', dataClasses: messageClasses, runProviderKey: null },
-    ...produced.map((): EgressMeta => ({ origin: 'produced', dataClasses: [], runProviderKey: null })),
+    ...history.items.map((m): EgressMeta => ({ origin: 'history', dataClasses: m.dataClasses, runOrigin: m.runOrigin })),
+    { origin: 'input', dataClasses: messageClasses, runOrigin: null },
+    ...produced.map((): EgressMeta => ({ origin: 'produced', dataClasses: [], runOrigin: null })),
   ];
   // Kiểm ĐÚNG yêu cầu sẽ gửi tới ĐÚNG nhà cung cấp (V3-SEC-01). Nhà cung cấp không lấy được thì coi là bên ngoài.
   const egressOf = (m: ModelRef, req: NeutralRequest): EgressCode | null => {
     const p = providerOf(m.providerKey);
     if (p !== null && isInProcess(p)) return null;
-    const v = checkEgress(req, egressMeta(), p ?? EXTERNAL_PLACEHOLDER, approved, isExternalKey);
+    const v = checkEgress(req, egressMeta(), p ?? EXTERNAL_PLACEHOLDER, approved, (o) => isCertainExternalOrigin(o, providerOf));
     return v.ok ? null : v.code;
   };
   for (const m of candidates) {

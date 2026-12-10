@@ -3,9 +3,9 @@ import type { Actor } from '../../../common/auth/actor';
 import { APPROVED_EXTERNAL } from '../guard/approved-external-prompts';
 import { RuleInputGuard } from '../guard/input-guard';
 import type { NeutralMessage } from '../provider/neutral';
-import { AgentRunDeps, AgentRunResult, runAgentTurn } from './agent-run';
+import { AgentRunDeps, AgentRunResult, canViewStored, runAgentTurn } from './agent-run';
 import type { BudgetRule, RunStatus } from './budget';
-import type { DataClass } from './data-policy';
+import type { DataClass, SourceRef } from './data-policy';
 import type { ApprovedExternal } from './egress';
 import type { AgentVersion, ConversationRef, RunStorePort } from './ports';
 import { MemoryWorld, ScriptStep, ScriptedProvider, agentVersion, modelRef, registryOf } from './testing/memory-ports';
@@ -322,7 +322,10 @@ describe('Chính sách gửi ra ngoài trong bộ chạy (A3, A3b, V3-SEC-01, V3
 
   it('V3-SEC-02 — cuộc trò chuyện đã có câu trả lời của adapter giả: không gửi ra ngoài (EGRESS_HISTORY); cuộc trò chuyện SẠCH thì gửi được', async () => {
     const s = setup({ approved: approvedSet() });
+    // Lớp hợp lệ để gửi ra ngoài (PR290-R1-SEC-01): tin bị từ chối vì NGUỒN GỐC, không phải vì lớp rỗng.
+    s.w.classifyInput = () => ({ dataClasses: ['PUBLIC_KNOWLEDGE'] });
     expect((await s.ask(Q)).status).toBe('SUCCEEDED'); // trả lời bởi adapter trong tiến trình
+    expect(s.w.messages.map((m) => m.dataClasses)).toEqual([['PUBLIC_KNOWLEDGE'], ['PUBLIC_KNOWLEDGE']]);
     s.useVersion(extVersion());
     expect(await s.ask(Q)).toEqual({ status: 'REJECTED', reason: 'EGRESS_HISTORY' });
     expect(s.ext.requests).toHaveLength(0);
@@ -357,5 +360,103 @@ describe('Chính sách gửi ra ngoài trong bộ chạy (A3, A3b, V3-SEC-01, V3
     expect(await s.ask(Q)).toMatchObject({ status: 'FAILED', errorCode: 'EGRESS_SYSTEM_PROMPT' });
     expect(s.ext.requests).toHaveLength(1);
     expect(s.ext2.requests).toHaveLength(0);
+  });
+
+  it('PR290-R1-SEC-01 — adapter giả đã bị tắt khỏi danh sách nhà cung cấp: lịch sử do nó sinh ra KHÔNG được coi là của bên ngoài', async () => {
+    const s = setup({ approved: approvedSet() });
+    // Lớp hợp lệ để gửi ra ngoài: bài này chỉ kiểm NGUỒN GỐC, không để tin bị loại vì lớp rỗng.
+    s.w.classifyInput = () => ({ dataClasses: ['PUBLIC_KNOWLEDGE'] });
+    expect((await s.ask(Q)).status).toBe('SUCCEEDED'); // lượt 1: adapter trong tiến trình 'local' trả lời
+    // Lượt 2: cấu hình chuyển sang nhà cung cấp bên ngoài và 'local' không còn được đăng ký => khoá 'local' không tra được.
+    s.useVersion(extVersion());
+    s.deps.providers = registryOf(s.ext, s.ext2);
+    expect(await s.ask(Q)).toEqual({ status: 'REJECTED', reason: 'EGRESS_HISTORY' });
+    expect(s.ext.requests).toHaveLength(0);
+  });
+
+  it('PR290-R1-SEC-01 — chuyển dự phòng từ bên ngoài sang adapter giả: lượt ghi nhà cung cấp THỰC TẾ trả lời; lượt sau không gửi ra ngoài', async () => {
+    const s = setup({ approved: approvedSet(), ext: [{ fail: 'UNAVAILABLE' }] });
+    s.useVersion(extVersion({ fallbackModel: modelRef({ providerKey: 'local', modelId: 'model-local' }) }));
+    expect((await s.ask(Q)).status).toBe('SUCCEEDED');
+    // Model chính là 'ext' nhưng câu trả lời do 'local' sinh ra: dòng lượt ghi 'local', không ghi 'ext'.
+    expect(s.w.onlyRun()).toMatchObject({ status: 'SUCCEEDED', closedBy: 'WORKER', providerKey: 'local', modelIdText: 'model-local', servedModels: ['model-local'] });
+    s.useVersion(extVersion());
+    expect(await s.ask(Q)).toEqual({ status: 'REJECTED', reason: 'EGRESS_HISTORY' });
+    expect(s.ext.requests).toHaveLength(1); // chỉ lần gửi thất bại của lượt 1
+  });
+
+  it('PR290-R1-SEC-01 — chuyển dự phòng từ adapter giả sang bên ngoài (adapter giả hỏng trước khi trả lời): câu trả lời là của bên ngoài, lượt sau gửi được', async () => {
+    const s = setup({ approved: approvedSet(), local: [{ fail: 'UNAVAILABLE' }] });
+    s.useVersion(agentVersion({ model: modelRef({ providerKey: 'local' }), fallbackModel: modelRef({ providerKey: 'ext', modelId: 'model-b' }) }));
+    expect((await s.ask(Q)).status).toBe('SUCCEEDED');
+    expect(s.w.onlyRun()).toMatchObject({ providerKey: 'ext', modelIdText: 'model-b', servedModels: ['model-b'] });
+    s.useVersion(agentVersion({ model: modelRef({ providerKey: 'ext', modelId: 'model-b' }) }));
+    expect((await s.ask(Q)).status).toBe('SUCCEEDED');
+    expect(texts(sentHistory(s.ext, 1))).toEqual([Q, 'xong']);
+  });
+});
+
+// PR290-R1-SEC-02 / SEC-03: một luật xem tin đã lưu, dùng CHUNG cho màn hình lịch sử (getConversation) và ngữ cảnh model
+// (loadHistory). Kiểm bằng quyền HIỆN TẠI ở mỗi lần đọc; không nhớ kết quả giữa các lần đọc.
+describe('canViewStored — quyền xem tin đã lưu (PR290-R1-SEC-02, SEC-03)', () => {
+  const custA: SourceRef = { type: 'customer', id: '11111111-1111-4111-8111-111111111111' };
+  const custB: SourceRef = { type: 'customer', id: '22222222-2222-4222-8222-222222222222' };
+  const view = (w: MemoryWorld, actor: Actor, dataClasses: DataClass[], sourceRefs: SourceRef[] = []) => canViewStored(actor, { dataClasses, sourceRefs }, w, w);
+  const world = (classes: DataClass[]): { w: MemoryWorld; actor: Actor } => {
+    const w = new MemoryWorld();
+    const actor: Actor = { employeeId: randomUUID(), departmentId: null };
+    w.allowClasses(actor.employeeId, classes);
+    return { w, actor };
+  };
+
+  it('SEC-03 — chưa phân loại (lớp rỗng, không đối tượng nguồn) được xem như INTERNAL_KNOWLEDGE', async () => {
+    const { w, actor } = world(['INTERNAL_KNOWLEDGE']);
+    expect(await view(w, actor, [])).toBe(true);
+    w.allowClasses(actor.employeeId, ['PUBLIC_KNOWLEDGE', 'CUSTOMER_DATA']); // mất quyền xem kiến thức nội bộ
+    expect(await view(w, actor, [])).toBe(false);
+  });
+
+  it('SEC-03 — chưa phân loại nhưng gắn đối tượng nguồn: vẫn phải qua kiểm quyền theo đối tượng', async () => {
+    const { w, actor } = world(['INTERNAL_KNOWLEDGE']);
+    expect(await view(w, actor, [], [custA])).toBe(false);
+    w.setReaders(custA, [actor.employeeId]);
+    expect(await view(w, actor, [], [custA])).toBe(true);
+  });
+
+  it('SEC-02 — CUSTOMER_DATA không gắn khách cụ thể nào: không kiểm được quyền theo đối tượng => ẩn, dù được xem lớp', async () => {
+    const { w, actor } = world(['INTERNAL_KNOWLEDGE', 'CUSTOMER_DATA']);
+    expect(await view(w, actor, ['CUSTOMER_DATA'])).toBe(false);
+  });
+
+  it('SEC-02 — thu hồi quyền với MỘT khách cụ thể: tin về khách đó bị ẩn ở lần đọc kế tiếp, tin về khách khác vẫn hiện', async () => {
+    const { w, actor } = world(['INTERNAL_KNOWLEDGE', 'CUSTOMER_DATA']);
+    w.setReaders(custA, [actor.employeeId]);
+    w.setReaders(custB, [actor.employeeId]);
+    expect(await view(w, actor, ['CUSTOMER_DATA'], [custA])).toBe(true);
+    expect(await view(w, actor, ['CUSTOMER_DATA'], [custA, custB])).toBe(true);
+    w.setReaders(custA, []); // thu hồi quyền với khách A
+    expect(await view(w, actor, ['CUSTOMER_DATA'], [custA])).toBe(false);
+    expect(await view(w, actor, ['CUSTOMER_DATA'], [custA, custB])).toBe(false); // một nguồn không đọc được là ẩn cả tin
+    expect(await view(w, actor, ['CUSTOMER_DATA'], [custB])).toBe(true);
+  });
+
+  it('SEC-02 — mất quyền xem lớp CUSTOMER_DATA: ẩn dù vẫn đọc được từng khách', async () => {
+    const { w, actor } = world(['INTERNAL_KNOWLEDGE']);
+    w.setReaders(custA, [actor.employeeId]);
+    expect(await view(w, actor, ['CUSTOMER_DATA'], [custA])).toBe(false);
+  });
+
+  it('lớp Restricted không bao giờ hiện; lớp không được xem thì ẩn', async () => {
+    const { w, actor } = world(['INTERNAL_KNOWLEDGE', 'PURCHASE_PRICE', 'GROSS_MARGIN', 'FINANCIAL_DATA']);
+    for (const c of ['PURCHASE_PRICE', 'GROSS_MARGIN', 'FINANCIAL_DATA'] as const) expect(await view(w, actor, [c])).toBe(false);
+    expect(await view(w, actor, ['SELLING_PRICE'])).toBe(false);
+  });
+
+  it('cổng truy cập ném lỗi hoặc trả giá trị không phải true => ẩn', async () => {
+    const { w, actor } = world(['INTERNAL_KNOWLEDGE', 'CUSTOMER_DATA']);
+    const throwing = { canRead: async (): Promise<boolean> => { throw new Error('hỏng'); } };
+    expect(await canViewStored(actor, { dataClasses: ['CUSTOMER_DATA'], sourceRefs: [custA] }, w, throwing)).toBe(false);
+    const odd = { canRead: async (): Promise<boolean> => 'yes' as unknown as boolean };
+    expect(await canViewStored(actor, { dataClasses: ['CUSTOMER_DATA'], sourceRefs: [custA] }, w, odd)).toBe(false);
   });
 });
