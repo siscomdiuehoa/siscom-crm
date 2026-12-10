@@ -114,6 +114,24 @@ describe('validateEnv — biến AI (R1-3)', () => {
   });
 });
 
+describe('validateEnv — API trò chuyện AI (R1-5b-2)', () => {
+  it('mặc định: API tắt, bộ quét bật (chỉ chạy khi module được nạp)', () => {
+    const env = run();
+    expect(env.AI_CHAT_ENABLED).toBe(false);
+    expect(env.AI_SWEEPER_ENABLED).toBe(true);
+  });
+  it('nhận giá trị hợp lệ, từ chối giá trị sai', () => {
+    expect(run({ AI_CHAT_ENABLED: 'TRUE', AI_SWEEPER_ENABLED: 'false' })).toMatchObject({ AI_CHAT_ENABLED: true, AI_SWEEPER_ENABLED: false });
+    expect(errorOf({ AI_CHAT_ENABLED: '1' })).toContain('AI_CHAT_ENABLED phải là true hoặc false');
+    expect(errorOf({ AI_SWEEPER_ENABLED: 'on' })).toContain('AI_SWEEPER_ENABLED phải là true hoặc false');
+  });
+  it('production chưa được bật API trò chuyện AI', () => {
+    const prod = { NODE_ENV: 'production', CORS_ORIGINS: 'https://crm.example.test' };
+    expect(errorOf({ ...prod, AI_CHAT_ENABLED: 'true' })).toContain('AI_CHAT_ENABLED');
+    expect(run({ ...prod, AI_CHAT_ENABLED: 'false' }).AI_CHAT_ENABLED).toBe(false);
+  });
+});
+
 describe('validateEnv — adapter Anthropic (R1-4)', () => {
   // Giá trị giả cho test, không phải khoá thật.
   const KEY = 'unit-test-only-not-a-real-key-000000';

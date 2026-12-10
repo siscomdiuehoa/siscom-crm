@@ -4,6 +4,6 @@ import type { ApprovedExternal, ApprovedExternalPrompt } from '../execution/egre
 // Cả hai RỖNG trong PR này: không câu nào được gửi ra ngoài. Thêm một câu = một PR riêng, Owner duyệt nguyên văn từng câu,
 // và chỉ sau khi đủ điều kiện dữ liệu D1–D7. Không đọc từ CSDL hay biến môi trường.
 export const APPROVED_EXTERNAL_TEST_PROMPTS: readonly ApprovedExternalPrompt[] = Object.freeze([]);
-export const APPROVED_EXTERNAL_SYSTEM_PROMPTS: readonly string[] = Object.freeze([]);
+export const APPROVED_EXTERNAL_SYSTEM_PROMPTS: readonly ApprovedExternalPrompt[] = Object.freeze([]);
 
 export const APPROVED_EXTERNAL: ApprovedExternal = Object.freeze({ prompts: APPROVED_EXTERNAL_TEST_PROMPTS, systemPrompts: APPROVED_EXTERNAL_SYSTEM_PROMPTS });

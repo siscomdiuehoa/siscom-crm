@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client';
 import { pgPoolConfig } from '../src/prisma/pg-config';
@@ -6,7 +7,8 @@ import type { BeginRunInput, CloseRunInput } from '../src/modules/ai/execution/p
 import type { ToolCallLog } from '../src/modules/ai/execution/tool';
 import { DEFAULT_SWEEP_CONFIG, sweepOnce } from '../src/modules/ai/execution/sweeper';
 import { PrismaAgentConfigStore, PrismaConversationStore } from '../src/modules/ai/store/config-store';
-import { PrismaRunStore } from '../src/modules/ai/store/run-store';
+import { AI_RUN_BEGIN_LOCK_KEY, PrismaRunStore } from '../src/modules/ai/store/run-store';
+import { periodStart } from '../src/modules/ai/execution/budget';
 import { listRunsToReconcile, reconcileRun } from '../src/modules/ai/store/reconcile';
 import { assertTestConnection, createTestPrisma, testDatabase } from './helpers/test-db';
 import { ensureFixtures, Fixtures, makeEmployee, uniq } from './helpers/fixtures';
@@ -475,5 +477,220 @@ describe('AI R1-5b-1 — đọc cấu hình và cuộc trò chuyện', () => {
     const conv = await newConversation(emp);
     expect(await new PrismaConversationStore(prisma).get(conv)).toEqual({ id: conv, agentCode: 'sales', employeeId: emp });
     expect(await new PrismaConversationStore(prisma).get('6c000000-0000-4000-8000-0000000000fe')).toBeNull();
+  });
+});
+
+// ───────────────────────── R1-5b-2: Q3 (10 lượt/phút, 200 lượt/ngày) và L2 (400 tin) trong PostgreSQL ─────────────────────────
+// Đếm trong CSDL, trong giao dịch tạo lượt, sau khoá tư vấn; đồng hồ = clock_timestamp() đọc NGAY SAU khi có khoá.
+const Q3_ROUNDS = Number(process.env.AI_Q3_ROUNDS ?? 20);
+type SeedStatus = 'FAILED' | 'SUCCEEDED' | 'TIMED_OUT' | 'ABANDONED' | 'REFUSED_BUDGET';
+
+async function dbNow(): Promise<Date> {
+  return (await prisma.$queryRaw<{ at: Date }[]>`SELECT clock_timestamp() AS at`)[0].at;
+}
+// Lượt cũ đã kết thúc của một nhân viên, mỗi lượt một cuộc trò chuyện riêng (không làm cuộc nào bận). Ghi bằng chính quyền
+// siscom_app: tạo RUNNING rồi đóng (trigger chỉ cho tạo RUNNING / REFUSED_BUDGET).
+async function seedRuns(employeeId: string, startedAts: Date[], status: SeedStatus = 'FAILED'): Promise<void> {
+  if (startedAts.length === 0) return;
+  const convIds = startedAts.map(() => randomUUID());
+  await prisma.aiConversation.createMany({ data: convIds.map((id) => ({ id, agentId: salesAgentId, employeeId })) });
+  const base = (at: Date, i: number) => ({ conversationId: convIds[i], agentVersionId: versionId, employeeId, providerKey: 'fake', modelIdText: 'fake-model-a', deadlineAt: new Date(at.getTime() + 1_000), heartbeatAt: at, workerId: 'w-seed', startedAt: at });
+  if (status === 'REFUSED_BUDGET') {
+    await prisma.aiRun.createMany({ data: startedAts.map((at, i) => ({ ...base(at, i), status: 'REFUSED_BUDGET' as const, reservedCostMicroUsd: 0n, closedBy: 'WORKER', finishedAt: at, errorCode: 'BUDGET_EXCEEDED' })) });
+    return;
+  }
+  const ids = startedAts.map(() => randomUUID());
+  await prisma.aiRun.createMany({ data: startedAts.map((at, i) => ({ ...base(at, i), id: ids[i], reservedCostMicroUsd: 0n })) });
+  const finishedAt = new Date(Math.max(...startedAts.map((d) => d.getTime())) + 1);
+  await prisma.aiRun.updateMany({ where: { id: { in: ids } }, data: { status, finishedAt, closedBy: status === 'TIMED_OUT' || status === 'ABANDONED' ? 'SWEEPER' : 'WORKER', errorCode: status === 'SUCCEEDED' ? null : 'SEEDED' } });
+}
+const times = (n: number, at: Date): Date[] => Array.from({ length: n }, () => at);
+// Một thời điểm thuộc NGÀY hiện tại (giờ Việt Nam) nhưng ngoài cửa sổ một phút. Vừa qua nửa đêm thì chờ cho đủ.
+async function earlierToday(): Promise<{ at: Date; dayFrom: Date }> {
+  let now = await dbNow();
+  let dayFrom = periodStart('DAY', now);
+  if (now.getTime() - dayFrom.getTime() < 75_000) {
+    await pause(75_000 - (now.getTime() - dayFrom.getTime()));
+    now = await dbNow();
+    dayFrom = periodStart('DAY', now);
+  }
+  return { at: new Date(dayFrom.getTime() + 1), dayFrom };
+}
+const countedRuns = (employeeId: string, after: Date) => prisma.aiRun.count({ where: { employeeId, status: { not: 'REFUSED_BUDGET' }, startedAt: { gt: after } } });
+
+describe('AI R1-5b-2 — Q3 đếm trong CSDL (R1–R8)', () => {
+  it('R2 — chỉ có dòng GLOBAL: lượt thứ 11 trong 60 giây bị RATE_LIMITED_MINUTE, không tạo lượt; tiến trình mới (sau khởi động lại) vẫn thấy đúng số đếm', async () => {
+    const emp = await newEmployee();
+    expect(await prisma.aiBudget.count({ where: { isActive: true, OR: [{ employeeId: emp }, { scopeType: 'EMPLOYEE_DEFAULT' }] } })).toBe(0);
+    await seedRuns(emp, times(9, new Date((await dbNow()).getTime() - 30_000)));
+    const c10 = await newConversation(emp);
+    expect((await store.begin(beginInput(c10, emp))).ok).toBe(true);
+    const c11 = await newConversation(emp);
+    const fresh = new PrismaRunStore(prisma2);
+    expect(await fresh.begin(beginInput(c11, emp))).toEqual({ ok: false, reason: 'RATE_LIMITED_MINUTE', runId: null });
+    expect(await prisma.aiRun.count({ where: { conversationId: c11 } })).toBe(0);
+    expect(await prisma.aiMessage.count({ where: { conversationId: c11 } })).toBe(0);
+  });
+
+  it('R2 — lượt thứ 201 trong ngày bị RATE_LIMITED_DAY; lượt của HÔM QUA (giờ Việt Nam) không tính', async () => {
+    const emp = await newEmployee();
+    const { at, dayFrom } = await earlierToday();
+    await seedRuns(emp, times(200, new Date(dayFrom.getTime() - 1)), 'SUCCEEDED');
+    await seedRuns(emp, times(199, at), 'SUCCEEDED');
+    expect((await store.begin(beginInput(await newConversation(emp), emp))).ok).toBe(true);
+    expect(await store.begin(beginInput(await newConversation(emp), emp))).toEqual({ ok: false, reason: 'RATE_LIMITED_DAY', runId: null });
+  }, 120000);
+
+  it('R1 — dòng hạn mức EMPLOYEE / DAY / max_runs=500 không nới được Q3: lượt thứ 201 vẫn bị RATE_LIMITED_DAY', async () => {
+    const emp = await newEmployee();
+    await prisma.aiBudget.create({ data: { scopeType: 'EMPLOYEE', employeeId: emp, period: 'DAY', maxRuns: 500 } });
+    const { at } = await earlierToday();
+    await seedRuns(emp, times(200, at), 'SUCCEEDED');
+    expect(await store.begin(beginInput(await newConversation(emp), emp))).toEqual({ ok: false, reason: 'RATE_LIMITED_DAY', runId: null });
+  }, 120000);
+
+  it(`R3 ĐỒNG THỜI (${Q3_ROUNDS} vòng, 2 tiến trình): đã có 9 lượt trong phút — đúng MỘT lượt được tạo, tổng không vượt 10`, async () => {
+    for (let i = 0; i < Q3_ROUNDS; i++) {
+      const emp = await newEmployee();
+      const now = await dbNow();
+      await seedRuns(emp, times(9, new Date(now.getTime() - 20_000)));
+      const convs = await Promise.all(Array.from({ length: 4 }, () => newConversation(emp)));
+      const rs = await Promise.all(convs.map((c, k) => (k % 2 ? store2 : store).begin(beginInput(c, emp))));
+      expect(rs.filter((r) => r.ok)).toHaveLength(1);
+      for (const r of rs.filter((x) => !x.ok)) expect(r).toEqual({ ok: false, reason: 'RATE_LIMITED_MINUTE', runId: null });
+      expect(await countedRuns(emp, new Date(now.getTime() - 60_000))).toBe(10);
+    }
+  }, 180000);
+
+  it(`R4 ĐỒNG THỜI (${Q3_ROUNDS} vòng, 2 tiến trình): đã có 199 lượt trong ngày — đúng MỘT lượt được tạo, tổng không vượt 200`, async () => {
+    for (let i = 0; i < Q3_ROUNDS; i++) {
+      const emp = await newEmployee();
+      const { at, dayFrom } = await earlierToday();
+      await seedRuns(emp, times(199, at), 'SUCCEEDED');
+      const convs = await Promise.all(Array.from({ length: 4 }, () => newConversation(emp)));
+      const rs = await Promise.all(convs.map((c, k) => (k % 2 ? store2 : store).begin(beginInput(c, emp))));
+      expect(rs.filter((r) => r.ok)).toHaveLength(1);
+      for (const r of rs.filter((x) => !x.ok)) expect(r).toEqual({ ok: false, reason: 'RATE_LIMITED_DAY', runId: null });
+      expect(await prisma.aiRun.count({ where: { employeeId: emp, status: { not: 'REFUSED_BUDGET' }, startedAt: { gte: dayFrom } } })).toBe(200);
+    }
+  }, 300000);
+
+  it('R5 / V3-TEST-01 — chờ khoá qua biên phút: đếm và started_at theo giờ SAU khi có khoá, không theo lúc bắt đầu chờ', async () => {
+    const emp = await newEmployee();
+    const t0 = await dbNow();
+    // 10 lượt rơi khỏi cửa sổ một phút sau khoảng 1,5 giây.
+    const seededAt = new Date(t0.getTime() - 60_000 + 1_500);
+    await seedRuns(emp, times(10, seededAt));
+    const conv = await newConversation(emp);
+    // Giao dịch A (tiến trình khác) giữ khoá tạo lượt 3 giây.
+    const holder: { end: Date | null } = { end: null };
+    const a = prisma2.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${AI_RUN_BEGIN_LOCK_KEY}, 0))`;
+        await tx.$executeRaw`SELECT pg_sleep(3)`;
+        holder.end = (await tx.$queryRaw<{ at: Date }[]>`SELECT clock_timestamp() AS at`)[0].at;
+      },
+      { timeout: 20_000, maxWait: 10_000 },
+    );
+    for (let i = 0; i < 100; i++) {
+      const held = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND granted`;
+      if (held[0].n > 0) break;
+      await pause(20);
+    }
+    // B bắt đầu khi 10 lượt cũ còn TRONG cửa sổ (đếm lúc này thì bị chặn), phải chờ khoá, có khoá khi chúng đã ra ngoài.
+    const bStart = await dbNow();
+    expect(bStart.getTime()).toBeLessThan(seededAt.getTime() + 60_000);
+    const r = await store.begin(beginInput(conv, emp));
+    await a;
+    if (!r.ok || holder.end === null) throw new Error('mong đợi lượt được tạo: ' + JSON.stringify(r));
+    expect(r.startedAt.getTime()).toBeGreaterThanOrEqual(holder.end.getTime());
+    expect((await runRow(r.runId)).startedAt.getTime()).toBe(r.startedAt.getTime());
+    expect(r.deadlineAt.getTime() - r.startedAt.getTime()).toBe(120_000);
+  }, 60000);
+
+  it('R7 — lượt REFUSED_BUDGET không bị đếm', async () => {
+    const emp = await newEmployee();
+    await seedRuns(emp, times(25, new Date((await dbNow()).getTime() - 5_000)), 'REFUSED_BUDGET');
+    for (let i = 0; i < 10; i++) expect((await store.begin(beginInput(await newConversation(emp), emp))).ok).toBe(true);
+    expect(await store.begin(beginInput(await newConversation(emp), emp))).toMatchObject({ ok: false, reason: 'RATE_LIMITED_MINUTE' });
+  });
+
+  it('R8 — lượt FAILED, TIMED_OUT, ABANDONED vẫn bị đếm', async () => {
+    const emp = await newEmployee();
+    const at = new Date((await dbNow()).getTime() - 5_000);
+    await seedRuns(emp, times(4, at), 'FAILED');
+    await seedRuns(emp, times(3, at), 'TIMED_OUT');
+    await seedRuns(emp, times(3, at), 'ABANDONED');
+    expect(await store.begin(beginInput(await newConversation(emp), emp))).toEqual({ ok: false, reason: 'RATE_LIMITED_MINUTE', runId: null });
+  });
+});
+
+describe('AI R1-5b-2 — L2 trần 400 tin một cuộc trò chuyện', () => {
+  async function filled(employeeId: string, n: number): Promise<string> {
+    const conv = await newConversation(employeeId);
+    await prisma.aiMessage.createMany({ data: Array.from({ length: n }, (_v, i) => ({ conversationId: conv, seq: i + 1, role: 'USER' as const, content: { role: 'user', parts: [{ type: 'text', text: 'cũ ' + String(i + 1) }] } })) });
+    return conv;
+  }
+
+  it('398 tin: tạo được lượt (tin hỏi là tin 399); 399 và 400 tin: CONVERSATION_FULL, không lượt, không tin', async () => {
+    const emp = await newEmployee();
+    const ok = await filled(emp, 398);
+    const r = await store.begin(beginInput(ok, emp));
+    expect(r.ok).toBe(true);
+    expect(await prisma.aiMessage.count({ where: { conversationId: ok } })).toBe(399);
+    for (const n of [399, 400]) {
+      const conv = await filled(emp, n);
+      expect(await store.begin(beginInput(conv, emp))).toEqual({ ok: false, reason: 'CONVERSATION_FULL', runId: null });
+      expect(await prisma.aiRun.count({ where: { conversationId: conv } })).toBe(0);
+      expect(await prisma.aiMessage.count({ where: { conversationId: conv } })).toBe(n);
+    }
+  });
+
+  it('giữ chỗ cho CẢ lượt: 398 tin với 7 tin có thể sinh => CONVERSATION_FULL', async () => {
+    const emp = await newEmployee();
+    const conv = await filled(emp, 398);
+    expect(await store.begin(beginInput(conv, emp, { maxProducedMessages: 7 }))).toEqual({ ok: false, reason: 'CONVERSATION_FULL', runId: null });
+  });
+
+  it(`ĐỒNG THỜI (${ROUNDS} vòng, 2 tiến trình): cuộc trò chuyện 397 tin — đúng một lượt, số tin không bao giờ vượt 400`, async () => {
+    for (let i = 0; i < ROUNDS; i++) {
+      const emp = await newEmployee();
+      const conv = await filled(emp, 397);
+      const rs = await Promise.all(Array.from({ length: 6 }, (_v, k) => (k % 2 ? store2 : store).begin(beginInput(conv, emp))));
+      const won = rs.filter((r) => r.ok);
+      expect(won).toHaveLength(1);
+      const w = won[0];
+      if (!w.ok) throw new Error('mong đợi một lượt');
+      expect(await store.close(w.runId, 'w-int-1', closeInput())).toBe(true);
+      expect(await prisma.aiMessage.count({ where: { conversationId: conv } })).toBe(399);
+      expect(await store2.begin(beginInput(conv, emp))).toEqual({ ok: false, reason: 'CONVERSATION_FULL', runId: null });
+      expect(await prisma.aiMessage.count({ where: { conversationId: conv } })).toBeLessThanOrEqual(400);
+    }
+  }, 120000);
+
+  it('kiểm lại khi đóng: có tin chen vào trong lúc chạy => FAILED CONVERSATION_FULL, không ghi câu trả lời, có audit_log', async () => {
+    const emp = await newEmployee();
+    const conv = await filled(emp, 398);
+    const r = await store.begin(beginInput(conv, emp));
+    if (!r.ok) throw new Error('mong đợi lượt được tạo');
+    await prisma.aiMessage.create({ data: { conversationId: conv, seq: 400, role: 'USER', content: { role: 'user', parts: [{ type: 'text', text: 'chen vào' }] } } });
+    expect(await store.close(r.runId, 'w-int-1', closeInput())).toBe('CONVERSATION_FULL');
+    expect(await runRow(r.runId)).toMatchObject({ status: 'FAILED', errorCode: 'CONVERSATION_FULL', closedBy: 'WORKER' });
+    expect(await prisma.aiMessage.count({ where: { conversationId: conv } })).toBe(400);
+    const audit = await prisma.auditLog.findMany({ where: { entityId: r.runId, action: 'ai.run.conversation_full' } });
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ actorType: 'SYSTEM', entityType: 'ai_run' });
+  });
+
+  it('L1 — đọc 40 tin GẦN NHẤT theo thứ tự tăng dần, kèm nhà cung cấp của lượt sinh ra tin', async () => {
+    const emp = await newEmployee();
+    const conv = await filled(emp, 45);
+    const r = await store.begin(beginInput(conv, emp));
+    if (!r.ok) throw new Error('mong đợi lượt được tạo');
+    const got = await new PrismaConversationStore(prisma).listRecentMessages(conv, 40);
+    expect(got.map((m) => m.seq)).toEqual(Array.from({ length: 40 }, (_v, i) => i + 7));
+    expect(got[got.length - 1]).toMatchObject({ seq: 46, runId: r.runId, runProviderKey: 'fake' });
+    expect(got[0].runProviderKey).toBeNull();
+    expect((await new PrismaConversationStore(prisma).listRecentMessages(conv, 1_000)).length).toBe(40);
   });
 });

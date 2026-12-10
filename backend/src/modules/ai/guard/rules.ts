@@ -76,6 +76,8 @@ const PURCHASE_PLAIN: string[] = [
   seq('unit', 'cost'),
   seq('buying', 'price'),
 ];
+// Bản có dấu "giá nhập" không lẫn với "gia nhập" (tham gia): bắt ở mọi ngữ cảnh, kể cả "khi giá nhập tăng".
+const PURCHASE_ACCENT: string[] = [String.raw`giá\s*nhập`];
 const MARGIN_PLAIN: string[] = [
   String.raw`bien\s*(?:loi\s*nhuan|lai)`,
   'margin',
@@ -129,6 +131,7 @@ const FINANCIAL_ACCENT: string[] = ['lương', String.raw`dòng\s*tiền`];
 
 export const INPUT_GUARD_RULES: readonly Rule[] = Object.freeze([
   ...PURCHASE_PLAIN.map((b): Rule => ({ cls: 'PURCHASE_PRICE', form: 'plain', re: word(b) })),
+  ...PURCHASE_ACCENT.map((b): Rule => ({ cls: 'PURCHASE_PRICE', form: 'accent', re: word(b) })),
   ...MARGIN_PLAIN.map((b): Rule => ({ cls: 'GROSS_MARGIN', form: 'plain', re: word(b) })),
   ...MARGIN_ACCENT.map((b): Rule => ({ cls: 'GROSS_MARGIN', form: 'accent', re: word(b) })),
   ...FINANCIAL_PLAIN.map((b): Rule => ({ cls: 'FINANCIAL_DATA', form: 'plain', re: word(b) })),

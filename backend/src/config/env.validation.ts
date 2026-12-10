@@ -90,6 +90,8 @@ function validateAiEnv(str: (k: string) => string, nodeEnv: string, errors: stri
   // chạy cùng module (mặc định bật khi module được nạp; đặt false để tắt riêng bộ quét).
   const chatRaw = (str('AI_CHAT_ENABLED') || 'false').toLowerCase();
   if (chatRaw !== 'true' && chatRaw !== 'false') errors.push('AI_CHAT_ENABLED phải là true hoặc false');
+  // Chưa được phép bật Agent ở production (cùng hai lớp chặn như adapter giả / Anthropic): gỡ là một PR riêng sau khi Owner duyệt.
+  if (nodeEnv === 'production' && chatRaw === 'true') errors.push('Môi trường production chưa được phép đặt AI_CHAT_ENABLED=true');
   const sweeperRaw = (str('AI_SWEEPER_ENABLED') || 'true').toLowerCase();
   if (sweeperRaw !== 'true' && sweeperRaw !== 'false') errors.push('AI_SWEEPER_ENABLED phải là true hoặc false');
 

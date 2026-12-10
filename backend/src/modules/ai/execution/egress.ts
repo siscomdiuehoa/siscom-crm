@@ -17,7 +17,8 @@ export interface ApprovedExternalPrompt {
 }
 export interface ApprovedExternal {
   prompts: readonly ApprovedExternalPrompt[];
-  systemPrompts: readonly string[];
+  // Lời dẫn hệ thống (ai_agent_version.system_prompt) được phép gửi, cũng kèm lớp khai báo (bảng không có cột lớp).
+  systemPrompts: readonly ApprovedExternalPrompt[];
 }
 
 export type EgressOrigin = 'history' | 'input' | 'produced';
@@ -47,7 +48,7 @@ export function approvedPromptClass(text: string, approved: ApprovedExternal): D
 
 export function isSystemPromptApproved(system: string, approved: ApprovedExternal): boolean {
   const key = normalizePromptText(system);
-  return approved.systemPrompts.some((s) => normalizePromptText(s) === key);
+  return approved.systemPrompts.some((s) => normalizePromptText(s.text) === key && AI_EGRESS_ALLOWED_CLASSES.includes(s.dataClass));
 }
 
 // Chỉ false nguyên văn mới là "trong tiến trình"; thiếu hoặc sai dạng đều coi là BÊN NGOÀI (fail-closed).
@@ -67,9 +68,11 @@ export function checkEgress(req: NeutralRequest, meta: readonly EgressMeta[], pr
     if (info.origin === 'produced') return { ok: false, code: 'EGRESS_TOOLS' };
     const bad: EgressCode = info.origin === 'history' ? 'EGRESS_HISTORY' : 'EGRESS_INPUT';
     if (m.role === 'tool' || !m.parts.every((p) => p.type === 'text')) return { ok: false, code: bad };
+    // Câu của người dùng (mới hoặc trong lịch sử) phải khớp nguyên văn bộ câu đã duyệt. Lịch sử có câu ngoài bộ (ví dụ đã hỏi
+    // khi dùng adapter giả) thì từ chối CẢ lượt, không âm thầm bỏ tin.
     if (m.role === 'user') {
       const text = m.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
-      if (approvedPromptClass(text, approved) === null) return { ok: false, code: 'INPUT_NOT_APPROVED_FOR_EXTERNAL' };
+      if (approvedPromptClass(text, approved) === null) return { ok: false, code: info.origin === 'history' ? 'EGRESS_HISTORY' : 'INPUT_NOT_APPROVED_FOR_EXTERNAL' };
     }
     if (!allowedClasses(info.dataClasses)) return { ok: false, code: info.origin === 'history' ? 'EGRESS_HISTORY' : 'INPUT_NOT_ALLOWED_FOR_PROVIDER' };
     // V3-SEC-02: lịch sử chỉ được gửi lại cho nhà cung cấp bên ngoài khi nó do một nhà cung cấp bên ngoài sinh ra. Câu trả lời

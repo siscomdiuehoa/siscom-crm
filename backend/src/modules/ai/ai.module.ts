@@ -52,5 +52,7 @@ export class AiModule implements NestModule {
 // Module AI chỉ được nạp khi AI_CHAT_ENABLED=true (đọc sau khi ConfigModule đã nạp .env). Giá trị sai dạng đã bị validateEnv
 // chặn lúc khởi động; ở đây chỉ "true" nguyên văn mới bật.
 export function aiModulesFromEnv(env: NodeJS.ProcessEnv = process.env): Type[] {
+  // Lớp chặn thứ hai: ở production không bao giờ nạp, kể cả khi validateEnv bị bỏ qua.
+  if (String(env.NODE_ENV ?? '').trim() === 'production') return [];
   return String(env.AI_CHAT_ENABLED ?? '').trim().toLowerCase() === 'true' ? [AiModule] : [];
 }
