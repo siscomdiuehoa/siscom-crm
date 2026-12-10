@@ -3,7 +3,7 @@
 // trống, chèn dòng hàng lên trên khối hàng ghim, tóm tắt tệp đã đọc, kiểm tệp trước khi tải lên. Dữ liệu giả.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAiFill, headFromContacts, fileSummary, warningTexts, checkPickedFile, AI_HEAD_KEYS, textChoicesFromView, unknownColumnsFromView, issueTexts, aiContext } from '../src/features/quotes/quoteAiFill.js';
+import { applyAiFill, undoAiFill, headFromContacts, fileSummary, warningTexts, checkPickedFile, AI_HEAD_KEYS, textChoicesFromView, unknownColumnsFromView, issueTexts, aiContext } from '../src/features/quotes/quoteAiFill.js';
 import { emptyLine } from '../src/features/quotes/quotesModel.js';
 
 const form = (over = {}) => ({ clientName: '', clientCompany: 'Công ty đã gõ', projectName: '', clientAddress: '', clientPhone: '', clientEmail: '', lines: [emptyLine(), emptyLine(), emptyLine()], ...over });
@@ -99,7 +99,7 @@ const VIEW2 = { kind: 'xlsx', warnings: [], blocks: [
   { id: 'p1', type: 'paragraph', source: {}, text: 'Kính gửi Quý công ty' },
   { id: 't1', type: 'table', source: { sheet: 'Yêu cầu' }, columnCount: 4, headerRows: [3], rowCount: 5,
     columns: [{ col: 0, header: 'Tên hàng', cls: 'allowed', role: 'description' }, { col: 1, header: 'Đơn giá', cls: 'money' }, { col: 2, header: 'Mã riêng', cls: 'unknown' }, { col: 3, header: 'Cột ẩn', cls: 'unknown', hidden: true }],
-    rows: [{ n: 1, cells: [{ col: 0, text: 'Công ty: Mẫu' }] }, { n: 2, hidden: true, cells: [{ col: 0, text: 'ẩn' }] }, { n: 3, cells: [{ col: 0, text: 'Tên hàng' }] }, { n: 4, cells: [{ col: 0, text: 'Ống gió' }] }] },
+    rows: [{ n: 1, cells: [{ col: 0, text: 'Công ty: Mẫu' }] }, { n: 2, hidden: true, cells: [{ col: 0, text: 'ẩn' }] }, { n: 3, cells: [{ col: 0, text: 'Tên hàng' }] }, { n: 4, cells: [{ col: 0, text: 'Ống gió' }, { col: 2, text: 'MR-01' }] }, { n: 5, hidden: true, cells: [{ col: 2, text: 'ẩn-02' }] }] },
   { id: 't2', type: 'table', hidden: true, source: { sheet: 'Ẩn' }, columnCount: 1, headerRows: [1], rowCount: 2, columns: [{ col: 0, header: 'X', cls: 'unknown' }], rows: [{ n: 1, cells: [] }] },
 ] };
 
@@ -107,8 +107,13 @@ describe('textChoicesFromView / unknownColumnsFromView', () => {
   it('đoạn văn và hàng trên tiêu đề bảng (không ẩn) là đoạn chọn được — khớp mã máy chủ dùng', () => {
     assert.deepEqual(textChoicesFromView(VIEW2), [{ id: 'p1', text: 'Kính gửi Quý công ty', where: '' }, { id: 't1#1', text: 'Công ty: Mẫu', where: 'Trang tính "Yêu cầu"' }]);
   });
-  it('chỉ cột "chưa rõ" không ẩn của bảng không ẩn mới chọn gửi được', () => {
-    assert.deepEqual(unknownColumnsFromView(VIEW2), [{ blockId: 't1', col: 2, header: 'Mã riêng', where: 'Trang tính "Yêu cầu"' }]);
+  it('chỉ cột "chưa rõ" không ẩn của bảng không ẩn mới chọn gửi được; kèm giá trị mẫu dưới tiêu đề (hàng không ẩn)', () => {
+    assert.deepEqual(unknownColumnsFromView(VIEW2), [{ blockId: 't1', col: 2, header: 'Mã riêng', where: 'Trang tính "Yêu cầu"', sample: ['MR-01'] }]);
+  });
+  it('cột không có tiêu đề hiện "Cột N" (đếm từ 1), giá trị mẫu tối đa 3, bỏ ô trống', () => {
+    const v = { blocks: [{ id: 'p', type: 'table', source: { page: 1 }, columnCount: 2, headerRows: [1], columns: [{ col: 0, header: 'Tên hàng', cls: 'allowed' }, { col: 1, header: '', cls: 'unknown' }],
+      rows: [{ n: 1, cells: [] }, { n: 2, cells: [{ col: 1, text: 'm' }] }, { n: 3, cells: [{ col: 1, text: ' ' }] }, { n: 4, cells: [{ col: 1, text: 'cái' }] }, { n: 5, cells: [{ col: 1, text: 'bộ' }] }, { n: 6, cells: [{ col: 1, text: 'tấm' }] }] }] };
+    assert.deepEqual(unknownColumnsFromView(v), [{ blockId: 'p', col: 1, header: 'Cột 2', where: 'Trang 1', sample: ['m', 'cái', 'bộ'] }]);
   });
 });
 
@@ -123,5 +128,32 @@ describe('issueTexts / aiContext', () => {
   it('gửi kèm loại báo giá và cột riêng (chỉ mã + tên)', () => {
     assert.deepEqual(aiContext([{ id: 'a', name: 'Ống gió vải', code: 'OGV', columns: [] }], 'a', [{ key: 'dk', label: 'Đường kính', unit: 'mm' }]), { templates: [{ id: 'a', name: 'Ống gió vải' }], templateId: 'a', columns: [{ key: 'dk', label: 'Đường kính' }] });
     assert.deepEqual(aiContext(null, '', null), { templates: [], templateId: null, columns: [] });
+  });
+});
+
+// Sau lượt duyệt cuối (10/12/2026): Hoàn tác chỉ gỡ phần điền từ tệp, giữ những gì người dùng gõ sau đó.
+describe('undoAiFill', () => {
+  const base = () => ({ clientName: '', clientCompany: 'Có sẵn', clientPhone: '', note: '', quoteDate: '2026-12-10', lines: [emptyLine(), emptyLine(), emptyLine()] });
+  it('trả ô đầu trang AI đã điền về như trước, bỏ dòng AI điền; ô người dùng sửa sau đó và dòng gõ tay được giữ', () => {
+    const before = base();
+    const r = applyAiFill(before, { head: { clientName: 'Anh Thử', clientPhone: '0901234567' }, lines: [{ description: 'Ống gió vải D400', quantity: '120' }, { description: 'Co 90 độ' }] });
+    const typed = { ...r.form, note: 'Giao tháng 1', quoteDate: '2026-12-12', lines: r.form.lines.map((l, i) => (i === 2 ? { ...l, description: 'Dòng gõ tay' } : l)) };
+    const u = undoAiFill(typed, before, ['clientName', 'clientPhone']);
+    assert.equal(u.clientName, ''); assert.equal(u.clientPhone, ''); assert.equal(u.clientCompany, 'Có sẵn');
+    assert.equal(u.note, 'Giao tháng 1'); assert.equal(u.quoteDate, '2026-12-12');
+    assert.deepEqual(u.lines.map((l) => l.description), ['Dòng gõ tay', '', '']);
+    assert.ok(u.lines.every((l) => !l.ai));
+  });
+  it('chỉ gỡ khoá được đưa vào (ô người dùng đã sửa tay không nằm trong danh sách nên giữ); không có dòng AI thì giữ nguyên bảng', () => {
+    const f = { ...base(), clientName: 'Sửa tay', clientPhone: '0901234567' };
+    const u = undoAiFill(f, base(), ['clientPhone', 'quoteDate']);
+    assert.equal(u.clientName, 'Sửa tay'); assert.equal(u.clientPhone, ''); assert.equal(u.quoteDate, '2026-12-10');
+    assert.equal(u.lines, f.lines);
+  });
+});
+
+describe('issueTexts — ô không có trong tệp', () => {
+  it('báo ô AI thêm chữ không có trong tệp đã bị bỏ', () => {
+    assert.deepEqual(issueTexts([{ source: 4, code: 'FIELD_NOT_IN_SOURCE' }]), ['Dòng nguồn [4]: AI thêm chữ không có trong tệp — đã bỏ phần đó.']);
   });
 });

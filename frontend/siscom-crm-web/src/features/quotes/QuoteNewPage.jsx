@@ -260,13 +260,14 @@ export function QuoteNewPage({ ui }) {
     const co = aiFill && aiFill.head ? String(aiFill.head.clientCompany || '').trim() : '';
     if (r.keys.includes('clientCompany') && co && !cust && !newCust && mayNewCust && !locked) { setNewCust({ name: co }); setAiNewCust(true); clear('customerId'); }
   };
-  const undoAi = () => ui.confirm({ title: 'Hoàn tác phần điền từ tệp?', description: 'Các ô và dòng hàng sẽ trở về như trước khi điền từ tệp. Những gì bạn sửa sau đó trong các ô này cũng mất.',
+  const undoAi = () => ui.confirm({ title: 'Hoàn tác phần điền từ tệp?', description: 'Các ô điền từ tệp trở về trống và các dòng hàng điền từ tệp bị bỏ (kể cả khi bạn đã sửa trong dòng đó). Ô bạn đã sửa tay và những gì bạn gõ ở chỗ khác được giữ.',
     icon: 'undo-2', confirmLabel: 'Hoàn tác', cancelLabel: 'Giữ nguyên', onConfirm: () => {
       setAiUndo((n) => n + 1); setAiResult(null);
       if (aiItem && f.itemName === aiItem) setF((x) => ({ ...x, itemName: '' }));
       setAiItem(null);
-      if (aiNewCust) { setNewCust(null); setAiNewCust(false); }
     } });
+  // Biểu mẫu báo lại các ô đầu trang đã gỡ: ô Công ty do AI điền được gỡ thì tắt luôn chế độ khách mới mà nó đã bật.
+  const onAiUndone = (keys) => { if (aiNewCust && keys.includes('clientCompany')) setNewCust(null); setAiNewCust(false); };
   const switchTemplate = (id) => ui.confirm({ title: 'Đổi Loại báo giá?', description: 'Bảng dòng hàng sẽ được dựng lại theo cột của loại mới — các dòng đã nhập hoặc AI đã điền sẽ mất. Sau đó bấm "Gửi cho AI" để AI điền lại.',
     icon: 'triangle-alert', confirmLabel: 'Đổi loại', cancelLabel: 'Giữ loại hiện tại', onConfirm: () => { setF((x) => ({ ...x, templateId: id })); clear('templateId'); setAiResult((prev) => (prev ? { ...prev, lineCount: 0 } : prev)); } });
   const onHead = (k, val) => { if (k === 'clientCompany' && !cust && !newCust && mayNewCust && !locked && String(val || '').trim()) { setNewCust({ name: String(val) }); clear('customerId'); } };
@@ -367,7 +368,7 @@ export function QuoteNewPage({ ui }) {
         templates={tpl.items} templateId={f.templateId} columns={template ? template.columns : []} onSuggest={applySuggestion} onTemplate={switchTemplate} /> : null}
       {draft ? (
         <QuoteEditor ui={ui} q={null} v={draft} submit={submit} busy={qs.phase === 'sending'} locked={locked} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} linesTop={linesTop}
-          minRows={ui.mobile ? 0 : SHEET_ROWS} onHead={onHead} aiFill={aiFill} aiUndo={aiUndo} onAiFilled={onAiFilled}
+          minRows={ui.mobile ? 0 : SHEET_ROWS} onHead={onHead} aiFill={aiFill} aiUndo={aiUndo} onAiFilled={onAiFilled} onAiUndone={onAiUndone}
           notesNote="Bốn ô trên được ghi nhớ riêng cho loại báo giá đang chọn: bạn sửa rồi lưu báo giá thì lần sau lập báo giá cùng loại sẽ tự điền lại như vậy."
           quoterNote="Tự điền theo tài khoản đang đăng nhập, sửa được. Chức vụ, điện thoại, email bạn sửa ở đây sẽ được ghi nhớ làm mặc định cho các báo giá sau."
           autoFillNote="Các ô dưới đây IN TRÊN tờ báo giá. Chọn khách có sẵn thì các ô tự điền — sửa được khi tờ báo giá cần ghi khác hồ sơ. Ngày báo giá mặc định là hôm nay, hiệu lực tự cộng theo loại báo giá — đều sửa được. Ô để trống ở khối người báo giá (cuối trang) sẽ được điền từ hồ sơ của bạn khi lưu." />

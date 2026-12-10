@@ -116,14 +116,22 @@ function AiSection({ ctl, ui, readId, view, context, templateId, templates, disa
     const r = await ctl.filePreview(body());
     if (alive.current) setPv(r.ok ? { phase: 'done', data: r.data } : { phase: 'error', error: r.error });
   };
+  // Câu trả lời về muộn (tới cả phút): nếu trong lúc chờ đã đổi Loại báo giá hoặc trang đã khoá (đang lưu) thì KHÔNG điền — cột riêng
+  // và bảng dòng hàng đã khác lúc gửi. Đọc giá trị hiện tại qua ref vì hàm này giữ giá trị của lần vẽ lúc bấm.
+  const live = React.useRef({ templateId, disabled, onSuggest }); live.current = { templateId, disabled, onSuggest };
   const send = async () => {
     if (!confirm || st.phase === 'sending' || disabled) return;
+    const tpl = templateId;
     setSt({ phase: 'sending' });
     const r = await ctl.fileSuggest(body());
     if (!alive.current) return;
     if (!r.ok) { setSt({ phase: 'error', error: r.error }); return; }
+    if (live.current.templateId !== tpl || live.current.disabled) {
+      setSt({ phase: 'idle', note: 'Loại báo giá đã đổi hoặc báo giá đang được lưu trong lúc AI đọc — chưa điền gì. Bấm "Gửi cho AI" lại nếu cần.' });
+      return;
+    }
     setSt({ phase: 'done', data: r.data });
-    onSuggest(r.data);
+    live.current.onSuggest(r.data);
   };
   const p = pv.phase === 'done' ? pv.data : null;
   const s = st.phase === 'done' ? st.data : null;
@@ -151,7 +159,7 @@ function AiSection({ ctl, ui, readId, view, context, templateId, templates, disa
         <div style={box}>
           <span style={{ font: 'var(--type-sm)' }}>Cột chưa rõ nghĩa — <span style={caption}>chỉ gửi cột được chọn.</span></span>
           {cols.map((c) => { const k = c.blockId + '|' + c.col; return (
-            <label key={k} style={check}><input type="checkbox" checked={extra.has(k)} disabled={disabled} onChange={() => toggle(extra, setExtra, k)} /><span>{'"' + c.header + '"'}{c.where ? <span style={caption}>{' — ' + c.where}</span> : null}</span></label>
+            <label key={k} style={check}><input type="checkbox" checked={extra.has(k)} disabled={disabled} onChange={() => toggle(extra, setExtra, k)} /><span>{'"' + c.header + '"'}{c.sample && c.sample.length ? <span style={caption}>{' ví dụ: ' + c.sample.join(', ')}</span> : null}{c.where ? <span style={caption}>{' — ' + c.where}</span> : null}</span></label>
           ); })}
         </div>
       ) : null}

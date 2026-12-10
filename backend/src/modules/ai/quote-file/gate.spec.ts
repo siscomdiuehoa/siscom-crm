@@ -102,3 +102,59 @@ describe('buildSendPlan', () => {
     expect(buildSendPlan(ex([para('p1', 'Kính gửi')]), sel())).toEqual({ ok: false, code: 'NOTHING_TO_SEND' });
   });
 });
+
+// Sau lượt duyệt cuối (người duyệt độc lập, 10/12/2026): giá viết trần, tên trang tính / tiêu đề cột, số lượng khi không có cột Số lượng.
+describe('buildSendPlan — giá viết trần, tên trang tính, tiêu đề cột, số đối chiếu', () => {
+  const notes = (rows: [string, string][], over: Partial<TableBlock> = {}): TableBlock => ({
+    id: 'n1', type: 'table', source: { sheet: 'Yêu cầu' }, columnCount: 2, headerRows: [1],
+    columns: [{ col: 0, header: 'Tên hàng', cls: 'allowed', role: 'description' }, { col: 1, header: 'Ghi chú', cls: 'allowed', role: 'note' }],
+    rows: [{ n: 1, cells: [cell(0, 'Tên hàng'), cell(1, 'Ghi chú')] }, ...rows.map(([a, b], i) => ({ n: i + 2, cells: [cell(0, a), cell(1, b)] }))],
+    ...over,
+  });
+  const sent = (r: ReturnType<typeof buildSendPlan>): string => {
+    if (!r.ok) throw new Error(r.code);
+    return r.units.map((u) => `${u.section}\n${u.text}`).join('\n');
+  };
+
+  it('ô / đoạn có giá viết không kèm đơn vị tiền bị bỏ; "giá treo", "gia công", "giá tham khảo" (không số) vẫn gửi', () => {
+    const t = notes([
+      ['Ống gió vải D400', 'Đơn giá 350.000'], ['Ống gió vải D300', 'giá chào 1500000'], ['Co 90 độ', '350k/m'],
+      ['Giá treo ống gió 1200', 'Lắp trên trần'], ['Gia công ống 1000x500', 'Giá tham khảo của khách'], ['Cút', 'Tổng 1.250.000.000'],
+    ]);
+    const r = buildSendPlan(ex([para('p1', 'Ngân sách dự kiến: giá trị 2500000'), t]), sel({ texts: ['p1'] }));
+    const all = sent(r);
+    expect(all).not.toMatch(/350\.000|1500000|350k|1\.250\.000\.000|2500000/);
+    expect(all).toContain('Tên hàng=Giá treo ống gió 1200');
+    expect(all).toContain('Tên hàng=Gia công ống 1000x500');
+    expect(all).toContain('Ghi chú=Giá tham khảo của khách');
+    if (!r.ok) throw new Error(r.code);
+    expect(r.counts).toMatchObject({ droppedCells: 4, droppedTexts: 1 });
+  });
+
+  it('tên trang tính có từ cấm / số điện thoại không được gửi; trang tính tên "Nội bộ" giữ lại cả tệp', () => {
+    expect(sent(buildSendPlan(ex([notes([['Ống gió', 'x']], { source: { sheet: 'Giá vốn' } })]), sel()))).not.toMatch(/giá vốn/i);
+    expect(sent(buildSendPlan(ex([notes([['Ống gió', 'x']], { source: { sheet: 'KH 0901234567' } })]), sel()))).not.toContain('0901234567');
+    expect(sent(buildSendPlan(ex([notes([['Ống gió', 'x']], { source: { sheet: 'Giá vốn' } })]), sel()))).toContain('Bảng 1');
+    expect(buildSendPlan(ex([notes([['Ống gió', 'x']], { source: { sheet: 'NỘI BỘ' } })]), sel())).toEqual({ ok: false, code: 'INTERNAL_DOCUMENT' });
+  });
+
+  it('tiêu đề cột chưa rõ được chọn đi qua bộ lọc: che điện thoại, tiêu đề bị chặn thì gọi "Cột N"', () => {
+    const t = notes([['Ống gió', 'x']], {
+      columnCount: 4,
+      columns: [{ col: 0, header: 'Tên hàng', cls: 'allowed', role: 'description' }, { col: 1, header: 'Ghi chú', cls: 'allowed', role: 'note' },
+        { col: 2, header: 'Liên hệ 0901234567', cls: 'unknown' }, { col: 3, header: 'Giá chào 150000', cls: 'unknown' }],
+      rows: [{ n: 1, cells: [] }, { n: 2, cells: [cell(0, 'Ống gió'), cell(2, 'A1'), cell(3, 'B2')] }],
+    });
+    const all = sent(buildSendPlan(ex([t]), sel({ extraColumns: { n1: [2, 3] } })));
+    expect(all).not.toMatch(/0901234567|150000/);
+    expect(all).toContain('Liên hệ [điện thoại]=A1');
+    expect(all).toContain('Cột 4=B2');
+  });
+
+  it('bảng không có cột Số lượng: chỉ số đứng riêng dùng để đối chiếu (không lấy 100 từ "DN100", 300/200 từ "300x200")', () => {
+    const t = notes([['Ống DN100 300x200', '12'], ['Quạt 300 m3/h', 'D500']]);
+    const r = buildSendPlan(ex([para('p1', 'Giao 2 đợt, ống D500'), t]), sel({ texts: ['p1'] }));
+    if (!r.ok) throw new Error(r.code);
+    expect(r.units.map((u) => u.numbers)).toEqual([['2'], ['12'], ['300']]);
+  });
+});

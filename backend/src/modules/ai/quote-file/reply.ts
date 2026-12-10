@@ -1,11 +1,13 @@
 import { hasRestrictedKeyword, isMoneyText, normalizeForMatch } from '../../file-reader';
-import type { SendUnit } from './gate';
+import { priceLike, type SendUnit } from './gate';
 import type { PromptContext } from './prompt';
 
 // Đọc và đối chiếu câu trả lời của AI cho "AI đọc tệp trong trang Tạo báo giá" (Owner "Theo đề xuất" 10/12/2026).
-// Câu trả lời là GỢI Ý, không phải sự thật: mỗi dòng phải trỏ về một dòng nguồn đã gửi, tên hàng phải có trong dòng nguồn, số lượng
-// phải là số có trong dòng nguồn (không thì để trống để người dùng nhập), không nhận số tiền ở bất kỳ ô nào (Đơn giá luôn trống),
-// chữ bị che ([điện thoại]…) không được dùng. Loại báo giá chỉ nhận mã có trong danh sách trang gửi lên.
+// Câu trả lời là GỢI Ý, không phải sự thật: mỗi dòng phải trỏ về một dòng nguồn đã gửi, tên hàng phần lớn phải có trong dòng nguồn,
+// ĐVT / ghi chú / cột riêng phải có trong dòng nguồn (không thì bỏ ô đó và báo), số lượng phải là số có trong dòng nguồn (không thì để
+// trống để người dùng nhập), không nhận số tiền ở bất kỳ ô nào kể cả giá viết trần (Đơn giá luôn trống), chữ bị che ([điện thoại]…)
+// không được dùng. Ô khách / công ty / dự án / địa chỉ phải có trong phần đã gửi; Hạng mục là tên AI tóm tắt nên không đối chiếu.
+// Loại báo giá chỉ nhận mã có trong danh sách trang gửi lên.
 
 export type AiReply = Record<string, unknown>;
 
@@ -33,7 +35,7 @@ export interface SuggestedLine {
   extra: Record<string, string>;
   source: number;
 }
-export type IssueCode = 'NO_SOURCE' | 'NOT_IN_SOURCE' | 'QTY_MISMATCH' | 'MONEY_REMOVED';
+export type IssueCode = 'NO_SOURCE' | 'NOT_IN_SOURCE' | 'FIELD_NOT_IN_SOURCE' | 'QTY_MISMATCH' | 'MONEY_REMOVED';
 export interface Suggestion {
   head: Partial<Record<'clientName' | 'clientCompany' | 'projectName' | 'clientAddress', string>>;
   itemName: string;
@@ -46,7 +48,7 @@ const MAX_LINES = 300;
 const HEAD: [string, keyof Suggestion['head'], number][] = [['khachHang', 'clientName', 200], ['congTy', 'clientCompany', 200], ['duAn', 'projectName', 200], ['diaChi', 'clientAddress', 500]];
 const MASKED = /\[(?:đã bỏ|điện thoại|email|mã khách)\]/u;
 const str = (v: unknown, max: number): string => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
-const bad = (s: string): boolean => isMoneyText(s) || hasRestrictedKeyword(s);
+const bad = (s: string): boolean => isMoneyText(s) || hasRestrictedKeyword(s) || priceLike(s);
 const usable = (s: string): boolean => s !== '' && !MASKED.test(s) && !bad(s);
 
 // "1.200" / "1,5" / "1200" -> số (quy ước Việt: dấu cách nghìn là "." hoặc "," khi đúng 3 chữ số theo sau).
@@ -65,9 +67,19 @@ function toNum(s: string): number {
 }
 const sameQty = (q: string, nums: string[]): boolean => nums.includes(q) || (!Number.isNaN(toNum(q)) && nums.some((n) => toNum(n) === toNum(q)));
 const tokens = (s: string): string[] => normalizeForMatch(s).split(' ').filter((w) => w.length >= 3 || /\d/.test(w));
-function inSource(desc: string, src: string): boolean {
-  const have = new Set(normalizeForMatch(src).split(' '));
-  return tokens(desc).some((w) => have.has(w));
+// Tên hàng / ô đầu trang: phần lớn (≥ 70%) từ có nghĩa phải có trong dòng nguồn — AI được bỏ bớt, đổi thứ tự, không được thêm nhiều.
+const MIN_SHARE = 0.7;
+function inSource(value: string, src: string): boolean {
+  const ws = tokens(value);
+  const n = normalizeForMatch(src);
+  if (!ws.length) { const v = normalizeForMatch(value); return v !== '' && ` ${n} `.includes(` ${v} `); }
+  const have = new Set(n.split(' '));
+  return ws.filter((w) => have.has(w)).length / ws.length >= MIN_SHARE;
+}
+// ĐVT / ghi chú / cột riêng: MỌI từ phải có trong dòng nguồn (cho phép nằm trong một từ dài hơn: "400" trong "D400").
+function traced(value: string, src: string): boolean {
+  const n = normalizeForMatch(src);
+  return normalizeForMatch(value).split(' ').filter(Boolean).every((w) => n.includes(w));
 }
 
 export function mergeReplies(parts: { units: SendUnit[]; reply: AiReply }[], ctx: PromptContext): Suggestion {
@@ -75,9 +87,10 @@ export function mergeReplies(parts: { units: SendUnit[]; reply: AiReply }[], ctx
   const columns = new Set(ctx.columns.map((c) => c.key));
   const templates = new Set(ctx.templates.map((t) => t.id));
   for (const { units, reply } of parts) {
+    const sent = units.map((u) => u.text).join('\n');
     for (const [from, to, max] of HEAD) {
       const v = str(reply[from], max);
-      if (out.head[to] === undefined && usable(v)) out.head[to] = v;
+      if (out.head[to] === undefined && usable(v) && inSource(v, sent)) out.head[to] = v;
     }
     const item = str(reply.hangMuc, 120);
     if (!out.itemName && usable(item)) out.itemName = item;
@@ -101,10 +114,12 @@ export function mergeReplies(parts: { units: SendUnit[]; reply: AiReply }[], ctx
         continue;
       }
       let money = false;
+      let untraced = false;
       const clean = (v: unknown, max: number): string => {
         const s = str(v, max);
         if (!s || MASKED.test(s)) return '';
         if (bad(s)) { money = true; return ''; }
+        if (!traced(s, u.text)) { untraced = true; return ''; }
         return s;
       };
       const unit = clean(d.dvt, 20);
@@ -123,6 +138,7 @@ export function mergeReplies(parts: { units: SendUnit[]; reply: AiReply }[], ctx
       out.lines.push({ kind: 'ITEM', description, unit, quantity, note, extra, source });
       if (mismatch) out.issues.push({ source, code: 'QTY_MISMATCH' });
       if (money) out.issues.push({ source, code: 'MONEY_REMOVED' });
+      if (untraced) out.issues.push({ source, code: 'FIELD_NOT_IN_SOURCE' });
     }
   }
   return out;

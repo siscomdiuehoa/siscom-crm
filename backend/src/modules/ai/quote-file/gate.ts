@@ -92,20 +92,52 @@ export type PlanError = 'NOT_CONFIRMED' | 'INTERNAL_DOCUMENT' | 'LOCKED_COLUMN' 
 export type SendPlan = { ok: true; units: SendUnit[]; counts: PlanCounts } | { ok: false; code: PlanError };
 
 const NUM = /\d+(?:[.,]\d+)*/g;
+// Số "đứng riêng" (không dính chữ / số khác): "DN100", "300x200", "m3/h" không cho số để đối chiếu số lượng.
+const LONE_NUM = /(?<![\p{L}\p{N}])\d+(?:[.,]\d+)*(?![\p{L}\p{N}])/gu;
 const numbersIn = (t: string): string[] => t.match(NUM) ?? [];
-// Ô / đoạn KHÔNG được gửi: có tiền, từ khoá cấm của bộ đọc, hoặc bộ chặn đầu vào AI (đã che dữ liệu khách) vẫn xếp loại cấm.
-function blocked(text: string, c?: Cell): boolean {
+const loneNumbersIn = (t: string): string[] => t.match(LONE_NUM) ?? [];
+
+// Giá viết trần (không đơn vị tiền — isMoneyText không bắt): "Đơn giá 350.000", "giá chào 1500000", "350k", "1.250.000.000".
+// Từ chỉ giá + số từ 4 chữ số, hoặc số có từ hai nhóm nghìn, hoặc số kèm "k / nghìn / ngàn". Các cụm "giá treo", "giá đỡ", "gia công",
+// "bê tông", "tiến độ"… không phải giá. Bộ quét chỉ để LOẠI (thà bỏ nhầm một ô còn hơn gửi giá đi). reply.ts dùng lại.
+const PRICE_WORD = / (?:don gia|gia|thanh tien|tong tien|tong cong|so tien|tien|chi phi|ngan sach|bao gia|price|amount|total|budget) /;
+const NOT_PRICE = / (?:gia cong|gia treo|gia do|gia de|gia ke|gia dinh|tham gia|tien do|thuan tien|tien ich|tien hanh|phuong tien|be tong)(?= )/g;
+const BIG_NUMBER = /\d{4,}|\d{1,3}(?:[.,]\d{3})+(?!\d)/;
+const MILLIONS = /\d{1,3}(?:[.,]\d{3}){2,}(?!\d)/;
+const THOUSANDS = /\d\s*(?:k|nghìn|ngàn|nghin|ngan)(?![\p{L}\p{N}])/iu;
+export function priceLike(text: string): boolean {
+  if (MILLIONS.test(text) || THOUSANDS.test(text)) return true;
+  const n = ` ${normalizeForMatch(text)} `.replace(NOT_PRICE, ' ');
+  return PRICE_WORD.test(n) && BIG_NUMBER.test(text);
+}
+
+// Ô / đoạn KHÔNG được gửi: có tiền (kể cả giá viết trần), từ khoá cấm của bộ đọc, hoặc bộ chặn đầu vào AI (đã che dữ liệu khách)
+// vẫn xếp loại cấm. Giá viết trần xét trên chữ ĐÃ che để số điện thoại có dấu chấm không bị coi là tiền.
+export function blocked(text: string, c?: Cell): boolean {
   if (c && (c.currency || c.flags?.includes('MONEY_TEXT'))) return true;
-  return isMoneyText(text) || hasRestrictedKeyword(text) || classifyText(maskCustomerData(text)).length > 0;
+  const masked = maskCustomerData(text);
+  return isMoneyText(text) || hasRestrictedKeyword(text) || priceLike(masked) || classifyText(masked).length > 0;
 }
+const hasInternalSign = (t: string): boolean => {
+  const n = ` ${normalizeForMatch(t)} `;
+  return INTERNAL_DOCUMENT_SIGNS.some((s) => n.includes(` ${s} `));
+};
+// Chữ hiển thị + tên các trang tính không ẩn (trang tính tên "Nội bộ" cũng là dấu hiệu tài liệu nội bộ).
 function isInternal(ex: Extract): boolean {
-  return visibleTexts(ex).some((t) => {
-    const n = ` ${normalizeForMatch(t)} `;
-    return INTERNAL_DOCUMENT_SIGNS.some((s) => n.includes(` ${s} `));
-  });
+  if (visibleTexts(ex).some(hasInternalSign)) return true;
+  return ex.blocks.some((b) => b.type === 'table' && !b.hidden && !!b.source.sheet && hasInternalSign(b.source.sheet));
 }
-const sectionName = (b: { source: { sheet?: string; page?: number } }): string =>
-  b.source.sheet ? `Bảng "${b.source.sheet}"` : b.source.page ? `Bảng trang ${b.source.page}` : 'Bảng';
+// Tên trang tính / tiêu đề cột cũng rời máy chủ nên đi qua cùng bộ lọc: bị chặn thì thay bằng tên chung, còn lại thì che dữ liệu khách.
+const sectionName = (b: TableBlock, k: number): string => {
+  const sheet = (b.source.sheet ?? '').trim();
+  if (sheet) return blocked(sheet) ? `Bảng ${k}` : `Bảng "${maskCustomerData(sheet)}"`;
+  return b.source.page ? `Bảng trang ${b.source.page}` : `Bảng ${k}`;
+};
+const columnName = (ci: TableBlock['columns'][number]): string => {
+  const h = (ci.header ?? '').trim();
+  if (h && !blocked(h)) return maskCustomerData(h);
+  return !h && ci.letter ? ci.letter : `Cột ${ci.col + 1}`;
+};
 
 export function buildSendPlan(ex: Extract, sel: Selection): SendPlan {
   if (!sel.confirmRfq) return { ok: false, code: 'NOT_CONFIRMED' };
@@ -133,16 +165,17 @@ export function buildSendPlan(ex: Extract, sel: Selection): SendPlan {
     if (blocked(text)) { counts.droppedTexts++; return; }
     const masked = maskCustomerData(text.trim());
     counts.texts++;
-    push({ ref, kind: 'text', section, text: masked, numbers: numbersIn(masked) });
+    push({ ref, kind: 'text', section, text: masked, numbers: loneNumbersIn(masked) });
   };
 
+  let tableNo = 0;
   for (const b of ex.blocks) {
     if (b.type !== 'table') {
       addText(b.id, b.source.page ? `Trang ${b.source.page}` : 'Đoạn văn', b.text);
       continue;
     }
     if (b.hidden) continue;
-    const section = sectionName(b);
+    const section = sectionName(b, ++tableNo);
     const top = firstHeader(b);
     const extra = new Set(sel.extraColumns[b.id] ?? []);
     const send = b.columns.filter((c) => !c.hidden && (c.cls === 'allowed' || (c.cls === 'unknown' && extra.has(c.col))));
@@ -164,12 +197,13 @@ export function buildSendPlan(ex: Extract, sel: Selection): SendPlan {
         const c = r.cells.find((x) => x.col === ci.col && !x.flags?.includes('MERGED_FROM_HIDDEN'));
         const t = c ? c.text.trim() : '';
         if (!t) continue;
-        const name = ci.header || ci.letter || String(ci.col + 1);
+        const name = columnName(ci);
         if (blocked(t, c)) { counts.droppedCells++; parts.push(`${name}=${DROPPED}`); continue; }
         const m = maskCustomerData(t);
         parts.push(`${name}=${m}`);
         kept++;
-        if (!qtyCols.size || qtyCols.has(ci.col)) nums.push(...numbersIn(m));
+        // Có cột Số lượng: chỉ lấy số ở cột đó. Không có: chỉ số đứng riêng trong các ô đã gửi.
+        if (qtyCols.size) { if (qtyCols.has(ci.col)) nums.push(...numbersIn(m)); } else nums.push(...loneNumbersIn(m));
       }
       if (!kept) continue;
       counts.rows++;

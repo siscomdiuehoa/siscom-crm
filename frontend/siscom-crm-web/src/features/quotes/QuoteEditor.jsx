@@ -3,7 +3,7 @@ import { Button, IconButton, Input, Select } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { addDays } from './quoteQuickCreate.js';
-import { applyAiFill } from './quoteAiFill.js';
+import { applyAiFill, undoAiFill } from './quoteAiFill.js';
 import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liveRate, vnDec, editQty } from './quotePricing.js';
 import { insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
@@ -23,7 +23,7 @@ const HEAD_KEYS = ['clientName', 'clientContact', 'clientCompany', 'clientPhone'
 // clientTop / linesTop (tuỳ chọn): nội dung trang "Tạo báo giá" chèn vào đầu khối "Khách hàng" (ô tìm khách) và đầu khối dòng hàng (loại báo giá, hạng mục).
 // submit (tuỳ chọn): trang "Tạo báo giá" (mục 27) tự lo việc lưu — biểu mẫu chưa gắn với báo giá nào trên máy chủ (q = null).
 // aiFill / aiUndo / onAiFilled (tuỳ chọn, trang "Tạo báo giá" — AI đọc tệp, Owner chốt 10/12/2026): xem hiệu ứng ngay dưới `prefill`.
-export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = false, saveDisabled = false, saveLabel = 'Lưu nháp', autoFillNote = null, prefill = null, clientTop = null, linesTop = null, quoterNote = null, notesNote = null, minRows = 0, onHead = null, locked = false, aiFill = null, aiUndo = 0, onAiFilled = null }) {
+export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = false, saveDisabled = false, saveLabel = 'Lưu nháp', autoFillNote = null, prefill = null, clientTop = null, linesTop = null, quoterNote = null, notesNote = null, minRows = 0, onHead = null, locked = false, aiFill = null, aiUndo = 0, onAiFilled = null, onAiUndone = null }) {
   const ctl = ui.customerApi.quotes;
   const s = useCustomerApiState(ctl);
   // locked (BIZ-02 PR B, trang "Tạo báo giá"): lần lưu đang gửi / chưa rõ / chưa xác minh => khoá MỌI ô và nút lưu (B2), nhưng nút lưu không quay "đang lưu".
@@ -74,9 +74,12 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     const b = aiBefore.current; if (!b) return;
     const n = fromVersion(v); if (submit) for (const k of HEAD_KEYS) n[k] = b[k]; seedLines(n); aiBefore.current = n;
   }, [v]);
+  // Hoàn tác: chỉ gỡ phần điền từ tệp (undoAiFill) — giữ mọi thứ người dùng gõ sau đó; báo trang các ô đầu trang đã gỡ.
   React.useEffect(() => {
     if (!aiUndo || !aiBefore.current) return;
-    setF(aiBefore.current); aiBefore.current = null; setAiKeys([]); setErrs({}); setSavedAt(null);
+    const b = aiBefore.current; const keys = aiKeys;
+    setF((x) => undoAiFill(x, b, keys)); aiBefore.current = null; setAiKeys([]); setErrs({}); setSavedAt(null);
+    if (onAiUndone) onAiUndone(keys);
   }, [aiUndo]);
   const aiMark = (k) => (aiKeys.includes(k) ? { className: 'sg-control--ai', hint: 'Điền từ tệp của khách — kiểm lại' } : {});
   const cols =Array.isArray(v.columns) ? v.columns : [];

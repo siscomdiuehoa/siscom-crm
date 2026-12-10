@@ -1,5 +1,6 @@
+import { hasRestrictedKeyword, isMoneyText } from '../../file-reader';
 import { classifyText, maskCustomerData } from '../guard/rules';
-import type { SendUnit } from './gate';
+import { priceLike, type SendUnit } from './gate';
 
 // Soạn tin gửi AI cho "AI đọc tệp trong trang Tạo báo giá" (Owner "Theo đề xuất" 10/12/2026). Chỉ nhận các đơn vị ĐÃ qua cổng
 // kiểm (gate.ts). Mỗi tin là một lượt hỏi riêng (cuộc trò chuyện mới) nên phải tự đủ lời dẫn; tin không vượt giới hạn câu hỏi
@@ -9,6 +10,10 @@ export const MAX_MESSAGE_CHARS = 7_800;
 export const MAX_ROWS_PER_MESSAGE = 25;
 export const MAX_MESSAGES = 6;
 const MAX_UNIT_CHARS = 1_500;
+const MAX_SECTION_CHARS = 120;
+// Tổng độ dài danh sách loại báo giá / cột riêng (cấu hình CRM thật nhỏ hơn nhiều): giữ lời dẫn ngắn để luôn còn chỗ cho nội dung tệp.
+const MAX_TEMPLATES_CHARS = 2_000;
+const MAX_COLUMNS_CHARS = 1_000;
 
 export interface PromptContext {
   templates: { id: string; name: string }[];
@@ -18,8 +23,12 @@ export interface PromptContext {
 
 const TEMPLATE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const COLUMN_KEY = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
-const okLabel = (v: unknown, max: number): v is string =>
-  typeof v === 'string' && v.trim() !== '' && v.length <= max && classifyText(maskCustomerData(v)).length === 0;
+// Nhãn từ trình duyệt đi thẳng vào lời dẫn: một dòng, không ngoặc vuông (không giả được dòng nguồn "[n]"), không tiền / từ cấm.
+// Sai DẠNG (không phải chuỗi, quá dài) => từ chối cả yêu cầu; nội dung không đạt => chỉ bỏ nhãn đó (AI không gợi ý / không điền mục ấy).
+const CONTROL_OR_BRACKET = /[\u0000-\u001f\u007f[\]]/;
+const shaped = (v: unknown, max: number): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= max;
+const safeLabel = (v: string): boolean =>
+  !CONTROL_OR_BRACKET.test(v) && !isMoneyText(v) && !hasRestrictedKeyword(v) && !priceLike(v) && classifyText(maskCustomerData(v)).length === 0;
 
 // Loại báo giá + cột riêng của loại đang chọn, do trang gửi lên (là cấu hình CRM, không phải dữ liệu khách). Sai dạng => null.
 export function parseContext(body: unknown): PromptContext | null {
@@ -30,14 +39,18 @@ export function parseContext(body: unknown): PromptContext | null {
   if (!Array.isArray(tpl) || tpl.length > 30 || !Array.isArray(cols) || cols.length > 20) return null;
   const templates: PromptContext['templates'] = [];
   for (const t of tpl) {
-    if (!t || typeof t !== 'object' || !TEMPLATE_ID.test(String((t as { id?: unknown }).id)) || !okLabel((t as { name?: unknown }).name, 120)) return null;
-    templates.push({ id: String((t as { id: string }).id), name: (t as { name: string }).name.trim() });
+    const name = t && typeof t === 'object' ? (t as { name?: unknown }).name : undefined;
+    if (!t || typeof t !== 'object' || !TEMPLATE_ID.test(String((t as { id?: unknown }).id)) || !shaped(name, 120)) return null;
+    if (safeLabel(name)) templates.push({ id: String((t as { id: string }).id), name: name.trim() });
   }
   const columns: PromptContext['columns'] = [];
   for (const c of cols) {
-    if (!c || typeof c !== 'object' || !COLUMN_KEY.test(String((c as { key?: unknown }).key)) || !okLabel((c as { label?: unknown }).label, 60)) return null;
-    columns.push({ key: String((c as { key: string }).key), label: (c as { label: string }).label.trim() });
+    const label = c && typeof c === 'object' ? (c as { label?: unknown }).label : undefined;
+    if (!c || typeof c !== 'object' || !COLUMN_KEY.test(String((c as { key?: unknown }).key)) || !shaped(label, 60)) return null;
+    if (safeLabel(label)) columns.push({ key: String((c as { key: string }).key), label: label.trim() });
   }
+  if (templates.reduce((n, t) => n + t.id.length + t.name.length + 4, 0) > MAX_TEMPLATES_CHARS) return null;
+  if (columns.reduce((n, c) => n + c.key.length + c.label.length + 4, 0) > MAX_COLUMNS_CHARS) return null;
   const id = b.templateId;
   if (id !== undefined && id !== null && !(typeof id === 'string' && TEMPLATE_ID.test(id))) return null;
   return { templates, templateId: typeof id === 'string' ? id : null, columns };
@@ -69,33 +82,33 @@ export interface PromptMessage {
 }
 
 const line = (u: SendUnit): string => `[${u.no}] ${u.text.length > MAX_UNIT_CHARS ? u.text.slice(0, MAX_UNIT_CHARS) + '…' : u.text}`;
+const sectionLine = (s: string): string => (s.length > MAX_SECTION_CHARS ? s.slice(0, MAX_SECTION_CHARS) + '…' : s);
 
 // Chia đơn vị thành các tin: đoạn chữ (thông tin đầu trang) luôn ở tin đầu; mỗi tin tối đa 25 hàng và không quá giới hạn ký tự.
-// Quá 6 tin thì cắt phần còn lại và báo truncated (C.2.5: cắt kèm cảnh báo).
+// Độ dài tính ĐÚNG chữ sẽ gửi (lời dẫn + dòng tên bảng + dòng nguồn) nên không bao giờ phải cắt tin: đơn vị nào đã nằm trong tin thì
+// AI nhìn thấy đủ. Quá 6 tin thì cắt phần còn lại và báo truncated (C.2.5: cắt kèm cảnh báo).
 export function buildPrompts(units: SendUnit[], ctx: PromptContext): { messages: PromptMessage[]; truncated: boolean } {
-  const head = intro(ctx, 99, 99).length + 64;
-  const groups: SendUnit[][] = [];
-  let cur: SendUnit[] = [];
+  // Số phần (i/n) luôn một chữ số vì MAX_MESSAGES < 10 => độ dài lời dẫn như nhau ở mọi tin.
+  const head = intro(ctx, 1, 1).length + 1;
+  const groups: { units: SendUnit[]; body: string[] }[] = [];
+  let cur: { units: SendUnit[]; body: string[] } = { units: [], body: [] };
   let size = head;
   let rows = 0;
+  let section = '';
   const ordered = [...units.filter((u) => u.kind === 'text'), ...units.filter((u) => u.kind === 'row')];
   for (const u of ordered) {
-    const len = line(u).length + 1;
-    const full = cur.length > 0 && (size + len > MAX_MESSAGE_CHARS || (u.kind === 'row' && rows >= MAX_ROWS_PER_MESSAGE));
-    if (full) { groups.push(cur); cur = []; size = head; rows = 0; }
-    cur.push(u); size += len; if (u.kind === 'row') rows++;
+    const l = line(u);
+    const sec = sectionLine(u.section);
+    const add = (sec !== section ? sec.length + 1 : 0) + l.length + 1;
+    const full = cur.units.length > 0 && (size + add > MAX_MESSAGE_CHARS || (u.kind === 'row' && rows >= MAX_ROWS_PER_MESSAGE));
+    if (full) { groups.push(cur); cur = { units: [], body: [] }; size = head; rows = 0; section = ''; }
+    if (sec !== section) { section = sec; cur.body.push(sec); size += sec.length + 1; }
+    cur.units.push(u); cur.body.push(l); size += l.length + 1;
+    if (u.kind === 'row') rows++;
   }
-  if (cur.length) groups.push(cur);
+  if (cur.units.length) groups.push(cur);
   const truncated = groups.length > MAX_MESSAGES;
   const kept = groups.slice(0, MAX_MESSAGES);
-  const messages = kept.map((g, i) => {
-    let section = '';
-    const body: string[] = [];
-    for (const u of g) {
-      if (u.section !== section) { section = u.section; body.push(section); }
-      body.push(line(u));
-    }
-    return { text: `${intro(ctx, i + 1, kept.length)}\n${body.join('\n')}`.slice(0, MAX_MESSAGE_CHARS), units: g };
-  });
+  const messages = kept.map((g, i) => ({ text: `${intro(ctx, i + 1, kept.length)}\n${g.body.join('\n')}`, units: g.units }));
   return { messages, truncated };
 }

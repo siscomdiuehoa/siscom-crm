@@ -60,6 +60,17 @@ export function applyAiFill(form, fill) {
   return { form: n, keys, lineCount };
 }
 
+// Hoàn tác (sau lượt duyệt cuối 10/12/2026): CHỈ gỡ phần điền từ tệp — ô đầu trang trong `keys` (ô người dùng đã sửa tay không còn
+// trong danh sách) trở về giá trị trước lần điền đầu (`before`), các dòng mang dấu AI bị bỏ rồi chèn lại hàng trống cho đủ số hàng.
+// Mọi thứ khác người dùng gõ sau đó (ngày, ghi chú, dòng gõ tay…) được giữ. Trả bản mới, không sửa bản gốc.
+export function undoAiFill(form, before, keys) {
+  const n = { ...form };
+  for (const k of keys || []) if (AI_HEAD_KEYS.includes(k)) n[k] = before && before[k] != null ? before[k] : '';
+  const lines = form.lines || [];
+  if (lines.some((l) => l && l.ai)) n.lines = padLines(lines.filter((l) => !(l && l.ai)), lines.length);
+  return n;
+}
+
 const KIND = { xlsx: 'Excel', docx: 'Word', pdf: 'PDF' };
 const sum = (a) => a.reduce((s, x) => s + x, 0);
 export function fileSummary(view) {
@@ -145,11 +156,24 @@ export function textChoicesFromView(view) {
   return out;
 }
 // Cột "chưa rõ" (không ẩn, ở bảng không ẩn): chỉ gửi khi người dùng chọn. Cột giá / nhạy cảm / ẩn không có trong danh sách.
+// Kèm tối đa 3 giá trị mẫu (hàng không ẩn, dưới dòng tiêu đề) để người dùng biết cột chứa gì — chỉ hiện trên máy, không gửi.
 export function unknownColumnsFromView(view) {
   const out = [];
   for (const b of (view && view.blocks) || []) {
     if (b.type !== 'table' || b.hidden) continue;
-    for (const c of b.columns || []) if (c.cls === 'unknown' && !c.hidden) out.push({ blockId: b.id, col: c.col, header: c.header || c.letter || String(c.col + 1), where: whereOf(b) });
+    const below = Array.isArray(b.headerRows) && b.headerRows.length ? Math.max(...b.headerRows) : 0;
+    for (const c of b.columns || []) {
+      if (c.cls !== 'unknown' || c.hidden) continue;
+      const sample = [];
+      for (const r of b.rows || []) {
+        if (sample.length >= 3) break;
+        if (r.hidden || r.n <= below) continue;
+        const cell = (r.cells || []).find((x) => x.col === c.col);
+        const t = cell ? String(cell.text || '').trim() : '';
+        if (t) sample.push(t.length > 30 ? t.slice(0, 30) + '…' : t);
+      }
+      out.push({ blockId: b.id, col: c.col, header: String(c.header || '').trim() || 'Cột ' + (c.col + 1), where: whereOf(b), sample });
+    }
   }
   return out;
 }
@@ -157,6 +181,7 @@ const ISSUE = {
   QTY_MISMATCH: (n) => 'Dòng nguồn [' + n + ']: số lượng AI đọc không khớp với tệp — để trống, cần nhập tay.',
   NO_SOURCE: (n) => 'AI đưa ra dòng không có trong tệp (nguồn [' + n + ']) — đã bỏ.',
   NOT_IN_SOURCE: (n) => 'AI đưa ra dòng không có trong tệp (nguồn [' + n + ']) — đã bỏ.',
+  FIELD_NOT_IN_SOURCE: (n) => 'Dòng nguồn [' + n + ']: AI thêm chữ không có trong tệp — đã bỏ phần đó.',
   MONEY_REMOVED: (n) => 'Dòng nguồn [' + n + ']: có số tiền — đã bỏ phần đó (Đơn giá luôn để trống).',
 };
 export function issueTexts(issues) {
