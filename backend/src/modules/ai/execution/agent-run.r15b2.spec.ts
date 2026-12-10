@@ -460,3 +460,46 @@ describe('canViewStored — quyền xem tin đã lưu (PR290-R1-SEC-02, SEC-03)'
     expect(await canViewStored(actor, { dataClasses: ['CUSTOMER_DATA'], sourceRefs: [custA] }, w, odd)).toBe(false);
   });
 });
+
+// T1 (kế hoạch AI theo tab bản 2, Owner chốt Q4 ngày 10/12/2026): gõ tự do tới AI thật CHỈ trên bản thử. Ở tầng bộ chạy: câu
+// ngoài bộ đã duyệt đi được tới nhà cung cấp bên ngoài khi bộ câu có freeTextClass; mọi chốt chặn khác vẫn áp.
+describe('T1 — gõ tự do trên bản thử (freeTextClass) ở tầng bộ chạy', () => {
+  const FREE_Q = 'Điều hòa 2HP dùng cho phòng bao nhiêu mét vuông?';
+  const free = (): ApprovedExternal => ({ prompts: [], systemPrompts: [{ text: agentVersion().systemPrompt, dataClass: 'INTERNAL_KNOWLEDGE' }], freeTextClass: 'INTERNAL_KNOWLEDGE' });
+  const extV = (): AgentVersion => agentVersion({ model: modelRef({ providerKey: 'ext' }) });
+
+  it('câu tự do: gửi được, tin hỏi và tin trả lời mang lớp INTERNAL_KNOWLEDGE; lượt sau gửi kèm lịch sử', async () => {
+    const s = setup({ approved: free() });
+    s.useVersion(extV());
+    expect(await s.ask(FREE_Q)).toMatchObject({ status: 'SUCCEEDED', dataClasses: ['INTERNAL_KNOWLEDGE'] });
+    expect(s.w.messages.map((m) => m.dataClasses)).toEqual([['INTERNAL_KNOWLEDGE'], ['INTERNAL_KNOWLEDGE']]);
+    expect((await s.ask('Còn máy 3HP thì sao?')).status).toBe('SUCCEEDED');
+    expect(s.ext.requests).toHaveLength(2);
+    expect(texts(sentHistory(s.ext, 1))).toEqual([FREE_Q, 'xong']);
+  });
+
+  it('câu hỏi giá đầu vào: InputGuard thật từ chối INPUT_RESTRICTED, không gọi nhà cung cấp, không ghi gì', async () => {
+    const s = setup({ approved: free() });
+    s.useVersion(extV());
+    const deps: AgentRunDeps = { ...s.deps, inputGuard: new RuleInputGuard() };
+    const r = await runAgentTurn(deps, { actor: s.actor, agentCode: 'sales', conversationId: s.conv.id, text: 'Đơn giá đầu vào của ống gió vải là bao nhiêu?', requestId: 'req-t1' });
+    expect(r).toEqual({ status: 'REJECTED', reason: 'INPUT_RESTRICTED' });
+    expect(s.ext.requests).toHaveLength(0);
+    expect(s.w.messages).toHaveLength(0);
+  });
+
+  it('câu tự do có dữ liệu khách hàng: vẫn từ chối INPUT_NOT_ALLOWED_FOR_PROVIDER', async () => {
+    const s = setup({ approved: free() });
+    s.useVersion(extV());
+    s.w.classifyInput = () => ({ dataClasses: ['CUSTOMER_DATA'] });
+    expect(await s.ask(FREE_Q)).toEqual({ status: 'REJECTED', reason: 'INPUT_NOT_ALLOWED_FOR_PROVIDER' });
+    expect(s.ext.requests).toHaveLength(0);
+  });
+
+  it('lời dẫn của phiên bản Agent không nằm trong bộ: vẫn từ chối EGRESS_SYSTEM_PROMPT', async () => {
+    const s = setup({ approved: free() });
+    s.useVersion(agentVersion({ model: modelRef({ providerKey: 'ext' }), systemPrompt: 'Lời dẫn khác chưa duyệt' }));
+    expect(await s.ask(FREE_Q)).toEqual({ status: 'REJECTED', reason: 'EGRESS_SYSTEM_PROMPT' });
+    expect(s.ext.requests).toHaveLength(0);
+  });
+});
