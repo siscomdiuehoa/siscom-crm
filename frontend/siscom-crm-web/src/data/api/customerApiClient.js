@@ -138,10 +138,10 @@ export function createCustomerApi(config, fetchImpl, options) {
     },
     // BIZ-02 PR B: lưu MỘT lần (khách mới? + cơ hội mới? + báo giá + nội dung) — docs/QUOTES_DESIGN.md mục 34. Trả { data, replayed }.
     async quoteQuick(body) { return await call('POST', '/quotes/quick', body, { envelope: true }); },
-    // Đọc tệp của khách trong trang "Tạo báo giá": MỘT cổng cho đúng ba đường /quote-file/status | read | suggest.
+    // Đọc tệp của khách trong trang "Tạo báo giá": MỘT cổng cho đúng bốn đường /quote-file/status | read | preview | suggest.
     async quoteFile(method, path, body, opts) {
       const p = String(path);
-      if (!/^\/quote-file\/(status|read|suggest)$/.test(p)) throw new Error('Đường dẫn API đọc tệp không hợp lệ.');
+      if (!/^\/quote-file\/(status|read|preview|suggest)$/.test(p)) throw new Error('Đường dẫn API đọc tệp không hợp lệ.');
       return await call(method, p, body, opts && opts.form ? { form: true } : undefined);
     },
     qs,

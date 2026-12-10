@@ -1,7 +1,7 @@
 import React from 'react';
 import { Button, FileItem, FileUpload, Icon } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
-import { checkPickedFile, fileSummary, headFromContacts, warningTexts } from './quoteAiFill.js';
+import { aiContext, checkPickedFile, fileSummary, headFromContacts, issueTexts, textChoicesFromView, unknownColumnsFromView, warningTexts } from './quoteAiFill.js';
 
 // Khung "AI đọc tệp yêu cầu" ở đầu trang "Tạo báo giá" (Owner chốt "Theo đề xuất" 10/12/2026; chỉ bản thử).
 // Phần 1: nhân viên chọn tệp Excel / Word / PDF có chữ của khách → máy chủ CRM đọc trong tiến trình cô lập (tệp gốc không được lưu)
@@ -84,7 +84,113 @@ function ReadFileView({ view }) {
   );
 }
 
-export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result = null }) {
+// Phần 2: chọn phần gửi AI theo cổng kiểm Phần C (máy chủ kiểm lại mọi lựa chọn), xem trước đúng nội dung sẽ gửi, gửi cho Agent bán hàng.
+// Mặc định KHÔNG chọn đoạn chữ nào, KHÔNG chọn cột "chưa rõ" nào; phải xác nhận đây là tệp yêu cầu báo giá mới gửi được.
+const box = { display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border-subtle)', background: 'var(--surface-sunken)' };
+const check = { display: 'flex', gap: 8, alignItems: 'flex-start', font: 'var(--type-sm)', cursor: 'pointer' };
+function AiSection({ ctl, ui, readId, view, context, templateId, templates, disabled, onSuggest, onTemplate }) {
+  const choices = React.useMemo(() => textChoicesFromView(view), [view]);
+  const cols = React.useMemo(() => unknownColumnsFromView(view), [view]);
+  const [confirm, setConfirm] = React.useState(false);
+  const [texts, setTexts] = React.useState(() => new Set());
+  const [extra, setExtra] = React.useState(() => new Set());
+  const [pv, setPv] = React.useState({ phase: 'idle' });
+  const [st, setSt] = React.useState({ phase: 'idle' });
+  const alive = React.useRef(true);
+  React.useEffect(() => () => { alive.current = false; }, []);
+  const lastTpl = React.useRef(templateId);
+  React.useEffect(() => {
+    if (lastTpl.current === templateId) return;
+    lastTpl.current = templateId;
+    setPv({ phase: 'idle' });
+    setSt((s) => (s.phase === 'done' ? { phase: 'idle', note: 'Đã đổi Loại báo giá — bấm "Gửi cho AI" để AI điền lại dòng hàng theo cột của loại mới.' } : s));
+  }, [templateId]);
+  const body = () => {
+    const ec = {};
+    for (const k of extra) { const [b, c] = k.split('|'); (ec[b] = ec[b] || []).push(Number(c)); }
+    return { readId, selection: { confirmRfq: confirm, extraColumns: ec, texts: Array.from(texts) }, context };
+  };
+  const toggle = (set, setter, k) => { const n = new Set(set); if (n.has(k)) n.delete(k); else n.add(k); setter(n); setPv({ phase: 'idle' }); };
+  const preview = async () => {
+    setPv({ phase: 'loading' });
+    const r = await ctl.filePreview(body());
+    if (alive.current) setPv(r.ok ? { phase: 'done', data: r.data } : { phase: 'error', error: r.error });
+  };
+  const send = async () => {
+    if (!confirm || st.phase === 'sending' || disabled) return;
+    setSt({ phase: 'sending' });
+    const r = await ctl.fileSuggest(body());
+    if (!alive.current) return;
+    if (!r.ok) { setSt({ phase: 'error', error: r.error }); return; }
+    setSt({ phase: 'done', data: r.data });
+    onSuggest(r.data);
+  };
+  const p = pv.phase === 'done' ? pv.data : null;
+  const s = st.phase === 'done' ? st.data : null;
+  const suggested = s && s.templateId && s.templateId !== templateId ? (templates || []).find((t) => t.id === s.templateId) : null;
+  const issues = s ? issueTexts(s.issues) : [];
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 12, borderTop: '1px solid var(--border-subtle)' }}>
+      <div style={{ font: 'var(--type-sm)', fontWeight: 600 }}>Gửi cho AI điền các ô còn lại <span style={{ ...caption, fontWeight: 400 }}>— Khách hàng, Công ty, Dự án, Địa chỉ, Hạng mục và các dòng hàng. Đơn giá luôn để trống.</span></div>
+      <label style={check}><input type="checkbox" checked={confirm} disabled={disabled} onChange={(e) => setConfirm(e.target.checked)} /><span><b>Đây là tệp yêu cầu báo giá của khách</b> (không phải tài liệu nội bộ của công ty).</span></label>
+      {choices.length ? (
+        <div style={box}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ font: 'var(--type-sm)', flex: 1, minWidth: 200 }}>Đoạn chữ gửi kèm — thường là tên công ty, dự án, địa chỉ. <span style={caption}>Chỉ gửi đoạn được chọn.</span></span>
+            <Button size="sm" variant="ghost" disabled={disabled} onClick={() => { setTexts(new Set(choices.map((c) => c.id))); setPv({ phase: 'idle' }); }}>Chọn hết</Button>
+            <Button size="sm" variant="ghost" disabled={disabled || !texts.size} onClick={() => { setTexts(new Set()); setPv({ phase: 'idle' }); }}>Bỏ chọn</Button>
+          </div>
+          <div style={{ maxHeight: 180, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {choices.map((c) => (
+              <label key={c.id} style={check}><input type="checkbox" checked={texts.has(c.id)} disabled={disabled} onChange={() => toggle(texts, setTexts, c.id)} /><span style={{ minWidth: 0 }}>{c.text}{c.where ? <span style={caption}>{' — ' + c.where}</span> : null}</span></label>
+            ))}
+          </div>
+        </div>
+      ) : null}
+      {cols.length ? (
+        <div style={box}>
+          <span style={{ font: 'var(--type-sm)' }}>Cột chưa rõ nghĩa — <span style={caption}>chỉ gửi cột được chọn.</span></span>
+          {cols.map((c) => { const k = c.blockId + '|' + c.col; return (
+            <label key={k} style={check}><input type="checkbox" checked={extra.has(k)} disabled={disabled} onChange={() => toggle(extra, setExtra, k)} /><span>{'"' + c.header + '"'}{c.where ? <span style={caption}>{' — ' + c.where}</span> : null}</span></label>
+          ); })}
+        </div>
+      ) : null}
+      <div style={caption}>Không bao giờ gửi: cột giá, cột / hàng / trang tính ẩn, ô có số tiền hoặc từ như "giá vốn", "lợi nhuận", và tên tệp. Điện thoại, email được che. Tệp có chữ "nội bộ" bị giữ lại cả tệp.</div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <Button size="sm" variant="secondary" icon="eye" disabled={disabled || pv.phase === 'loading'} onClick={preview}>{pv.phase === 'loading' ? 'Đang dựng…' : 'Xem trước nội dung gửi AI'}</Button>
+        <Button size="sm" variant="ai" icon="sparkles" disabled={disabled || !confirm || st.phase === 'sending'} onClick={send}>{st.phase === 'sending' ? 'AI đang đọc…' : 'Gửi cho AI'}</Button>
+        {!confirm ? <span style={caption}>Đánh dấu ô xác nhận ở trên để gửi.</span> : null}
+      </div>
+      {pv.phase === 'error' ? <ApiErrorBox error={pv.error} /> : null}
+      {p ? (
+        <div style={box}>
+          <div style={{ font: 'var(--type-sm)' }}>{'Sẽ gửi ' + p.counts.rows + ' hàng và ' + p.counts.texts + ' đoạn chữ, trong ' + p.messages + ' lượt hỏi AI.'}</div>
+          <div style={caption}>{'Đã bỏ: ' + p.counts.droppedCells + ' ô có tiền / từ cấm, ' + p.counts.droppedTexts + ' đoạn chữ, ' + p.counts.hiddenRows + ' hàng ẩn; ' + p.counts.lockedColumns + ' cột bị khoá; ' + p.counts.skippedColumns + ' cột chưa rõ không chọn.'}{p.truncated ? ' Tệp dài: chỉ gửi phần đầu.' : ''}</div>
+          <pre style={{ margin: 0, maxHeight: 240, overflow: 'auto', whiteSpace: 'pre-wrap', font: 'var(--type-caption)', fontFamily: 'var(--font-mono, monospace)' }}>{p.units.map((u) => '[' + u.no + '] ' + u.text).join('\n')}</pre>
+        </div>
+      ) : null}
+      {st.phase === 'sending' ? <div role="status" style={{ display: 'flex', gap: 8, alignItems: 'center', font: 'var(--type-sm)' }}><Icon name="loader-circle" size={16} />AI đang đọc tệp — có thể mất tới một phút cho mỗi 25 dòng.</div> : null}
+      {st.phase === 'error' ? <ApiErrorBox error={st.error} /> : null}
+      {st.note ? <div role="note" style={caption}>{st.note}</div> : null}
+      {s ? (
+        <div role="status" style={{ ...box, background: 'transparent' }}>
+          <div style={{ font: 'var(--type-sm)' }}>{'AI đã trả ' + s.lines.length + ' dòng hàng' + (s.itemName ? ' và gợi ý Hạng mục "' + s.itemName + '"' : '') + '. Chỉ chỗ còn trống được điền (viền xanh) — kiểm lại trước khi lưu.'}</div>
+          {s.failedMessages ? <div style={{ ...caption, color: 'var(--warning-text, #b45309)' }}>{'Có ' + s.failedMessages + ' lượt hỏi AI không trả lời được — một số dòng có thể thiếu.'}</div> : null}
+          {s.truncated ? <div style={caption}>Tệp dài: chỉ gửi phần đầu cho AI.</div> : null}
+          {issues.length ? <ul style={{ margin: 0, paddingLeft: 18, ...caption }}>{issues.map((t) => <li key={t}>{t}</li>)}</ul> : null}
+          {suggested ? (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', font: 'var(--type-sm)' }}>
+              <span>AI gợi ý Loại báo giá: <b>{suggested.name}</b>.</span>
+              <Button size="sm" variant="secondary" disabled={disabled} onClick={() => onTemplate(suggested.id)}>Đổi sang loại này</Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result = null, templates = [], templateId = '', columns = [], onSuggest, onTemplate }) {
   const ctl = ui.customerApi.quotes;
   const [info, setInfo] = React.useState(null);
   const [st, setSt] = React.useState({ phase: 'idle' });
@@ -114,6 +220,8 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
   const d = st.phase === 'done' ? st.data : null;
   const warns = d ? warningTexts(d.file) : [];
   const filled = result && result.keys ? result.keys.map((k) => HEAD_LABEL[k] || k) : [];
+  const lineCount = result && result.lineCount ? result.lineCount : 0;
+  const anyFilled = filled.length > 0 || lineCount > 0;
   const more = d ? [d.contacts.phones.length > 1 ? 'Số khác trong tệp: ' + d.contacts.phones.slice(1).join(', ') : '', d.contacts.emails.length > 1 ? 'Email khác: ' + d.contacts.emails.slice(1).join(', ') : ''].filter(Boolean) : [];
 
   return (
@@ -142,19 +250,18 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
         <>
           <FileItem name={st.name} size={fmtSize(st.size)} meta={fileSummary(d.file)} status="done" />
           <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-2)' }}>
-            {filled.length ? 'Đã điền ' + filled.join(', ') + ' vào ô còn trống (viền xanh) — kiểm lại trước khi lưu.' : 'Không có ô nào được điền: tệp không có số điện thoại / email, hoặc các ô đó đã có sẵn.'}
+            {anyFilled ? 'Đã điền từ tệp: ' + filled.concat(lineCount ? [lineCount + ' dòng hàng'] : []).join(', ') + ' vào chỗ còn trống (viền xanh) — kiểm lại trước khi lưu.' : 'Chưa có ô nào được điền: tệp không có số điện thoại / email, hoặc các ô đó đã có sẵn.'}
           </div>
           {more.length ? <div style={caption}>{more.join(' · ')}</div> : null}
           {warns.length ? <ul style={{ margin: 0, paddingLeft: 18, ...caption }}>{warns.map((w) => <li key={w}>{w}</li>)}</ul> : null}
-          <div role="note" style={{ ...caption, padding: '6px 10px', borderRadius: 8, background: 'var(--surface-sunken)' }}>
-            {info.ai ? 'Bước tiếp theo đang làm: AI điền tên khách, công ty, dự án, địa chỉ, hạng mục và các dòng hàng (Đơn giá để trống).' : 'AI chưa bật trên máy chủ này: mới tự điền điện thoại và email.'}
-          </div>
+          {!info.ai ? <div role="note" style={{ ...caption, padding: '6px 10px', borderRadius: 8, background: 'var(--surface-sunken)' }}>AI chưa bật trên máy chủ này: mới tự điền điện thoại và email.</div> : null}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Button size="sm" variant="secondary" icon={show ? 'eye-off' : 'eye'} onClick={() => setShow((x) => !x)}>{show ? 'Ẩn tệp đã đọc' : 'Xem tệp đã đọc'}</Button>
-            <Button size="sm" variant="ghost" icon="undo-2" disabled={disabled || !filled.length} onClick={() => onUndo && onUndo()}>Hoàn tác</Button>
+            <Button size="sm" variant="ghost" icon="undo-2" disabled={disabled || !anyFilled} onClick={() => onUndo && onUndo()}>Hoàn tác</Button>
             <Button size="sm" variant="ghost" icon="file-up" disabled={disabled} onClick={() => { setShow(false); setSt({ phase: 'idle' }); }}>Đọc tệp khác</Button>
           </div>
           {show ? <ReadFileView view={d.file} /> : null}
+          {info.ai ? <AiSection key={d.readId} ctl={ctl} ui={ui} readId={d.readId} view={d.file} context={aiContext(templates, templateId, columns)} templateId={templateId} templates={templates} disabled={disabled} onSuggest={onSuggest} onTemplate={onTemplate} /> : null}
         </>
       ) : null}
     </section>

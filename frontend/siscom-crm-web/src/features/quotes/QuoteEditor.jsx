@@ -60,14 +60,20 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   const fRef = React.useRef(f); fRef.current = f;
   const aiBefore = React.useRef(null);
   const [aiKeys, setAiKeys] = React.useState([]);
+  // Nhiều lần điền liên tiếp (điện thoại / email rồi AI) dùng chung MỘT bản chụp: Hoàn tác trả về như trước lần điền đầu tiên.
+  // Đổi loại báo giá (hiệu ứng `v`): bản chụp đổi theo — ô đầu trang giữ như trước lần điền, dòng hàng là bảng trống của loại mới.
   React.useEffect(() => {
     if (!aiFill) return;
     const before = fRef.current;
     const r = applyAiFill(before, aiFill);
-    aiBefore.current = before;
-    setF(r.form); setAiKeys(r.keys); setErrs({}); setSavedAt(null);
+    if (!aiBefore.current) aiBefore.current = before;
+    setF(r.form); setAiKeys((a) => Array.from(new Set(a.concat(r.keys)))); setErrs({}); setSavedAt(null);
     if (onAiFilled) onAiFilled({ keys: r.keys, lineCount: r.lineCount });
   }, [aiFill]);
+  React.useEffect(() => {
+    const b = aiBefore.current; if (!b) return;
+    const n = fromVersion(v); if (submit) for (const k of HEAD_KEYS) n[k] = b[k]; seedLines(n); aiBefore.current = n;
+  }, [v]);
   React.useEffect(() => {
     if (!aiUndo || !aiBefore.current) return;
     setF(aiBefore.current); aiBefore.current = null; setAiKeys([]); setErrs({}); setSavedAt(null);
@@ -129,7 +135,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   };
 
   const inp = (i, k, label, extra = {}) => (
-    <><Input size="sm" data-r={i} data-k={k} aria-label={'Dòng ' + (i + 1) + ': ' + label} value={k.startsWith('extra.') ? f.lines[i].extra[k.slice(6)] || '' : f.lines[i][k] || ''} onChange={setLine(i, k)} disabled={busy} error={undefined} {...(f.lines[i].ai ? { className: 'sg-control--ai' } : {})} {...extra} {...autoCell(i, k)} />{errText(errs['lines[' + i + '].' + k.replace(/^extra\..*/, 'extra')])}</>
+    <><Input size="sm" data-r={i} data-k={k} aria-label={'Dòng ' + (i + 1) + ': ' + label} value={k.startsWith('extra.') ? f.lines[i].extra[k.slice(6)] || '' : f.lines[i][k] || ''} onChange={setLine(i, k)} disabled={busy} error={undefined} {...(f.lines[i].ai && String(k.startsWith('extra.') ? f.lines[i].extra[k.slice(6)] || '' : f.lines[i][k] || '').trim() ? { className: 'sg-control--ai' } : {})} {...extra} {...autoCell(i, k)} />{errText(errs['lines[' + i + '].' + k.replace(/^extra\..*/, 'extra')])}</>
   );
   const vatSel = (i) => <Select size="sm" aria-label={'Dòng ' + (i + 1) + ': VAT'} value={f.lines[i].vatPercent == null ? '' : String(f.lines[i].vatPercent)} onChange={(val) => setLine(i, 'vatPercent')(val === '' ? null : val === '8' ? 8 : 10)} options={[{ value: '', label: '—' }].concat(VAT_OPTIONS)} disabled={busy} />;
   const tools = (i) => (

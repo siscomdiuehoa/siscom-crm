@@ -3,7 +3,7 @@
 // trống, chèn dòng hàng lên trên khối hàng ghim, tóm tắt tệp đã đọc, kiểm tệp trước khi tải lên. Dữ liệu giả.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAiFill, headFromContacts, fileSummary, warningTexts, checkPickedFile, AI_HEAD_KEYS } from '../src/features/quotes/quoteAiFill.js';
+import { applyAiFill, headFromContacts, fileSummary, warningTexts, checkPickedFile, AI_HEAD_KEYS, textChoicesFromView, unknownColumnsFromView, issueTexts, aiContext } from '../src/features/quotes/quoteAiFill.js';
 import { emptyLine } from '../src/features/quotes/quotesModel.js';
 
 const form = (over = {}) => ({ clientName: '', clientCompany: 'Công ty đã gõ', projectName: '', clientAddress: '', clientPhone: '', clientEmail: '', lines: [emptyLine(), emptyLine(), emptyLine()], ...over });
@@ -91,5 +91,37 @@ describe('checkPickedFile', () => {
     assert.match(checkPickedFile({ name: 'anh.jpg', size: 10 }), /ảnh/);
     assert.match(checkPickedFile({ name: 'a.docx', size: 10 * 1024 * 1024 + 1 }), /10 MB/);
     assert.match(checkPickedFile({ name: 'a.docx', size: 0 }), /rỗng/);
+  });
+});
+
+// ── Phần 2: chọn phần gửi AI (cổng kiểm Phần C — máy chủ kiểm lại) và đọc kết quả ──
+const VIEW2 = { kind: 'xlsx', warnings: [], blocks: [
+  { id: 'p1', type: 'paragraph', source: {}, text: 'Kính gửi Quý công ty' },
+  { id: 't1', type: 'table', source: { sheet: 'Yêu cầu' }, columnCount: 4, headerRows: [3], rowCount: 5,
+    columns: [{ col: 0, header: 'Tên hàng', cls: 'allowed', role: 'description' }, { col: 1, header: 'Đơn giá', cls: 'money' }, { col: 2, header: 'Mã riêng', cls: 'unknown' }, { col: 3, header: 'Cột ẩn', cls: 'unknown', hidden: true }],
+    rows: [{ n: 1, cells: [{ col: 0, text: 'Công ty: Mẫu' }] }, { n: 2, hidden: true, cells: [{ col: 0, text: 'ẩn' }] }, { n: 3, cells: [{ col: 0, text: 'Tên hàng' }] }, { n: 4, cells: [{ col: 0, text: 'Ống gió' }] }] },
+  { id: 't2', type: 'table', hidden: true, source: { sheet: 'Ẩn' }, columnCount: 1, headerRows: [1], rowCount: 2, columns: [{ col: 0, header: 'X', cls: 'unknown' }], rows: [{ n: 1, cells: [] }] },
+] };
+
+describe('textChoicesFromView / unknownColumnsFromView', () => {
+  it('đoạn văn và hàng trên tiêu đề bảng (không ẩn) là đoạn chọn được — khớp mã máy chủ dùng', () => {
+    assert.deepEqual(textChoicesFromView(VIEW2), [{ id: 'p1', text: 'Kính gửi Quý công ty', where: '' }, { id: 't1#1', text: 'Công ty: Mẫu', where: 'Trang tính "Yêu cầu"' }]);
+  });
+  it('chỉ cột "chưa rõ" không ẩn của bảng không ẩn mới chọn gửi được', () => {
+    assert.deepEqual(unknownColumnsFromView(VIEW2), [{ blockId: 't1', col: 2, header: 'Mã riêng', where: 'Trang tính "Yêu cầu"' }]);
+  });
+});
+
+describe('issueTexts / aiContext', () => {
+  it('đổi mã cảnh báo của máy chủ sang câu dễ hiểu, không lặp', () => {
+    assert.deepEqual(issueTexts([{ source: 8, code: 'QTY_MISMATCH' }, { source: 9, code: 'NOT_IN_SOURCE' }, { source: 9, code: 'NO_SOURCE' }, { source: 3, code: 'MONEY_REMOVED' }, { source: 8, code: 'QTY_MISMATCH' }]), [
+      'Dòng nguồn [8]: số lượng AI đọc không khớp với tệp — để trống, cần nhập tay.',
+      'AI đưa ra dòng không có trong tệp (nguồn [9]) — đã bỏ.',
+      'Dòng nguồn [3]: có số tiền — đã bỏ phần đó (Đơn giá luôn để trống).',
+    ]);
+  });
+  it('gửi kèm loại báo giá và cột riêng (chỉ mã + tên)', () => {
+    assert.deepEqual(aiContext([{ id: 'a', name: 'Ống gió vải', code: 'OGV', columns: [] }], 'a', [{ key: 'dk', label: 'Đường kính', unit: 'mm' }]), { templates: [{ id: 'a', name: 'Ống gió vải' }], templateId: 'a', columns: [{ key: 'dk', label: 'Đường kính' }] });
+    assert.deepEqual(aiContext(null, '', null), { templates: [], templateId: null, columns: [] });
   });
 });

@@ -1,0 +1,129 @@
+import { hasRestrictedKeyword, isMoneyText, normalizeForMatch } from '../../file-reader';
+import type { SendUnit } from './gate';
+import type { PromptContext } from './prompt';
+
+// Đọc và đối chiếu câu trả lời của AI cho "AI đọc tệp trong trang Tạo báo giá" (Owner "Theo đề xuất" 10/12/2026).
+// Câu trả lời là GỢI Ý, không phải sự thật: mỗi dòng phải trỏ về một dòng nguồn đã gửi, tên hàng phải có trong dòng nguồn, số lượng
+// phải là số có trong dòng nguồn (không thì để trống để người dùng nhập), không nhận số tiền ở bất kỳ ô nào (Đơn giá luôn trống),
+// chữ bị che ([điện thoại]…) không được dùng. Loại báo giá chỉ nhận mã có trong danh sách trang gửi lên.
+
+export type AiReply = Record<string, unknown>;
+
+export function parseReply(text: string): AiReply | null {
+  const a = text.indexOf('{');
+  const b = text.lastIndexOf('}');
+  if (a < 0 || b <= a) return null;
+  try {
+    const v: unknown = JSON.parse(text.slice(a, b + 1));
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+    const o = v as AiReply;
+    if (o.dong !== undefined && !Array.isArray(o.dong)) return null;
+    return o;
+  } catch {
+    return null;
+  }
+}
+
+export interface SuggestedLine {
+  kind: 'ITEM' | 'SECTION';
+  description: string;
+  unit: string;
+  quantity: string;
+  note: string;
+  extra: Record<string, string>;
+  source: number;
+}
+export type IssueCode = 'NO_SOURCE' | 'NOT_IN_SOURCE' | 'QTY_MISMATCH' | 'MONEY_REMOVED';
+export interface Suggestion {
+  head: Partial<Record<'clientName' | 'clientCompany' | 'projectName' | 'clientAddress', string>>;
+  itemName: string;
+  templateId: string | null;
+  lines: SuggestedLine[];
+  issues: { source: number; code: IssueCode }[];
+}
+
+const MAX_LINES = 300;
+const HEAD: [string, keyof Suggestion['head'], number][] = [['khachHang', 'clientName', 200], ['congTy', 'clientCompany', 200], ['duAn', 'projectName', 200], ['diaChi', 'clientAddress', 500]];
+const MASKED = /\[(?:đã bỏ|điện thoại|email|mã khách)\]/u;
+const str = (v: unknown, max: number): string => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
+const bad = (s: string): boolean => isMoneyText(s) || hasRestrictedKeyword(s);
+const usable = (s: string): boolean => s !== '' && !MASKED.test(s) && !bad(s);
+
+// "1.200" / "1,5" / "1200" -> số (quy ước Việt: dấu cách nghìn là "." hoặc "," khi đúng 3 chữ số theo sau).
+function toNum(s: string): number {
+  const t = s.replace(/\s/g, '');
+  if (!/^\d+(?:[.,]\d+)*$/.test(t)) return NaN;
+  const dots = (t.match(/\./g) ?? []).length;
+  const commas = (t.match(/,/g) ?? []).length;
+  if (dots && commas) {
+    const last = Math.max(t.lastIndexOf('.'), t.lastIndexOf(','));
+    return Number(t.slice(0, last).replace(/[.,]/g, '') + '.' + t.slice(last + 1));
+  }
+  if (!dots && !commas) return Number(t);
+  const parts = t.split(dots ? '.' : ',');
+  return parts.length > 2 || parts[1].length === 3 ? Number(parts.join('')) : Number(parts[0] + '.' + parts[1]);
+}
+const sameQty = (q: string, nums: string[]): boolean => nums.includes(q) || (!Number.isNaN(toNum(q)) && nums.some((n) => toNum(n) === toNum(q)));
+const tokens = (s: string): string[] => normalizeForMatch(s).split(' ').filter((w) => w.length >= 3 || /\d/.test(w));
+function inSource(desc: string, src: string): boolean {
+  const have = new Set(normalizeForMatch(src).split(' '));
+  return tokens(desc).some((w) => have.has(w));
+}
+
+export function mergeReplies(parts: { units: SendUnit[]; reply: AiReply }[], ctx: PromptContext): Suggestion {
+  const out: Suggestion = { head: {}, itemName: '', templateId: null, lines: [], issues: [] };
+  const columns = new Set(ctx.columns.map((c) => c.key));
+  const templates = new Set(ctx.templates.map((t) => t.id));
+  for (const { units, reply } of parts) {
+    for (const [from, to, max] of HEAD) {
+      const v = str(reply[from], max);
+      if (out.head[to] === undefined && usable(v)) out.head[to] = v;
+    }
+    const item = str(reply.hangMuc, 120);
+    if (!out.itemName && usable(item)) out.itemName = item;
+    const loai = str(reply.loai, 64);
+    if (!out.templateId && templates.has(loai)) out.templateId = loai;
+
+    const byNo = new Map(units.map((u) => [u.no, u]));
+    for (const raw of Array.isArray(reply.dong) ? reply.dong : []) {
+      if (out.lines.length >= MAX_LINES) break;
+      if (!raw || typeof raw !== 'object') continue;
+      const d = raw as Record<string, unknown>;
+      const source = Number(d.nguon);
+      const u = byNo.get(source);
+      const description = str(d.noiDung, 2000);
+      if (!u) { out.issues.push({ source: Number.isFinite(source) ? source : 0, code: 'NO_SOURCE' }); continue; }
+      if (!description || MASKED.test(description)) continue;
+      if (bad(description)) { out.issues.push({ source, code: 'MONEY_REMOVED' }); continue; }
+      if (!inSource(description, u.text)) { out.issues.push({ source, code: 'NOT_IN_SOURCE' }); continue; }
+      if (d.nhom === true) {
+        out.lines.push({ kind: 'SECTION', description, unit: '', quantity: '', note: '', extra: {}, source });
+        continue;
+      }
+      let money = false;
+      const clean = (v: unknown, max: number): string => {
+        const s = str(v, max);
+        if (!s || MASKED.test(s)) return '';
+        if (bad(s)) { money = true; return ''; }
+        return s;
+      };
+      const unit = clean(d.dvt, 20);
+      const note = clean(d.ghiChu, 500);
+      const extra: Record<string, string> = {};
+      if (d.cot && typeof d.cot === 'object' && !Array.isArray(d.cot)) {
+        for (const [k, v] of Object.entries(d.cot as Record<string, unknown>)) {
+          if (!columns.has(k)) continue;
+          const s = clean(v, 200);
+          if (s) extra[k] = s;
+        }
+      }
+      let quantity = str(d.sl, 20);
+      let mismatch = false;
+      if (quantity && !sameQty(quantity, u.numbers)) { quantity = ''; mismatch = true; }
+      out.lines.push({ kind: 'ITEM', description, unit, quantity, note, extra, source });
+      if (mismatch) out.issues.push({ source, code: 'QTY_MISMATCH' });
+      if (money) out.issues.push({ source, code: 'MONEY_REMOVED' });
+    }
+  }
+  return out;
+}

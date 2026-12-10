@@ -77,6 +77,9 @@ export function createQuotesController(repo, describe, hooks = {}) {
         return { ok: true, data: await repo.quoteFile('POST', '/quote-file/read', fd, { form: true }) };
       } catch (e) { return { ok: false, error: err(e) }; }
     },
+    // Phần 2: body = { readId, selection: { confirmRfq, extraColumns, texts }, context: aiContext(...) }. Xem trước không gọi AI.
+    async filePreview(body) { try { return { ok: true, data: await repo.quoteFile('POST', '/quote-file/preview', body) }; } catch (e) { return { ok: false, error: err(e) }; } },
+    async fileSuggest(body) { try { return { ok: true, data: await repo.quoteFile('POST', '/quote-file/suggest', body) }; } catch (e) { return { ok: false, error: err(e) }; } },
     // ───── Ghi ─────
     // BIZ-02 PR B: lưu MỘT lần từ trang "Tạo báo giá" (POST /quotes/quick, mục 34). body dựng sẵn ở quoteQuickCreate.buildQuickBody; lần gửi lại
     // dùng đúng bản chụp. Thành công => { ok, data, replayed }; lỗi => như mọi thao tác ghi. Không thử lại ngầm ở đây (trang quyết định, Q3).

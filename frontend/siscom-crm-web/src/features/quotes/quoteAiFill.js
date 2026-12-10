@@ -124,3 +124,51 @@ export function checkPickedFile(file) {
   if (size > MAX_FILE_BYTES) return 'Tệp lớn hơn 10 MB.';
   return null;
 }
+
+// ───── Phần 2: chọn phần gửi AI và đọc kết quả. Máy chủ (cổng kiểm Phần C) kiểm lại mọi lựa chọn; ở đây chỉ dựng danh sách để chọn. ─────
+const whereOf = (b) => (b.source && b.source.sheet ? 'Trang tính "' + b.source.sheet + '"' : b.source && b.source.page ? 'Trang ' + b.source.page : '');
+const topHeader = (b) => (Array.isArray(b.headerRows) && b.headerRows.length ? Math.min(...b.headerRows) : 0);
+// Đoạn chữ chọn gửi được (mặc định KHÔNG chọn): đoạn văn / tiêu đề, và hàng nằm trên dòng tiêu đề của bảng không ẩn. Mã khớp máy chủ.
+export function textChoicesFromView(view) {
+  const out = [];
+  for (const b of (view && view.blocks) || []) {
+    if (b.type !== 'table') { if (String(b.text || '').trim()) out.push({ id: b.id, text: b.text, where: whereOf(b) }); continue; }
+    if (b.hidden) continue;
+    const hiddenCols = new Set((b.columns || []).filter((c) => c.hidden).map((c) => c.col));
+    const top = topHeader(b);
+    for (const r of b.rows || []) {
+      if (r.hidden || r.n >= top) continue;
+      const t = (r.cells || []).filter((c) => !hiddenCols.has(c.col) && String(c.text || '').trim()).map((c) => c.text.trim()).join(' ');
+      if (t) out.push({ id: b.id + '#' + r.n, text: t, where: whereOf(b) });
+    }
+  }
+  return out;
+}
+// Cột "chưa rõ" (không ẩn, ở bảng không ẩn): chỉ gửi khi người dùng chọn. Cột giá / nhạy cảm / ẩn không có trong danh sách.
+export function unknownColumnsFromView(view) {
+  const out = [];
+  for (const b of (view && view.blocks) || []) {
+    if (b.type !== 'table' || b.hidden) continue;
+    for (const c of b.columns || []) if (c.cls === 'unknown' && !c.hidden) out.push({ blockId: b.id, col: c.col, header: c.header || c.letter || String(c.col + 1), where: whereOf(b) });
+  }
+  return out;
+}
+const ISSUE = {
+  QTY_MISMATCH: (n) => 'Dòng nguồn [' + n + ']: số lượng AI đọc không khớp với tệp — để trống, cần nhập tay.',
+  NO_SOURCE: (n) => 'AI đưa ra dòng không có trong tệp (nguồn [' + n + ']) — đã bỏ.',
+  NOT_IN_SOURCE: (n) => 'AI đưa ra dòng không có trong tệp (nguồn [' + n + ']) — đã bỏ.',
+  MONEY_REMOVED: (n) => 'Dòng nguồn [' + n + ']: có số tiền — đã bỏ phần đó (Đơn giá luôn để trống).',
+};
+export function issueTexts(issues) {
+  const out = [];
+  for (const x of issues || []) { const f = x && ISSUE[x.code]; const t = f ? f(x.source) : null; if (t && !out.includes(t)) out.push(t); }
+  return out;
+}
+// Loại báo giá + cột riêng của loại đang chọn gửi kèm để AI chọn loại và điền cột riêng (chỉ mã và tên — cấu hình CRM).
+export function aiContext(templates, templateId, columns) {
+  return {
+    templates: (templates || []).map((t) => ({ id: t.id, name: t.name })),
+    templateId: templateId || null,
+    columns: (columns || []).map((c) => ({ key: c.key, label: c.label })),
+  };
+}

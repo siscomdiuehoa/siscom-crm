@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ACTOR_PROVIDER, type ActorProvider, type RequestCtx } from '../../common/auth/actor';
 import { DomainException } from '../../common/errors/domain.exception';
-import type { ReadErrorCode, ReadOutcome } from '../file-reader';
+import type { Extract, ReadErrorCode, ReadOutcome } from '../file-reader';
 import { extractContacts, type FoundContacts } from './contacts';
 import { QuoteFileStore, READ_TTL_MS, ReadLimiter } from './quote-file.store';
 import { toClientView, type FileView } from './quote-file.view';
@@ -102,5 +102,14 @@ export class QuoteFileService {
     const readId = this.store.put(me, ex);
     this.logger.log(`đọc tệp xong kind=${ex.kind} blocks=${ex.blocks.length} warnings=${ex.warnings.length} bytes=${file.size} req=${ctx.requestId ?? '-'}`);
     return { readId, expiresInSec: READ_TTL_MS / 1000, file: toClientView(ex), contacts: extractContacts(ex) };
+  }
+
+  // Phần 2 (module AI, qua index.ts): lấy lại bản trích CỦA người gọi để qua cổng kiểm. Kiểm lại công tắc + quyền mỗi lần.
+  extractFor(ctx: RequestCtx, readId: unknown): Extract {
+    if (!this.enabled()) throw quoteFileErrors.disabled();
+    if (this.actors.scopeFor(ctx.actor, 'quote.create') === null) throw quoteFileErrors.forbidden();
+    const ex = typeof readId === 'string' && readId.length <= 64 ? this.store.get(ctx.actor.employeeId, readId) : null;
+    if (!ex) throw quoteFileErrors.expired();
+    return ex;
   }
 }
