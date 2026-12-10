@@ -29,6 +29,8 @@ const parseStamp = (s: unknown): Date | null => {
 };
 const ownerInfo = (r: { ownerId: string | null; owner: { departmentId: string | null } | null }): OwnerInfo => ({ ownerId: r.ownerId, ownerDepartmentId: r.owner ? r.owner.departmentId : null });
 const CUSTOMER_PICK = { id: true, code: true, deletedAt: true, ownerId: true, owner: { select: { departmentId: true } } } as const;
+// BIZ-02: kết quả phần kiểm không chạm DB của "thêm liên hệ" (prepareCreate) — đầu vào của createInTx.
+export interface PreparedContact { dto: CreateContactDto; contactScope: Scope; updateScope: Scope; fullName: string; phone: string | null; email: string | null; isPrimary: boolean }
 
 @Injectable()
 export class ContactsService {
@@ -56,7 +58,23 @@ export class ContactsService {
   }
 
   async create(ctx: RequestCtx, customerId: string, dto: CreateContactDto) {
-    const { actor } = ctx;
+    const p = this.prepareCreate(ctx.actor, dto);
+    try {
+      return await this.prisma.$transaction(async (tx: Tx) => {
+        await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
+        await tx.$executeRaw`SET LOCAL statement_timeout = '15s'`;
+        return this.createInTx(tx, ctx, customerId, p);
+      }, { maxWait: 5000, timeout: 20000 });
+    } catch (e) {
+      if (e instanceof DomainException) throw e;
+      const m = mapPrismaError(e);
+      if (m) throw m;
+      throw e;
+    }
+  }
+
+  // BIZ-02 (tách lõi): phần kiểm KHÔNG chạm DB của "thêm liên hệ" — 403 thiếu mã, 400 sai định dạng.
+  prepareCreate(actor: Actor, dto: CreateContactDto): PreparedContact {
     const contactScope = this.scopeOf(actor, 'contact.create');
     const updateScope = this.scopeOf(actor, 'customer.update');
     const fullName = dto.fullName.trim();
@@ -68,34 +86,29 @@ export class ContactsService {
     if (phone && !isVnPhone(phone)) errs.push(PHONE_MESSAGE);
     if (email && !isEmailB1(email)) errs.push(EMAIL_MESSAGE);
     if (errs.length) throw customerErrors.validation(errs);
-    const isPrimary = dto.isPrimary === true;
-    try {
-      return await this.prisma.$transaction(async (tx: Tx) => {
-        await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
-        await tx.$executeRaw`SET LOCAL statement_timeout = '15s'`;
-        // Khoá dòng khách TRƯỚC (cùng thứ tự với sửa/xoá/khôi phục) rồi mới kiểm lại trạng thái.
-        const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM customer WHERE id = ${customerId}::uuid FOR UPDATE`;
-        if (!locked.length) throw customerErrors.notFound();
-        const cust = await tx.customer.findFirst({ where: { id: customerId }, select: CUSTOMER_PICK });
-        const readScope = this.scopeOf(actor, 'customer.read');
-        if (!cust || !inScope(actor, readScope, ownerInfo(cust))) throw customerErrors.notFound();
-        if (cust.deletedAt) throw new DomainException(409, 'CUSTOMER_DELETED', 'Khách hàng đã bị xoá, không thể thêm liên hệ.');
-        if (!inScope(actor, contactScope, ownerInfo(cust)) || !inScope(actor, updateScope, ownerInfo(cust))) throw customerErrors.forbidden();
-        if (isPrimary) await tx.contact.updateMany({ where: { customerId, isPrimary: true, deletedAt: null }, data: { isPrimary: false, updatedById: actor.employeeId } });
-        const c = await tx.contact.create({
-          data: { customerId, fullName, title: blank(dto.title), phone, email, isPrimary, note: blank(dto.note), createdById: actor.employeeId, updatedById: actor.employeeId },
-          select: CONTACT_SELECT,
-        });
-        // Nhật ký không chứa thông tin cá nhân của người liên hệ (D12).
-        await this.audit.record(tx, { action: 'contact.create', entityType: 'contact', entityId: c.id, entityCode: c.code, summary: 'Thêm liên hệ ' + c.code + ' cho khách hàng ' + cust.code, changes: { isPrimary: [false, isPrimary] }, actorEmployeeId: actor.employeeId, requestId: ctx.requestId });
-        return toContact(c);
-      }, { maxWait: 5000, timeout: 20000 });
-    } catch (e) {
-      if (e instanceof DomainException) throw e;
-      const m = mapPrismaError(e);
-      if (m) throw m;
-      throw e;
-    }
+    return { dto, contactScope, updateScope, fullName, phone, email, isPrimary: dto.isPrimary === true };
+  }
+
+  // BIZ-02 (tách lõi): phần GHI của "thêm liên hệ", chạy trong transaction của người gọi.
+  async createInTx(tx: Tx, ctx: RequestCtx, customerId: string, p: PreparedContact) {
+    const { actor } = ctx;
+    const { dto, contactScope, updateScope, fullName, phone, email, isPrimary } = p;
+    // Khoá dòng khách TRƯỚC (cùng thứ tự với sửa/xoá/khôi phục) rồi mới kiểm lại trạng thái.
+    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM customer WHERE id = ${customerId}::uuid FOR UPDATE`;
+    if (!locked.length) throw customerErrors.notFound();
+    const cust = await tx.customer.findFirst({ where: { id: customerId }, select: CUSTOMER_PICK });
+    const readScope = this.scopeOf(actor, 'customer.read');
+    if (!cust || !inScope(actor, readScope, ownerInfo(cust))) throw customerErrors.notFound();
+    if (cust.deletedAt) throw new DomainException(409, 'CUSTOMER_DELETED', 'Khách hàng đã bị xoá, không thể thêm liên hệ.');
+    if (!inScope(actor, contactScope, ownerInfo(cust)) || !inScope(actor, updateScope, ownerInfo(cust))) throw customerErrors.forbidden();
+    if (isPrimary) await tx.contact.updateMany({ where: { customerId, isPrimary: true, deletedAt: null }, data: { isPrimary: false, updatedById: actor.employeeId } });
+    const c = await tx.contact.create({
+      data: { customerId, fullName, title: blank(dto.title), phone, email, isPrimary, note: blank(dto.note), createdById: actor.employeeId, updatedById: actor.employeeId },
+      select: CONTACT_SELECT,
+    });
+    // Nhật ký không chứa thông tin cá nhân của người liên hệ (D12).
+    await this.audit.record(tx, { action: 'contact.create', entityType: 'contact', entityId: c.id, entityCode: c.code, summary: 'Thêm liên hệ ' + c.code + ' cho khách hàng ' + cust.code, changes: { isPrimary: [false, isPrimary] }, actorEmployeeId: actor.employeeId, requestId: ctx.requestId });
+    return toContact(c);
   }
 
   // ───── FV-3: sửa / xoá mềm (Owner 08/11/2026, phương án A) ─────

@@ -403,6 +403,7 @@ Báo giá **đi theo cơ hội**: ai không thấy cơ hội trên **đường �
 **Tệp:** `GET /quotes/:id/versions/:no/export?format=pdf|xlsx` (trả tệp, `Content-Disposition` theo 4.4).
 **Loại báo giá:** `GET /quotes/templates` (đang dùng; thêm `?all=1` khi có `quote.template`) · `POST /quotes/templates` · `PATCH /quotes/templates/:id` (có `version`).
 **Mặc định cá nhân:** `GET /quotes/my-defaults` · `PUT /quotes/my-defaults`.
+**Lập nhanh một lần (BIZ-02, mục 34):** `POST /quotes/quick` — khách mới / người liên hệ chính / cơ hội mới / báo giá / nội dung phiên bản 1 trong một giao dịch, khoá chống ghi lặp `clientQuoteId`.
 
 Mã lỗi: 400 dữ liệu sai (`AMOUNT_OUT_OF_RANGE`, `QUANTITY_PRECISION`, `VAT_NOT_ALLOWED`, `UNKNOWN_COLUMN`…), 403 thấy được nhưng không có quyền, 404 ngoài phạm vi xem, 409 `VERSION_CONFLICT` / `QUOTE_VERSION_LOCKED` / `QUOTE_DRAFT_EXISTS` / `QUOTE_ALREADY_ACCEPTED` / `QUOTE_PRIMARY_FIXED`, 422 `OPPORTUNITY_NOT_OPEN` / `QUOTE_EMPTY` / `TEMPLATE_INACTIVE`.
 
@@ -706,6 +707,8 @@ Chỉ là giao diện trên API đã có từ Q4 / Q6 — **không có migration
 
 **Không đổi:** báo giá vẫn **luôn thuộc một cơ hội** (mục 7.1); quyền, đồng bộ giá trị cơ hội, quy tắc "một báo giá được chấp nhận trên một cơ hội" giữ nguyên. Không có API mới, không migration, không đổi quyền, không thêm thư viện, không đổi `ci.yml`. Trang mới chỉ **gọi lần lượt các lệnh đã có**: `POST /opportunities` (khi cần) → `POST /opportunities/:id/quotes` → `PUT /quotes/:id/versions/1`; máy chủ kiểm từng lệnh như khi người dùng làm từng bước.
 
+**Cập nhật BIZ-02 (09/12/2026):** máy chủ đã có `POST /quotes/quick` (mục 34) gộp các bước trên vào **một giao dịch** có khoá chống ghi lặp. Ở PR A (máy chủ) trang này **chưa đổi** — vẫn gọi lần lượt như trên, nên các điểm 8, 22, 26 dưới đây còn nguyên giá trị. PR B (giao diện, chỉ bắt đầu sau khi PR A merge) chuyển trang sang lệnh mới; khi đó điểm 8, 13 (thứ tự lưu), 22 và 26 được thay bằng mục 34 và trạng thái "chưa rõ kết quả" của kế hoạch BIZ-02.
+
 | # | Nội dung | Lý do | Ca kiểm |
 |---|---|---|---|
 | 1 | Địa chỉ **`#/quotes/new`**. Nút **"Tạo báo giá"** ở trang Báo giá và ở tab "Cơ hội" của chi tiết khách hàng (khách được chọn sẵn, đổi được) đều **mở trang này**. Nút chỉ hiện khi có mã `quote.create`; gõ thẳng địa chỉ khi không có mã ⇒ trang "không có quyền", không gọi máy chủ | Owner yêu cầu trang, không hộp thoại | `quoteQuickCreateUi.test.mjs`, `quoteQuickCreate.test.mjs` (địa chỉ) |
@@ -955,3 +958,43 @@ Cả sáu khoá của một hàng đều **bắt buộc có mặt** trong thân 
 - Hàm dùng chung: `liveVnd` (quotesModel.js), `liveRate` (quotePricing.js). Ô tiền ở các mô-đun khác chưa đổi trong đợt này.
 - Số thập phân chỉ để xem (tiền USD, diện tích, ngưỡng đơn lớn ở dải tham số và khối "Tham số tính giá") hiện theo cùng quy tắc: dấu chấm hàng nghìn, dấu phẩy thập phân (`vnDec`, quotePricing.js; `12345.67` ⇒ `12.345,67`).
 - **Không âm thầm đổi giá trị (review R1 PR278-R1-BIZ-01).** Chỉ bỏ dấu chấm khi phần nguyên tách đúng nhóm 3 chữ số (`1.234`, `1.636.000`; nhóm đầu không bắt đầu bằng 0), hoặc khi người dùng đang gõ / xoá ĐÚNG MỘT ký tự (không phải dấu chấm) trên một số đã nhóm đúng (`1.234` gõ 5 => `12.345`; `12.345` xoá 3 => `1.245`) — ô so với giá trị ngay trước của nó. Còn lại (dán từ Excel, gõ dấu chấm, sửa nhiều ký tự một lúc) giữ nguyên chuỗi: `1.5`, `12.34`, `0.500` không thành `15` / `1234` / `500` mà bị kiểm dữ liệu chặn. Tỷ giá viết sai thì không dùng để tính giá (`calcParams` trả rỗng) và `validatePricing` báo lỗi riêng.
+
+## 34. `POST /quotes/quick` — lập báo giá một lần, chống ghi lặp phía máy chủ (BIZ-02, PR A)
+
+Kế hoạch BIZ-02 bản 3 đã thẩm định đạt ngày 09/12/2026. PR A chỉ làm phần máy chủ; giao diện (PR B) giữ nguyên tới khi PR A merge. **Không** migration, không bảng mới, không quyền mới, không thư viện mới.
+
+**Thân yêu cầu.** `clientQuoteId` (UUID v4 do trình duyệt sinh một lần cho mỗi lần lập) · `customer`: **đúng một** trong `{ id }` hoặc `{ new: { …các trường của POST /customers, contactName? } }` · `opportunity`: **đúng một** trong `{ id }` hoặc `{ new: { title, typeId, isProjectLinked?, projectName?, offerScope?, needSummary?, expectedAmountVnd?, expectedCloseDate? } }` · `quote: { templateId, itemName }` · `content`: các trường của `PUT /quotes/:id/versions/:no` **trừ** `version`. Thuộc tính lạ ⇒ 400. Không nhận người tạo, mã KH / CH / BG, tổng tiền.
+
+**Phản hồi.** Lần đầu `201 { data: <chi tiết như GET /quotes/:id>, replayed: false }`. Gửi lại đúng khoá và đủ điều kiện ⇒ `200 { data, replayed: true }`. Mọi phản hồi `Cache-Control: no-store`.
+
+**Bốn tổ hợp (3.1.1).** T1 khách mới + cơ hội mới · T2 khách có sẵn + cơ hội mới · T3 khách có sẵn + cơ hội có sẵn: cơ hội phải xem được (không thì `404 OPPORTUNITY_NOT_FOUND`, như `POST /opportunities/:id/quotes`) **rồi** phải thuộc đúng khách đã chọn (không thì `400 OPPORTUNITY_CUSTOMER_MISMATCH` tại `opportunity.id`) — kiểm xem được trước để không lộ cơ hội ngoài phạm vi thuộc khách nào · T4 khách mới + cơ hội có sẵn ⇒ `400 OPPORTUNITY_NEEDS_EXISTING_CUSTOMER` tại `opportunity.id`, không chạm DB.
+
+**Một giao dịch, gọi đúng lõi của lệnh cũ.** Thứ tự: kiểm khoá → khách (`CustomersService.createInTx`) → người liên hệ chính nếu có `contactName` (`ContactsService.createInTx`; Q2: lưu lỗi ⇒ huỷ cả bộ, lỗi tại `customer.new.contactName`) → cơ hội (`OpportunityWritesService.createInTx`) → báo giá với `id = clientQuoteId` (`QuotesWriteService.createInTx`) → nội dung phiên bản 1 (`QuotesWriteService.saveDraftInTx`). Quyền, luật, nhật ký y như khi gọi từng lệnh; mọi dòng nhật ký cùng `requestId`. Các lệnh cũ gọi lại đúng các hàm lõi này — hành vi không đổi. Lỗi 400 của từng phần có tiền tố tên ô: `customer.new.*`, `customer.new.contactName`, `opportunity.new.*`, `quote.*`, `content.*`. Trùng mã số thuế ở khách mới ⇒ `400 VALIDATION_FAILED` tại `customer.new.taxId`, mã con `CUSTOMER_DUPLICATE_TAX_ID`, kèm `visibleConflict` như `POST /customers`.
+
+**Mức cô lập.** Giao dịch `REPEATABLE READ`, `lock_timeout 5s`, `statement_timeout 15s` (như các đường đọc báo giá). Xung đột tuần tự được thử lại theo bảng dưới nên không ảnh hưởng tính đúng.
+
+**Gửi lại (3.2.1).** Khi khoá đã có báo giá, kiểm theo quyền **hiện tại**: không còn `quote.create` ⇒ `403`; không phải người tạo, báo giá đã xoá, hoặc **hiện** không xem được báo giá (đúng vị từ của `GET /quotes/:id`) ⇒ `409 QUICK_KEY_CONFLICT`, không kèm nội dung hay lý do cụ thể. Đủ điều kiện ⇒ `200 replayed`. **Lưu ý (BIZ02-V3 ghi chú 4):** `409` giữ kín nội dung và lý do, nhưng vẫn cho biết khoá đã được dùng — không che hoàn toàn việc khoá tồn tại; khoá là UUID v4 ngẫu nhiên do chính trình duyệt của người dùng sinh nên người khác không đoán được.
+
+**Thứ tự kiểm (PR287-R1-BIZ-01).** (1) Kiểm cấu trúc thân yêu cầu (`ValidationPipe`: thuộc tính lạ, kiểu dữ liệu, UUID v4) → (2) quyền `quote.create` → (3) **kiểm khoá** trong một giao dịch đọc riêng: khoá đã có báo giá ⇒ chỉ áp 3.2.1 và dừng → (4) chỉ khi khoá chưa có báo giá mới kiểm nghiệp vụ của việc tạo mới (chọn đúng một khách / cơ hội, T4, quyền tạo khách và người liên hệ, định dạng khách mới) rồi ghi. Vì vậy người đã lưu thành công, sau đó mất `customer.create` / `contact.create` nhưng vẫn còn `quote.create` và xem được báo giá, gửi lại vẫn nhận `200 replayed`; thân gửi lại đúng cấu trúc nhưng sai nghiệp vụ cũng không làm đổi kết quả. Nếu bước (4) từ chối, máy chủ kiểm lại khoá một lần nữa trước khi trả lỗi (một yêu cầu song song cùng khoá có thể vừa lưu xong).
+
+**Gửi lại không phải cập nhật (3.2.2).** Máy chủ bỏ qua toàn bộ thân của lần gửi lại, không ghi gì, không thêm nhật ký, **không so nội dung** hai lần gửi (không lưu dấu vân tay yêu cầu). Muốn sửa thì sửa trên báo giá đã lưu.
+
+**Xử lý lỗi (3.3.1).** Giao dịch lỗi luôn bị huỷ. Hàm phân loại thuần `classifyQuickError` (`quick-quote.classify.ts`):
+
+| Loại | Nhận diện | Xử lý |
+|---|---|---|
+| xung đột tuần tự / khoá chết | `P2034`, `40001`, `40P01`; trùng `uq_quote_primary_per_opportunity` | thử lại **cả** giao dịch, tối đa 3 lần, chờ ngẫu nhiên 50–200 ms; hết lượt ⇒ kiểm lại khoá rồi `503 QUICK_RETRY_LATER` (`retryable: true`) |
+| chờ khoá quá hạn | `55P03` | không thử lại (tránh chờ 3 × 5 giây) ⇒ kiểm lại khoá rồi `503 QUICK_RETRY_LATER` |
+| trùng khoá chính báo giá | `quote_pkey` / model `Quote` + trường `id` | kiểm lại khoá trong giao dịch mới ⇒ áp 3.2.1 |
+| trùng ràng buộc khác | ví dụ `uq_customer_tax_id_active` | kiểm lại khoá trong giao dịch mới; khoá chưa có báo giá ⇒ lỗi nghiệp vụ tại ô (trùng mã số thuế như trên) |
+| lỗi nghiệp vụ | `DomainException` do lõi ném (kể cả lỗi trùng đã được lõi đổi sang lỗi nghiệp vụ) | kiểm lại khoá trong giao dịch mới; khoá chưa có báo giá ⇒ trả đúng lỗi đó |
+| khác | mất kết nối, hết thời hạn giao dịch… | kiểm lại khoá; không có ⇒ `500` (giao diện coi là chưa rõ kết quả) |
+| **không kiểm được khoá** (PR287-R1-BIZ-02) | giao dịch đọc khoá — kiểm trước khi ghi, kiểm lại sau lỗi của lần thử hoặc sau lỗi nghiệp vụ ở bước (4) — tự nó lỗi: mất kết nối, hết chỗ trong pool (`P2024`), hết giờ câu lệnh (`57014`)… | `503 QUICK_OUTCOME_UNKNOWN` (`retryable: true, outcomeUnknown: true`): **chưa rõ** báo giá đã lưu hay chưa. Không trả lỗi của lần thử, không trả `QUICK_RETRY_LATER` (câu "chưa lưu được" chỉ đúng khi đã kiểm lại và chắc chắn khoá chưa có báo giá). `403` / `409` của 3.2.1 trong lúc kiểm khoá vẫn giữ nguyên |
+
+Phân loại chỉ chọn **cách xử lý**, không quyết định kết quả: với **mọi** lỗi (trừ lần thử lại còn lượt), máy chủ luôn kiểm lại `clientQuoteId` trong **giao dịch mới** (không dùng lại giao dịch đã hỏng) trước tiên. Có báo giá ⇒ áp 3.2.1; chỉ khi khoá chưa có báo giá mới trả lỗi của lần thử. Nhờ vậy hai lần gửi đồng thời cùng khoá và cùng mã số thuế không bao giờ trả "mã số thuế trùng" cho chính người dùng đó. `QUICK_RETRY_LATER` và `QUICK_OUTCOME_UNKNOWN` là hai mã `503` được bộ lọc lỗi trả nguyên mã + thông điệp (`EXPOSED_503`, cùng hai mã có từ trước); mọi `5xx` khác vẫn bị che như cũ.
+
+**Hợp đồng khi chưa rõ kết quả (PR287-R1-BIZ-02).** Thông điệp của `QUICK_OUTCOME_UNKNOWN` không nói "chưa lưu". Cách xử lý đúng ở giao diện (PR B): gửi lại **đúng** yêu cầu với **cùng** `clientQuoteId` — đã lưu thì nhận `200 replayed`, chưa lưu thì tạo đúng một lần; không sinh khoá mới, không coi là thất bại chắc chắn. Máy chủ ghi nhật ký cảnh báo chỉ gồm loại lỗi và mã lỗi, không ghi thông điệp hay dữ liệu.
+
+**Đo hiệu năng.** Báo giá 300 dòng (T1, khách mới + cơ hội mới) qua `POST /quotes/quick` trên PostgreSQL 18 cụm tạm ở máy lập trình: khoảng 0,2 giây mỗi lần (bài kiểm in số đo; ngưỡng chặn trong bài kiểm là 15 giây).
+
+**Bài kiểm.** `quick-quote.classify.spec.ts` (C3, tiền tố tên ô) · `quick-quote.service.spec.ts` (C4, C5, C8 phần đơn vị; R1-BIZ-01 kiểm khoá trước kiểm nghiệp vụ; R1-BIZ-02 giao dịch kiểm khoá mất kết nối / hết chỗ trong pool / hết giờ câu lệnh ở cả ba chỗ kiểm) · `test/quotes.quick.int-spec.ts` trên PostgreSQL (A1–A4, B1, B8, C1, C2, C6, C7, C8, D1–D5, rollback, 300 dòng; R1-BIZ-01a mất quyền tạo khách vẫn nhận lại; R1-BIZ-01b ba thân sai nghiệp vụ cùng khoá đã lưu, kèm đối chứng cùng thân với khoá mới bị từ chối). Các ca đồng thời C1, C2, C7, C8 bắn hai yêu cầu cùng lúc; khi chạy thử ở máy đã xác nhận lần thua thật sự đi qua nhánh trùng khoá chính / trùng mã số thuế rồi kiểm lại khoá (không phải chạy lần lượt). C2: bản nháp không đồng bộ giá trị cơ hội (mục 8 — chỉ khi gửi), nên bài kiểm xác nhận đúng 1 báo giá và cơ hội **không bị sửa**.

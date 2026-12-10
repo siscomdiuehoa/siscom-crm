@@ -20,5 +20,7 @@ import { OpportunityWritesService } from './opportunities.write.service';
   imports: [AuthModule, AuditModule, PrismaModule, ActivitiesModule],
   controllers: [CustomerOpportunitiesController, OpportunitiesController],
   providers: [OpportunitiesService, OpportunityWritesService, OpportunityLifecycleService, OpportunityActivitiesService, OpportunityDocumentsService, OpportunityChoicesService, { provide: OPP_EMPLOYEE_ACCESS, useClass: DbOppEmployeeAccess }],
+  // BIZ-02: QuickQuoteModule gọi OpportunityWritesService.createInTx trong giao dịch của nó.
+  exports: [OpportunityWritesService],
 })
 export class OpportunitiesModule {}

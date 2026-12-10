@@ -27,6 +27,11 @@ type Tx = Prisma.TransactionClient;
 type Db = Pick<Tx, 'customer' | 'lookupItem'>;
 type Kind = 'create' | 'update' | 'restore';
 type Box = { taxId: string | null; excludeId?: string };
+// BIZ-02: kết quả phần kiểm không chạm DB của "tạo khách" (prepareCreate) — đầu vào của createInTx.
+export interface PreparedCustomer {
+  dto: CreateCustomerDto; scope: Scope; wantOwner: string | null | undefined; ownerReason: string | null;
+  name: string; phone: string | null; taxId: string | null; email: string | null; website: string | null;
+}
 
 const REDACTED = new Set(['phone', 'phoneE164', 'email', 'address', 'note']);
 const REDACTED_TEXT = '(đã thay đổi)';
@@ -241,7 +246,15 @@ export class CustomersService {
 
   // ───── tạo ─────
   async create(ctx: RequestCtx, dto: CreateCustomerDto) {
-    const { actor } = ctx;
+    const p = this.prepareCreate(ctx.actor, dto);
+    return this.guarded(ctx.actor, 'create', { taxId: p.taxId }, () => this.inTx(async (tx) => {
+      const created = await this.createInTx(tx, ctx, p);
+      return toDetail(await tx.customer.findUniqueOrThrow({ where: { id: created.id }, include: CUSTOMER_DETAIL_INCLUDE }));
+    }));
+  }
+
+  // BIZ-02 (tách lõi): phần kiểm KHÔNG chạm DB của "tạo khách" — 403 thiếu mã, 400 sai định dạng. Dùng chung cho POST /customers và POST /quotes/quick.
+  prepareCreate(actor: Actor, dto: CreateCustomerDto): PreparedCustomer {
     const scope = this.scopeOf(actor, 'customer.create');
     // B-3: chủ sở hữu theo phạm vi (OWN/DEPARTMENT không gửi => chính người tạo, D14); ứng viên được kiểm tồn tại/ACTIVE/cùng phạm vi trong transaction.
     const wantOwner = ownerIdForCreate(actor, scope, blank(dto.ownerId));
@@ -253,25 +266,35 @@ export class CustomersService {
     const email = blank(dto.email) ?? null;
     const website = blank(dto.website) ?? null;
     this.checkFormats({ phone, taxId, email, website });
-    const box: Box = { taxId };
-    return this.guarded(actor, 'create', box, () => this.inTx(async (tx) => {
-      const ids = await this.resolveLookups(tx, { tier: blank(dto.tier) ?? DEFAULT_TIER_CODE, status: blank(dto.status) ?? DEFAULT_STATUS_CODE, industry: blank(dto.industry), source: blank(dto.source), province: blank(dto.province) }, true);
-      if (taxId) await this.assertTaxFree(tx, actor, taxId);
-      let ownerId: string | null = null;
-      if (wantOwner) { const cand = await loadOwnerCandidate(tx, wantOwner); assertOwnerInScope(actor, scope, cand); ownerId = cand.id; }
-      const shortName = blank(dto.shortName) ?? deriveShortName(name);
-      const data = {
-        name, shortName, taxId, phone, phoneE164: phone ? normalizePhoneE164(phone) : null, email, website,
-        address: blank(dto.address) ?? null, note: blank(dto.note) ?? null, tags: dto.tags ?? [],
-        tierId: ids.tier as string, statusId: ids.status as string,
-        industryId: ids.industry ?? null, sourceId: ids.source ?? null, provinceId: ids.province ?? null,
-        ownerId, createdById: actor.employeeId, updatedById: actor.employeeId,
-      }; // code/id/version/revenue: để PostgreSQL/Prisma tự sinh; không bao giờ nhận từ client
-      const created = await tx.customer.create({ data, select: { id: true, code: true } });
-      if (ownerId) await openOwnerAssignment(tx, { customerId: created.id, employeeId: ownerId, assignedById: actor.employeeId, reason: ownerReason });
-      await this.audit.record(tx, { action: 'customer.create', entityType: 'customer', entityId: created.id, entityCode: created.code, summary: 'Tạo khách hàng ' + created.code, changes: diffFields({}, { name, shortName, taxId, phone, phoneE164: data.phoneE164, email, website, address: data.address, note: data.note, tags: data.tags, ownerId }), actorEmployeeId: actor.employeeId, requestId: ctx.requestId });
-      return toDetail(await tx.customer.findUniqueOrThrow({ where: { id: created.id }, include: CUSTOMER_DETAIL_INCLUDE }));
-    }));
+    return { dto, scope, wantOwner, ownerReason, name, phone, taxId, email, website };
+  }
+
+  // BIZ-02 (tách lõi): phần GHI của "tạo khách", chạy trong transaction của người gọi. Lỗi DB để nguyên (người gọi tự đổi sang lỗi nghiệp vụ).
+  async createInTx(tx: Tx, ctx: RequestCtx, p: PreparedCustomer): Promise<{ id: string; code: string; phone: string | null }> {
+    const { actor } = ctx;
+    const { dto, scope, wantOwner, ownerReason, name, phone, taxId, email, website } = p;
+    const ids = await this.resolveLookups(tx, { tier: blank(dto.tier) ?? DEFAULT_TIER_CODE, status: blank(dto.status) ?? DEFAULT_STATUS_CODE, industry: blank(dto.industry), source: blank(dto.source), province: blank(dto.province) }, true);
+    if (taxId) await this.assertTaxFree(tx, actor, taxId);
+    let ownerId: string | null = null;
+    if (wantOwner) { const cand = await loadOwnerCandidate(tx, wantOwner); assertOwnerInScope(actor, scope, cand); ownerId = cand.id; }
+    const shortName = blank(dto.shortName) ?? deriveShortName(name);
+    const data = {
+      name, shortName, taxId, phone, phoneE164: phone ? normalizePhoneE164(phone) : null, email, website,
+      address: blank(dto.address) ?? null, note: blank(dto.note) ?? null, tags: dto.tags ?? [],
+      tierId: ids.tier as string, statusId: ids.status as string,
+      industryId: ids.industry ?? null, sourceId: ids.source ?? null, provinceId: ids.province ?? null,
+      ownerId, createdById: actor.employeeId, updatedById: actor.employeeId,
+    }; // code/id/version/revenue: để PostgreSQL/Prisma tự sinh; không bao giờ nhận từ client
+    const created = await tx.customer.create({ data, select: { id: true, code: true } });
+    if (ownerId) await openOwnerAssignment(tx, { customerId: created.id, employeeId: ownerId, assignedById: actor.employeeId, reason: ownerReason });
+    await this.audit.record(tx, { action: 'customer.create', entityType: 'customer', entityId: created.id, entityCode: created.code, summary: 'Tạo khách hàng ' + created.code, changes: diffFields({}, { name, shortName, taxId, phone, phoneE164: data.phoneE164, email, website, address: data.address, note: data.note, tags: data.tags, ownerId }), actorEmployeeId: actor.employeeId, requestId: ctx.requestId });
+    return { id: created.id, code: created.code, phone };
+  }
+
+  // BIZ-02: lỗi trùng mã số thuế khi đua nhau => đúng lỗi nghiệp vụ như POST /customers (chỉ lộ mã/tên khi người gọi xem được khách kia).
+  async duplicateTaxError(actor: Actor, taxId: string): Promise<DomainException> {
+    const c = await this.conflictFor(this.prisma, actor, taxId);
+    return customerErrors.duplicateTaxId(c.visible);
   }
 
   // ───── sửa ─────

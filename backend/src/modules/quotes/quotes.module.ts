@@ -22,6 +22,8 @@ export function quoteNoStore(_req: Request, res: Response, next: NextFunction): 
   imports: [AuthModule, AuditModule, PrismaModule],
   controllers: [OpportunityQuotesController, QuotesController],
   providers: [QuotesService, QuotesWriteService, QuotesSetupService],
+  // BIZ-02: QuickQuoteModule (POST /quotes/quick) gọi lại lõi ghi / đọc trong giao dịch của nó.
+  exports: [QuotesService, QuotesWriteService],
 })
 export class QuotesModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {

@@ -177,6 +177,18 @@ export class QuotesWriteService {
     const scopeOf = this.scopeOf(actor);
     if (scopeOf('quote.create') === null) throw quoteErrors.forbidden('Không có quyền lập báo giá.');
     return this.inTx(async (tx) => {
+      const q = await this.createInTx(tx, ctx, opportunityId, dto);
+      return this.reads.detailIn(tx, actor, scopeOf, q.id);
+    });
+  }
+
+  // BIZ-02 (tách lõi): phần GHI của "lập báo giá", chạy trong transaction của người gọi. Lỗi DB để nguyên (người gọi tự đổi sang lỗi nghiệp vụ).
+  // quoteId: CHỈ đường POST /quotes/quick truyền (khoá chống ghi lặp do trình duyệt sinh — kế hoạch BIZ-02 mục 3.2); mọi đường khác để DB tự sinh.
+  async createInTx(tx: Tx, ctx: RequestCtx, opportunityId: string, dto: CreateQuoteDto, quoteId?: string): Promise<{ id: string; code: string }> {
+    const { actor } = ctx;
+    const scopeOf = this.scopeOf(actor);
+    if (scopeOf('quote.create') === null) throw quoteErrors.forbidden('Không có quyền lập báo giá.');
+    {
       const opp = await this.lockOpportunity(tx, opportunityId);
       if (!opp || !readsFull(actor, scopeOf, refOf(opp))) throw quoteErrors.opportunityNotFound();
       if (!allowsQuoteWrite(actor, scopeOf, 'quote.create', refOf(opp))) throw quoteErrors.forbidden('Chỉ người phụ trách cơ hội được lập báo giá.');
@@ -185,7 +197,7 @@ export class QuotesWriteService {
       if (!t) throw quoteErrors.templateNotFound();
       if (!t.isActive) throw quoteErrors.templateInactive();
       const p = await this.reads.prefillIn(tx, actor, opp, t);
-      const q = await tx.quote.create({ data: { opportunityId: opp.id, customerId: opp.customerId, templateId: t.id, itemName: dto.itemName, createdById: actor.employeeId }, select: { id: true, code: true } });
+      const q = await tx.quote.create({ data: { ...(quoteId ? { id: quoteId } : {}), opportunityId: opp.id, customerId: opp.customerId, templateId: t.id, itemName: dto.itemName, createdById: actor.employeeId }, select: { id: true, code: true } });
       await tx.quoteVersion.create({
         data: {
           quoteId: q.id, versionNo: 1, codeSnapshot: q.code, itemName: dto.itemName, printTemplate: CURRENT_PRINT_TEMPLATE, templateName: t.name, title: t.title,
@@ -197,8 +209,8 @@ export class QuotesWriteService {
         },
       });
       await this.record(tx, ctx, 'quote.create', q, 'Tạo báo giá ' + q.code, { opportunityId: opp.id, templateId: t.id, versionNo: 1 });
-      return this.reads.detailIn(tx, actor, scopeOf, q.id);
-    });
+      return q;
+    }
   }
 
   // ───── PATCH /quotes/:id ─────
@@ -227,6 +239,17 @@ export class QuotesWriteService {
     const scopeOf = this.scopeOf(actor);
     if (scopeOf('quote.update') === null) throw quoteErrors.forbidden();
     return this.inTx(async (tx) => {
+      await this.saveDraftInTx(tx, ctx, id, no, dto);
+      return this.reads.detailIn(tx, actor, scopeOf, id);
+    });
+  }
+
+  // BIZ-02 (tách lõi): phần GHI của "lưu nháp", chạy trong transaction của người gọi. Lỗi DB để nguyên (người gọi tự đổi sang lỗi nghiệp vụ).
+  async saveDraftInTx(tx: Tx, ctx: RequestCtx, id: string, no: number, dto: SaveQuoteDraftDto): Promise<void> {
+    const { actor } = ctx;
+    const scopeOf = this.scopeOf(actor);
+    if (scopeOf('quote.update') === null) throw quoteErrors.forbidden();
+    {
       const { q, opp } = await this.loadQuote(tx, actor, scopeOf, id, 'quote.update');
       const v = this.versionOf(q, no);
       if (v.status !== 'DRAFT') throw quoteErrors.versionLocked();
@@ -271,8 +294,7 @@ export class QuotesWriteService {
       });
       await this.bump(tx, q);
       await this.record(tx, ctx, 'quote.version.save', q, 'Lưu nháp ' + q.code + ' v' + no, { versionNo: no, lineCount: parsed.rows.length, ...(priced?.changed ? { pricing: '(đã thay đổi)' } : {}) });
-      return this.reads.detailIn(tx, actor, scopeOf, id);
-    });
+    }
   }
 
   // ───── POST /quotes/:id/versions ─────
