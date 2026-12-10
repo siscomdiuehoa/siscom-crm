@@ -7,7 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AI_EGRESS_APPROVED, AI_PROVIDER_REGISTRY, AiChatService } from './ai-chat.service';
 import { AiController } from './ai.controller';
 import type { ApprovedExternal } from './execution/egress';
-import { buildApprovedExternal } from './guard/approved-external-prompts';
+import { APPROVED_EXTERNAL, buildApprovedExternal } from './guard/approved-external-prompts';
 import { buildProviderRegistry } from './provider/adapters';
 import { PrismaRunStore } from './store/run-store';
 import { AI_SWEEPER_OPTIONS, AI_SWEEP_STORE, AiSweeperService, DEFAULT_AI_SWEEPER_OPTIONS } from './sweeper.service';
@@ -24,7 +24,9 @@ const flag = (config: ConfigService, key: string, def: boolean): boolean => {
 
 // T1: bộ câu được gửi ra nhà cung cấp bên ngoài cho tiến trình này. Cờ phải là boolean true (đã qua validateEnv); chuỗi
 // "true" chưa qua kiểm không được tính. buildApprovedExternal tự kiểm lại production và tên database.
-export function egressApprovedFromConfig(config: ConfigService): ApprovedExternal {
+// Không có ConfigService (bộ kiểm tích hợp dựng AiModule riêng, không có ConfigModule): bộ đã duyệt hiện hành — không mở gõ tự do.
+export function egressApprovedFromConfig(config?: ConfigService): ApprovedExternal {
+  if (!config) return APPROVED_EXTERNAL;
   const url = config.get<unknown>('DATABASE_URL');
   return buildApprovedExternal({
     nodeEnv: String(config.get('NODE_ENV') ?? 'development'),
@@ -50,7 +52,7 @@ export function egressApprovedFromConfig(config: ConfigService): ApprovedExterna
           ANTHROPIC_API_KEY: typeof config.get('ANTHROPIC_API_KEY') === 'string' ? (config.get('ANTHROPIC_API_KEY') as string) : undefined,
         }),
     },
-    { provide: AI_EGRESS_APPROVED, inject: [ConfigService], useFactory: egressApprovedFromConfig },
+    { provide: AI_EGRESS_APPROVED, inject: [{ token: ConfigService, optional: true }], useFactory: egressApprovedFromConfig },
     { provide: AI_SWEEP_STORE, inject: [PrismaService], useFactory: (prisma: PrismaService) => new PrismaRunStore(prisma) },
     { provide: AI_SWEEPER_OPTIONS, inject: [ConfigService], useFactory: (config: ConfigService) => ({ ...DEFAULT_AI_SWEEPER_OPTIONS, enabled: flag(config, 'AI_SWEEPER_ENABLED', true) }) },
     AiChatService,
