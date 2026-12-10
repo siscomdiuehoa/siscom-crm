@@ -22,22 +22,48 @@ export const AI_PROVIDER_REGISTRY = Symbol('AI_PROVIDER_REGISTRY');
 // từ chối mỗi phút cho mỗi nhân viên, mỗi tiến trình. Đây KHÔNG phải Q3 (trần Q3 đếm trong CSDL, xem execution/limits.ts):
 // nó chỉ chặn việc gửi dồn câu hỏi bị từ chối, mất khi khởi động lại, không dùng chung giữa các tiến trình.
 export const AI_MAX_REJECTED_PER_EMPLOYEE_PER_MINUTE = 30;
+// Trần số nhân viên được nhớ cùng lúc (kế hoạch bản 2 mục 4: Map có giới hạn kích thước). Vượt trần thì dọn khoá hết hạn
+// trước, còn thiếu chỗ mới bỏ khoá cũ nhất — bộ nhớ của lớp này không bao giờ tăng theo số nhân viên lạ gửi tới.
+export const AI_REJECTION_LIMITER_MAX_KEYS = 10_000;
 export class RejectionLimiter {
   private readonly hits = new Map<string, number[]>();
-  constructor(private readonly max = AI_MAX_REJECTED_PER_EMPLOYEE_PER_MINUTE, private readonly windowMs = 60_000) {}
+  constructor(
+    private readonly max = AI_MAX_REJECTED_PER_EMPLOYEE_PER_MINUTE,
+    private readonly windowMs = 60_000,
+    private readonly maxKeys = AI_REJECTION_LIMITER_MAX_KEYS,
+  ) {}
   blocked(employeeId: string, at: number): boolean {
     return this.recent(employeeId, at).length >= this.max;
   }
   record(employeeId: string, at: number): void {
     const list = this.recent(employeeId, at);
     list.push(at);
+    // Chỉ cần giữ `max` mốc gần nhất để biết đã chạm trần hay chưa.
+    if (list.length > this.max) list.splice(0, list.length - this.max);
+    if (!this.hits.has(employeeId)) this.makeRoom(at);
     this.hits.set(employeeId, list);
+  }
+  size(): number {
+    return this.hits.size;
+  }
+  timestamps(employeeId: string): number {
+    return this.hits.get(employeeId)?.length ?? 0;
   }
   private recent(employeeId: string, at: number): number[] {
     const list = (this.hits.get(employeeId) ?? []).filter((t) => t > at - this.windowMs);
     if (list.length) this.hits.set(employeeId, list);
     else this.hits.delete(employeeId);
     return list;
+  }
+  private makeRoom(at: number): void {
+    if (this.hits.size < this.maxKeys) return;
+    for (const [k, list] of this.hits) if (list[list.length - 1] <= at - this.windowMs) this.hits.delete(k);
+    // Map giữ thứ tự thêm vào: khoá đầu tiên là khoá cũ nhất.
+    while (this.hits.size >= this.maxKeys) {
+      const oldest = this.hits.keys().next().value;
+      if (oldest === undefined) break;
+      this.hits.delete(oldest);
+    }
   }
 }
 
