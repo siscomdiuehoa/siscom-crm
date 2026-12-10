@@ -7,6 +7,7 @@ import { CustomerPicker } from '../opportunities/OpportunitiesPage.jsx';
 import { canCreate, todayVN, typeRequiresProject } from '../opportunities/opportunitiesModel.js';
 import { scopeOfUi } from '../opportunities/OpportunityActions.jsx';
 import { QuoteEditor } from './QuoteEditor.jsx';
+import { QuoteAiFilePanel } from './QuoteAiFilePanel.jsx';
 import { quoteCan } from './QuotesTab.jsx';
 import { SHEET_ROWS } from './quoteSheet.js';
 import { validateDraft } from './quotesModel.js';
@@ -44,6 +45,10 @@ export function QuoteNewPage({ ui }) {
   const [tpl, setTpl] = React.useState({ status: 'loading', items: [], error: null });
   const [mine, setMine] = React.useState({ status: 'idle', items: [], error: null });   // cơ hội đang mở của khách mà mình lập báo giá được
   const [errs, setErrs] = React.useState({});
+  // AI đọc tệp (Owner chốt 10/12/2026): mỗi lần điền là một đối tượng mới; aiUndo tăng = Hoàn tác; aiResult = ô / dòng vừa điền (để khung báo lại).
+  const [aiFill, setAiFill] = React.useState(null);
+  const [aiUndo, setAiUndo] = React.useState(0);
+  const [aiResult, setAiResult] = React.useState(null);
 
   // ───── Trạng thái lưu (kế hoạch BIZ-02 mục 3.4): editing · sending · uncertain · unverified · saved ─────
   const [qs, setQs] = React.useState(() => initialQuickState(newClientQuoteId()));
@@ -335,9 +340,10 @@ export function QuoteNewPage({ ui }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {head}
+      {draft ? <QuoteAiFilePanel ui={ui} disabled={locked} result={aiResult} onFill={(fill) => { setAiResult(null); setAiFill({ ...fill }); }} onUndo={() => { setAiUndo((n) => n + 1); setAiResult(null); }} /> : null}
       {draft ? (
         <QuoteEditor ui={ui} q={null} v={draft} submit={submit} busy={qs.phase === 'sending'} locked={locked} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} linesTop={linesTop}
-          minRows={ui.mobile ? 0 : SHEET_ROWS} onHead={onHead}
+          minRows={ui.mobile ? 0 : SHEET_ROWS} onHead={onHead} aiFill={aiFill} aiUndo={aiUndo} onAiFilled={setAiResult}
           notesNote="Bốn ô trên được ghi nhớ riêng cho loại báo giá đang chọn: bạn sửa rồi lưu báo giá thì lần sau lập báo giá cùng loại sẽ tự điền lại như vậy."
           quoterNote="Tự điền theo tài khoản đang đăng nhập, sửa được. Chức vụ, điện thoại, email bạn sửa ở đây sẽ được ghi nhớ làm mặc định cho các báo giá sau."
           autoFillNote="Các ô dưới đây IN TRÊN tờ báo giá. Chọn khách có sẵn thì các ô tự điền — sửa được khi tờ báo giá cần ghi khác hồ sơ. Ngày báo giá mặc định là hôm nay, hiệu lực tự cộng theo loại báo giá — đều sửa được. Ô để trống ở khối người báo giá (cuối trang) sẽ được điền từ hồ sơ của bạn khi lưu." />

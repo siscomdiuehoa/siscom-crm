@@ -1,0 +1,95 @@
+// Run: node --test tests/quoteAiFill.test.mjs   (cũng chạy trong CI qua import ở tests/quoteQuickCreate.test.mjs)
+// AI đọc tệp trong trang "Tạo báo giá" (Owner chốt "Theo đề xuất" 10/12/2026). Phần thuần (không React): chỉ điền ô đang
+// trống, chèn dòng hàng lên trên khối hàng ghim, tóm tắt tệp đã đọc, kiểm tệp trước khi tải lên. Dữ liệu giả.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { applyAiFill, headFromContacts, fileSummary, warningTexts, checkPickedFile, AI_HEAD_KEYS } from '../src/features/quotes/quoteAiFill.js';
+import { emptyLine } from '../src/features/quotes/quotesModel.js';
+
+const form = (over = {}) => ({ clientName: '', clientCompany: 'Công ty đã gõ', projectName: '', clientAddress: '', clientPhone: '', clientEmail: '', lines: [emptyLine(), emptyLine(), emptyLine()], ...over });
+
+describe('headFromContacts', () => {
+  it('lấy số và email đầu tiên', () => {
+    assert.deepEqual(headFromContacts({ phones: ['0912345678', '0283812345'], emails: ['a@vi-du.vn'] }), { clientPhone: '0912345678', clientEmail: 'a@vi-du.vn' });
+    assert.deepEqual(headFromContacts({ phones: [], emails: [] }), {});
+    assert.deepEqual(headFromContacts(null), {});
+  });
+});
+
+describe('applyAiFill — ô đầu trang', () => {
+  it('chỉ điền ô đang trống, giữ ô người dùng đã gõ, trả danh sách ô đã điền', () => {
+    const r = applyAiFill(form(), { head: { clientCompany: 'Công ty AI', clientPhone: '0912345678', projectName: '  Nhà xưởng A  ' } });
+    assert.equal(r.form.clientCompany, 'Công ty đã gõ');
+    assert.equal(r.form.clientPhone, '0912345678');
+    assert.equal(r.form.projectName, 'Nhà xưởng A');
+    assert.deepEqual(r.keys.sort(), ['clientPhone', 'projectName']);
+    assert.equal(r.lineCount, 0);
+  });
+  it('bỏ qua khoá lạ và giá trị rỗng; cắt theo độ dài tối đa của ô', () => {
+    const r = applyAiFill(form(), { head: { costPriceVnd: '1', vatPercent: 10, clientName: '   ', clientAddress: 'x'.repeat(600) } });
+    assert.deepEqual(r.keys, ['clientAddress']);
+    assert.equal(r.form.clientAddress.length, 500);
+    assert.equal(r.form.costPriceVnd, undefined);
+    assert.ok(AI_HEAD_KEYS.includes('clientEmail'));
+  });
+  it('không đổi biểu mẫu gốc', () => {
+    const f = form();
+    applyAiFill(f, { head: { clientPhone: '0912345678' } });
+    assert.equal(f.clientPhone, '');
+  });
+});
+
+describe('applyAiFill — dòng hàng', () => {
+  it('thay hàng trống bằng dòng AI, đánh dấu ai, giữ hàng đã gõ và hàng ghim ở cuối, giữ đủ số hàng', () => {
+    const typed = { ...emptyLine(), description: 'Dòng đã gõ' };
+    const pinned = { ...emptyLine(), description: 'Vận chuyển', pinned: true };
+    const f = form({ lines: [typed, emptyLine(), emptyLine(), emptyLine(), pinned] });
+    const r = applyAiFill(f, { lines: [{ kind: 'ITEM', description: 'Quạt ly tâm', unit: 'cái', quantity: '2', note: 'Tầng 1', extra: { dk: '300' } }, { kind: 'SECTION', description: 'Hệ ống gió' }] });
+    assert.equal(r.lineCount, 2);
+    assert.equal(r.form.lines.length, 5);
+    assert.deepEqual(r.form.lines.map((l) => l.description), ['Dòng đã gõ', 'Quạt ly tâm', 'Hệ ống gió', '', 'Vận chuyển']);
+    const ai = r.form.lines[1];
+    assert.equal(ai.ai, true);
+    assert.equal(ai.unitPriceVnd, '');
+    assert.equal(ai.costPriceVnd, '');
+    assert.deepEqual(ai.extra, { dk: '300' });
+    assert.equal(r.form.lines[2].kind, 'SECTION');
+  });
+  it('không bao giờ nhận đơn giá hay giá vốn từ AI', () => {
+    const r = applyAiFill(form(), { lines: [{ kind: 'ITEM', description: 'Cửa gió', unitPriceVnd: '450.000', costPriceVnd: '300.000', quantity: '4' }] });
+    assert.equal(r.form.lines[0].unitPriceVnd, '');
+    assert.equal(r.form.lines[0].costPriceVnd, '');
+  });
+  it('bỏ dòng không có nội dung và không vượt giới hạn 300 dòng', () => {
+    const many = Array.from({ length: 320 }, (_, i) => ({ kind: 'ITEM', description: 'Dòng ' + i }));
+    const r = applyAiFill(form(), { lines: [{ kind: 'ITEM', description: '  ' }].concat(many) });
+    assert.equal(r.form.lines.length, 300);
+    assert.equal(r.form.lines[0].description, 'Dòng 0');
+  });
+});
+
+describe('fileSummary / warningTexts', () => {
+  it('tóm tắt loại tệp và số khối', () => {
+    const view = { kind: 'xlsx', sheetCount: 2, warnings: [], blocks: [{ type: 'table', rowCount: 12 }, { type: 'table', rowCount: 3, hidden: true }] };
+    assert.equal(fileSummary(view), 'Excel · 2 trang tính · 15 dòng');
+    assert.equal(fileSummary({ kind: 'docx', warnings: [], blocks: [{ type: 'paragraph' }, { type: 'table', rowCount: 4 }] }), 'Word · 1 đoạn văn · 1 bảng (4 dòng)');
+    assert.equal(fileSummary({ kind: 'pdf', pageCount: 3, warnings: [], blocks: [] }), 'PDF · 3 trang');
+  });
+  it('đổi mã cảnh báo sang câu tiếng Việt, không lặp', () => {
+    const t = warningTexts({ warnings: [{ code: 'HIDDEN_ROWS', where: 'Yêu cầu', count: 2 }, { code: 'SCANNED_PAGE', where: 'page 2' }, { code: 'SCANNED_PAGE', where: 'page 3' }] });
+    assert.deepEqual(t, ['Có 2 hàng bị ẩn ở "Yêu cầu" — không dùng.', 'Có trang là ảnh chụp (bản đầu chưa đọc ảnh) — không dùng.']);
+  });
+});
+
+describe('checkPickedFile', () => {
+  it('nhận .xlsx .docx .pdf đến 10 MB', () => {
+    assert.equal(checkPickedFile({ name: 'Yeu cau.XLSX', size: 1000 }), null);
+    assert.equal(checkPickedFile({ name: 'a.pdf', size: 10 * 1024 * 1024 }), null);
+  });
+  it('từ chối loại khác, tệp cũ và tệp quá lớn', () => {
+    assert.match(checkPickedFile({ name: 'a.xls', size: 10 }), /\.xlsx/);
+    assert.match(checkPickedFile({ name: 'anh.jpg', size: 10 }), /ảnh/);
+    assert.match(checkPickedFile({ name: 'a.docx', size: 10 * 1024 * 1024 + 1 }), /10 MB/);
+    assert.match(checkPickedFile({ name: 'a.docx', size: 0 }), /rỗng/);
+  });
+});

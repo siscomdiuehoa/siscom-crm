@@ -105,7 +105,14 @@ function validateAiEnv(str: (k: string) => string, nodeEnv: string, errors: stri
   if (trialFreeRaw === 'true' && nodeEnv === 'production') errors.push('Môi trường production không được đặt AI_TRIAL_FREE_INPUT_ENABLED=true');
   if (trialFreeRaw === 'true' && !isTrialDatabaseUrl(str('DATABASE_URL'))) errors.push('AI_TRIAL_FREE_INPUT_ENABLED=true chỉ dùng được với database thử (tên bắt đầu bằng siscom_crm_test_)');
 
+  // Đọc tệp của khách trong trang Tạo báo giá (Owner chốt 10/12/2026). Công tắc riêng, mặc định TẮT ở mọi môi trường (thiết kế
+  // đọc tệp C.2.4a): tắt thì đường đọc tệp trả mã cố định và không sinh tiến trình con. Production cần K7 + Owner duyệt riêng.
+  const fileReaderRaw = (str('QUOTE_FILE_READER_ENABLED') || 'false').toLowerCase();
+  if (fileReaderRaw !== 'true' && fileReaderRaw !== 'false') errors.push('QUOTE_FILE_READER_ENABLED phải là true hoặc false');
+  if (fileReaderRaw === 'true' && nodeEnv === 'production') errors.push('Môi trường production chưa được phép đặt QUOTE_FILE_READER_ENABLED=true');
+
   return {
+    QUOTE_FILE_READER_ENABLED: fileReaderRaw === 'true',
     AI_FAKE_PROVIDER_ENABLED: fakeRaw === 'true',
     AI_PROVIDER_TIMEOUT_MS: timeout,
     AI_ANTHROPIC_ENABLED: anthropicRaw === 'true',

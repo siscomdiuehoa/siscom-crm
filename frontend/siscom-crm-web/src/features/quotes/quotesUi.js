@@ -64,6 +64,19 @@ export function createQuotesController(repo, describe, hooks = {}) {
     // Mặc định của CHÍNH người đang đăng nhập theo TỪNG loại báo giá (câu chào, điều khoản, thông tin tài khoản, ghi chú nội bộ) — mục 29.
     myTemplateDefaults(templateId) { return read('/quotes/my-template-defaults/' + encodeURIComponent(templateId)); },
     async saveMyTemplateDefaults(templateId, d) { try { return { ok: true, data: await req('PUT', '/quotes/my-template-defaults/' + encodeURIComponent(templateId), d) }; } catch (e) { return { ok: false, error: err(e) }; } },
+    // ───── Đọc tệp của khách (trang "Tạo báo giá", Owner chốt 10/12/2026) ─────
+    // Không dùng khung `write` (không khoá nút lưu, không làm mới danh sách): đọc tệp không ghi gì lên máy chủ.
+    async fileStatus() {
+      if (typeof repo.quoteFile !== 'function') return { ok: true, data: { enabled: false, ai: false } };
+      try { return { ok: true, data: await repo.quoteFile('GET', '/quote-file/status') }; } catch (e) { return { ok: false, error: err(e) }; }
+    },
+    async fileRead(file) {
+      try {
+        const fd = new FormData();
+        fd.append('file', file, file.name);
+        return { ok: true, data: await repo.quoteFile('POST', '/quote-file/read', fd, { form: true }) };
+      } catch (e) { return { ok: false, error: err(e) }; }
+    },
     // ───── Ghi ─────
     // BIZ-02 PR B: lưu MỘT lần từ trang "Tạo báo giá" (POST /quotes/quick, mục 34). body dựng sẵn ở quoteQuickCreate.buildQuickBody; lần gửi lại
     // dùng đúng bản chụp. Thành công => { ok, data, replayed }; lỗi => như mọi thao tác ghi. Không thử lại ngầm ở đây (trang quyết định, Q3).

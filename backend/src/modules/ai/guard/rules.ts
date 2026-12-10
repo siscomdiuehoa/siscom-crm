@@ -159,3 +159,18 @@ export function classifyText(raw: string): DataClass[] {
   if (PHONE.test(digits) || EMAIL.test(digits) || CUSTOMER_CODE.test(digits)) found.add('CUSTOMER_DATA');
   return [...found];
 }
+
+// Đọc tệp báo giá (Owner chốt Q5 ngày 10/12/2026: số điện thoại và email bị che khi gửi AI). Che bằng CHÍNH ba mẫu mà
+// classifyText dùng để nhận diện dữ liệu khách, trên cùng chuỗi đã chuẩn hoá, nên văn bản sau khi che không còn bị xếp
+// CUSTOMER_DATA vì các mẫu này. Hàm thuần, không ghi log nội dung.
+const PHONE_ALL = new RegExp(PHONE.source, 'gu');
+const EMAIL_ALL = new RegExp(EMAIL.source, 'gu');
+const CUSTOMER_CODE_ALL = new RegExp(CUSTOMER_CODE.source, 'giu');
+export function maskCustomerData(raw: string): string {
+  return raw
+    .normalize('NFKC')
+    .replace(INVISIBLE, '')
+    .replace(EMAIL_ALL, '[email]')
+    .replace(PHONE_ALL, '[điện thoại]')
+    .replace(CUSTOMER_CODE_ALL, '[mã khách]');
+}
