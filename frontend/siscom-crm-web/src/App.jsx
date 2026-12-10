@@ -25,6 +25,8 @@ import { QuotePrintRoute } from './features/quotes/QuotePrint.jsx';
 import { MyQuoteDefaultsRoute, QuoteTemplatesRoute } from './features/quotes/QuoteSetup.jsx';
 import { parseQuotesRoute, quotesNav } from './features/quotes/quotesModel.js';
 import { canManageAccounts, accountsNav } from './features/accounts/accountsModel.js';
+import { parseAiRoute, aiNav, canUseAi } from './features/ai/aiChatModel.js';
+import { AiChatRoute } from './features/ai/AiChatPage.jsx';
 import ApiModeUnsupported, { API_UNSUPPORTED_NOTE } from './features/apiMode/ApiModeUnsupported.jsx';
 import ChangePasswordDialog from './features/auth/ChangePasswordDialog.jsx';
 import { CHANGE_PASSWORD_UI_TEXT } from './auth/changePasswordModel.js';
@@ -49,6 +51,7 @@ function parseRoute(h) {
   const p = (h || '').replace(/^#\/?/, '').split('/');
   if (p[0] === 'activities') return parseTasksRoute(p); // B3 A8: #/activities[/:filter], #/activities/view/:id
   if (p[0] === 'pipeline') return parseOpportunitiesRoute(p); // Sales S10: #/pipeline, #/pipeline/view/:id
+  if (p[0] === 'ai') return parseAiRoute(p); // R1-7a "Hỏi AI": #/ai, #/ai/:id
   if (p[0] === 'quotes') return parseQuotesRoute(p); // Báo giá Q7 / Q8a: #/quotes, #/quotes/:id, #/quotes/:id/print[/:no]
   if (p[0] === 'customers' && p[1]) { let id = p[1]; try { id = decodeURIComponent(id); } catch (e) { /* malformed %-escape: keep the raw text; the id check rejects it, the app must not crash */ } return { page: 'customers', id }; }
   return { page: p[0] || 'dashboard' };
@@ -122,7 +125,9 @@ function SiscomCrmApp({ session = null, customerApi = undefined } = {}) {
   const ACCOUNTS = API_ON && CUSTOMER_API.accounts && canManageAccounts((p) => (me && me.permissions ? me.permissions[p] : null)) ? CUSTOMER_API.accounts : null;
   // Báo giá Q8a: không có quote.read => thanh bên không có mục "Báo giá" (mục 10).
   const QUOTES_ON = !!(API_ON && CUSTOMER_API.quotes && API_CAN('quote.read'));
-  const NAV = React.useMemo(() => { const base = quotesNav(accountsNav(NAV0, !!ACCOUNTS), API_ON, QUOTES_ON); if (!TASKS) return base; const i = base.findIndex((n) => n.id === 'customers'); return [...base.slice(0, i + 1), { id: 'activities', label: 'Công việc', icon: 'list-checks' }, ...base.slice(i + 1)]; }, [NAV0, TASKS, ACCOUNTS, API_ON, QUOTES_ON]);
+  // R1-7a: trang "Hỏi AI" chỉ ở chế độ API và khi máy chủ cấp ai.sales.use hoặc ai.knowledge.use; không có => thanh bên như cũ, không gọi /ai.
+  const AI_ON = !!(API_ON && CUSTOMER_API.ai && canUseAi(API_CAN));
+  const NAV = React.useMemo(() => { const base = aiNav(quotesNav(accountsNav(NAV0, !!ACCOUNTS), API_ON, QUOTES_ON), API_ON, AI_ON); if (!TASKS) return base; const i = base.findIndex((n) => n.id === 'customers'); return [...base.slice(0, i + 1), { id: 'activities', label: 'Công việc', icon: 'list-checks' }, ...base.slice(i + 1)]; }, [NAV0, TASKS, ACCOUNTS, API_ON, QUOTES_ON, AI_ON]);
   // Sales S10: mục "Cơ hội kinh doanh" mở màn hình thật CHỈ khi máy chủ cấp mã đọc cơ hội (đầy đủ hoặc theo việc); không có => giữ trạng thái "chưa vận hành" như cũ.
   const OPPS = API_ON && CUSTOMER_API.opportunities && canSeeOpportunities((p) => (me && me.permissions ? me.permissions[p] : null)) ? CUSTOMER_API.opportunities : null;
   const tasksState = useCustomerApiState(TASKS);
@@ -209,6 +214,8 @@ function SiscomCrmApp({ session = null, customerApi = undefined } = {}) {
     else if (route.create) body = <QuoteNewRoute ui={ui} allowed={allowed} />;
     else body = !route.id ? <QuotesListRoute ui={ui} allowed={allowed} /> : route.print ? <QuotePrintRoute ui={ui} id={route.id} no={route.print} allowed={allowed} /> : <QuoteRoute ui={ui} id={route.id} allowed={allowed} />;
   }
+  // R1-7a: #/ai, #/ai/:id ở chế độ API — có quyền => trang thật; không (gõ thẳng địa chỉ) => "không có quyền", không gọi máy chủ.
+  else if (route.page === 'ai' && API_ON) { title = 'Hỏi AI'; crumbs = ['SISCOM CRM', 'AI', 'Hỏi AI']; body = <AiChatRoute ui={ui} convId={route.convId || null} invalid={!!route.invalid} allowed={AI_ON} />; }
   else if (route.page === 'accounts' && API_ON) { title = 'Tài khoản'; crumbs = ['SISCOM CRM', 'Vận hành', 'Tài khoản']; body = <AccountsRoute ui={ui} allowed={!!ACCOUNTS} />; }
   else if (route.page === 'customers' && route.id && CUSTOMER_API) { title = 'Chi tiết khách hàng'; crumbs = ['SISCOM CRM', 'Khách hàng', 'Chi tiết']; body = <CustomerApiDetail ui={ui} id={route.id} />; }
   else if (route.page === 'customers' && route.id) { title = cust ? cust.short : 'Không tìm thấy'; crumbs = ['SISCOM CRM', 'Khách hàng', route.id]; body = cust ? <CustomerProfilePage ui={ui} c={cust} /> : <div className="sg-card sg-solid"><EmptyState kind="search" title="Không tìm thấy khách hàng" description={'Mã ' + route.id + ' không tồn tại hoặc đã bị xoá.'} action={<Button onClick={() => navigate('/customers')}>Về danh sách</Button>} /></div>; }
@@ -231,7 +238,7 @@ function SiscomCrmApp({ session = null, customerApi = undefined } = {}) {
           <div style={{ position: 'relative', height: '100%', animation: 'sg-fade-up var(--dur-slow) var(--ease-out)' }}>{sidebar({ onToggle: () => setNavOpen(false), className: 'sg-glass-strong' })}</div>
         </div>) : null) : sidebar({ collapsed, onToggle: () => setCollapsed(!collapsed) })}
       <main className="sg-scroll" style={{ flex: 1, minWidth: 0, overflow: 'auto', position: 'relative' }}>
-        <Topbar title={title} breadcrumbs={crumbs} search={q} onSearch={setQ} notifications={API_ON ? bell : 5} onNotifications={TASKS ? bellTarget : undefined} onAskAI={API_ON ? undefined : () => setChat(true)} onMenu={mobile ? () => setNavOpen(true) : undefined}
+        <Topbar title={title} breadcrumbs={crumbs} search={q} onSearch={setQ} notifications={API_ON ? bell : 5} onNotifications={TASKS ? bellTarget : undefined} onAskAI={API_ON ? (AI_ON ? () => navigate('/ai') : undefined) : () => setChat(true)} onMenu={mobile ? () => setNavOpen(true) : undefined}
           user={{ name: API_ON ? sessionUser.name : user.name }} actions={<>{API_ON ? null : <RoleSwitch user={user} setUserId={setUserId} />}<ThemeSwitch mode={mode} setMode={setMode} />{changePasswordButton}{logoutButton}</>} />
         <div role="note" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px var(--page-gutter)', font: 'var(--type-caption)', color: 'var(--warning-text)', background: 'var(--warning-soft)', borderBottom: '1px solid var(--warning-border)', flexWrap: 'wrap' }}>
           <Icon name={API_ON ? 'server' : 'flask-conical'} size={14} />

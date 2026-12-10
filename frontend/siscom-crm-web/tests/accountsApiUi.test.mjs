@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import React from 'react';
 import { installDom, text, findAll, buttonByText, inputByLabel, click, type, keydown } from './helpers/miniDom.mjs';
+import './aiChatUi.test.mjs'; // R1-7a "Hỏi AI": chạy kèm trong CI (không đổi danh sách tệp của CI)
 
 const BASE = 'http://127.0.0.1:3000/api/v1';
 const ON = { VITE_CRM_API_ENABLED: 'true', VITE_CRM_API_BASE: BASE };

@@ -132,6 +132,16 @@ export function createCustomerApi(config, fetchImpl, options) {
       if (!/^\/(quotes(\/|\?|$)|opportunities\/[0-9a-fA-F-]{36}\/quotes(\/|\?|$))/.test(p) || /\.\.|\/\//.test(p)) throw new Error('Đường dẫn API báo giá không hợp lệ.');
       return await call(method, p, body);
     },
+    // R1-7a "Hỏi AI": MỘT cổng cho ĐÚNG 5 đường dẫn của API /ai (R1-5b-2), kiểm cả phương thức; đường dẫn khác bị từ chối trước khi gọi mạng.
+    async aiRequest(method, path, body) {
+      const m = String(method); const p = String(path);
+      const ok = m === 'GET' ? AI_GET.some((re) => re.test(p)) : m === 'POST' ? AI_POST.some((re) => re.test(p)) : false;
+      if (!ok) throw new Error('Đường dẫn API AI không hợp lệ.');
+      return await call(m, p, body);
+    },
     qs,
   };
 }
+const AI_ID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
+const AI_GET = [/^\/ai\/agents$/, /^\/ai\/conversations(\?agentCode=(sales|knowledge))?$/, new RegExp('^/ai/conversations/' + AI_ID + '$')];
+const AI_POST = [/^\/ai\/conversations$/, new RegExp('^/ai/conversations/' + AI_ID + '/messages$')];
