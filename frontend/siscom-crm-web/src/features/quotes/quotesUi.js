@@ -65,6 +65,17 @@ export function createQuotesController(repo, describe, hooks = {}) {
     myTemplateDefaults(templateId) { return read('/quotes/my-template-defaults/' + encodeURIComponent(templateId)); },
     async saveMyTemplateDefaults(templateId, d) { try { return { ok: true, data: await req('PUT', '/quotes/my-template-defaults/' + encodeURIComponent(templateId), d) }; } catch (e) { return { ok: false, error: err(e) }; } },
     // ───── Ghi ─────
+    // BIZ-02 PR B: lưu MỘT lần từ trang "Tạo báo giá" (POST /quotes/quick, mục 34). body dựng sẵn ở quoteQuickCreate.buildQuickBody; lần gửi lại
+    // dùng đúng bản chụp. Thành công => { ok, data, replayed }; lỗi => như mọi thao tác ghi. Không thử lại ngầm ở đây (trang quyết định, Q3).
+    async quick(body) {
+      if (typeof repo.quoteQuick !== 'function') return { ok: false, error: { kind: 'config', title: 'Chưa bật API báo giá', message: 'Chế độ này chưa lưu được báo giá.' }, fieldErrors: {} };
+      const r = await write('quick', null, async () => {
+        const x = await repo.quoteQuick(body);
+        if (!x || !x.data || typeof x.data.id !== 'string') { const e = new TypeError('Phản hồi lưu báo giá sai cấu trúc.'); throw e; }
+        return x;
+      });
+      return r.ok ? { ok: true, data: r.data.data, replayed: r.data.replayed === true } : r;
+    },
     async create(oppId, form) {
       const fieldErrors = {};
       if (!form.templateId) fieldErrors.templateId = 'Chọn loại báo giá.';
