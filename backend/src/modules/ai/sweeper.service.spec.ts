@@ -112,6 +112,10 @@ describe('AiSweeperService (R1-5b-2)', () => {
     }
   });
 
+  it('A8: mặc định chu kỳ 30 giây, dừng an toàn trong tối đa 10 giây', () => {
+    expect(DEFAULT_AI_SWEEPER_OPTIONS).toMatchObject({ enabled: true, intervalMs: 30_000, shutdownWaitMs: 10_000 });
+  });
+
   it('tắt máy chủ khi đang quét: chờ tối đa shutdownWaitMs rồi trả về, không treo', async () => {
     jest.useFakeTimers();
     try {

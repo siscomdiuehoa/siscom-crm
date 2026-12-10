@@ -56,6 +56,8 @@ const logs = new CaptureLogger();
 const registry = buildProviderRegistry({ NODE_ENV: 'test', AI_FAKE_PROVIDER_ENABLED: true, AI_ANTHROPIC_ENABLED: false });
 let agentId: string;
 let before: { isEnabled: boolean; currentVersionId: string | null };
+let prevGlobalIds: string[] = [];
+let ownGlobalId: string;
 
 async function person(scopes: Partial<Record<Permission, Scope>> = USE): Promise<string> {
   const id = (await makeEmployee({ fullName: `TEST AI API ${uniq()}`, departmentId: fx.d1 })).id;
@@ -83,15 +85,17 @@ beforeAll(async () => {
   const agent = await prisma.aiAgent.findUniqueOrThrow({ where: { code: 'knowledge' }, select: { id: true, isEnabled: true, currentVersionId: true } });
   agentId = agent.id;
   before = { isEnabled: agent.isEnabled, currentVersionId: agent.currentVersionId };
-  const model = await prisma.aiModel.create({ data: { providerKey: 'fake', modelId: `fake-api-${uniq()}`, displayName: 'Model giả (bài kiểm API)', inputPriceMicroUsdPerMtok: 2_000_000n, outputPriceMicroUsdPerMtok: 10_000_000n, supportsTools: false }, select: { id: true } });
+  const model = await prisma.aiModel.create({ data: { providerKey: 'fake', modelId: `fake-api-${uniq()}`, displayName: 'Model giả (bài kiểm API)', inputPriceMicroUsdPerMtok: 2_000_000n, outputPriceMicroUsdPerMtok: 10_000_000n, supportsTools: true, isEnabled: true }, select: { id: true } });
   const last = await prisma.aiAgentVersion.aggregate({ where: { agentId }, _max: { versionNo: true } });
   const version = await prisma.aiAgentVersion.create({
-    data: { agentId, versionNo: (last._max.versionNo ?? 0) + 1, modelId: model.id, systemPrompt: 'Trợ lý kiến thức thử nghiệm (bài kiểm API).', maxToolRounds: 0, maxOutputTokens: 300, timeoutSeconds: 30, createdById: fx.empA },
+    data: { agentId, versionNo: (last._max.versionNo ?? 0) + 1, modelId: model.id, systemPrompt: 'Trợ lý kiến thức thử nghiệm (bài kiểm API).', maxToolRounds: 1, maxOutputTokens: 300, timeoutSeconds: 30, createdById: fx.empA },
     select: { id: true },
   });
   await prisma.aiAgent.update({ where: { id: agentId }, data: { currentVersionId: version.id, isEnabled: true } });
-  await prisma.aiBudget.updateMany({ where: { scopeType: 'GLOBAL', isActive: true }, data: { isActive: false } });
-  await prisma.aiBudget.create({ data: { scopeType: 'GLOBAL', period: 'MONTH', maxCostMicroUsd: 1_000_000_000_000_000n } });
+  // Hạn mức toàn hệ thống riêng cho bài kiểm này; dòng GLOBAL đang bật được tạm tắt và trả lại ở afterAll.
+  prevGlobalIds = (await prisma.aiBudget.findMany({ where: { scopeType: 'GLOBAL', isActive: true }, select: { id: true } })).map((b) => b.id);
+  await prisma.aiBudget.updateMany({ where: { id: { in: prevGlobalIds } }, data: { isActive: false } });
+  ownGlobalId = (await prisma.aiBudget.create({ data: { scopeType: 'GLOBAL', period: 'MONTH', maxCostMicroUsd: 1_000_000_000_000_000n }, select: { id: true } })).id;
 
   const mod = await Test.createTestingModule({ imports: [AiModule] })
     .overrideProvider(PrismaServiceToken).useValue(prisma)
@@ -110,6 +114,8 @@ beforeAll(async () => {
 }, 60000);
 
 afterAll(async () => {
+  await prisma.aiBudget.update({ where: { id: ownGlobalId }, data: { isActive: false } });
+  await prisma.aiBudget.updateMany({ where: { id: { in: prevGlobalIds } }, data: { isActive: true } });
   await prisma.aiAgent.update({ where: { id: agentId }, data: { isEnabled: before.isEnabled, currentVersionId: before.currentVersionId } });
   await app.close();
   await prisma.$disconnect();

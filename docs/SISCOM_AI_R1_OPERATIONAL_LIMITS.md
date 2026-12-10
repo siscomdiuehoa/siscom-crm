@@ -39,3 +39,13 @@ Nếu bài thử tải không đạt L4 ở quy mô L3, phải làm một trong 
 - R1-5b-1 (PR #286): giữ nguyên mã. Có tài liệu này.
 - R1-5b-2: L1, L2 (đọc có giới hạn) cùng lớp API.
 - Trước khi bật Agent thật: Owner chốt L1–L5, chạy mục 3, đạt thì mới xin bật.
+
+## 5. Trạng thái (cập nhật ở R1-5b-2)
+
+- Ngày 09/12/2026, Owner chốt L1–L5 **theo đề xuất ở mục 2**. Các con số ở mục 2 không đổi.
+- R1-5b-2 làm L1 và L2 trong mã:
+  - L1: `listRecentMessages` đọc 40 tin gần nhất (`seq` giảm dần + `take`, trả lại theo thứ tự tăng). Hàm đọc toàn bộ `listMessages` ở mục 1 đã được thay bằng hàm này.
+  - L2: kiểm trong giao dịch `begin` (sau khoá) với chỗ dành cho **cả lượt** (tin hỏi + số tin tối đa lượt có thể sinh), và kiểm lại khi `close`.
+- Ngày 09/12/2026, Owner cũng chốt giới hạn lượt của mỗi nhân viên (Q3): 10 lượt/60 giây và 200 lượt/ngày giờ Việt Nam. Hai giới hạn này đếm trong CSDL, sau khoá tư vấn. Dòng hạn mức `EMPLOYEE` không nới được chúng.
+- L3 vẫn giữ bằng hạn mức `GLOBAL / MONTH`; dòng này đặt khi bật Agent thật, không đặt trong R1-5b-2.
+- L4 và L5 chưa đo: bài thử tải ở mục 3 chạy trước khi xin bật Agent thật, không thuộc R1-5b-2.
