@@ -59,7 +59,7 @@ export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListNa
               </li>
             ))}
           </ul>
-      ) : <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Chọn model => CRM tự thêm các dòng cha phía trên và đưa con trỏ vào ô số lượng. Đơn giá theo bảng giá, máy chủ tính lại khi lưu.</div>}
+      ) : <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Chọn model, hoặc gõ mã model ngay trong ô Nội dung của bảng rồi bấm Enter => CRM tự thêm dòng cha, kW, xuất xứ, đơn giá, VAT và đưa con trỏ vào ô số lượng. Đơn giá và VAT theo bảng giá, máy chủ tính lại khi lưu.</div>}
     </div>
   );
 }

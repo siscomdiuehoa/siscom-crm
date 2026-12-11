@@ -3,7 +3,7 @@ import { parsePriceSheet, extractModel } from './price-list.parse';
 
 // Bảng giá giả dựng theo BỐ CỤC tệp giá VRV thật (trang "Detail 1"): cột A STT (giá trị đã tính của công thức), B Chi tiết,
 // C Công suất (kW), I Nước sản xuất, Q giá nhập. MỌI số và tên ở đây là giả.
-const C = { A: 0, B: 1, C: 2, E: 4, F: 5, I: 8, Q: 16, R: 17 };
+const C = { A: 0, B: 1, C: 2, E: 4, F: 5, H: 7, I: 8, Q: 16, R: 17 };
 function cell(col: number, v: string | number | boolean): Cell {
   if (typeof v === 'number') return { col, text: String(v), rawType: 'number', raw: v };
   if (typeof v === 'boolean') return { col, text: v ? 'TRUE' : 'FALSE', rawType: 'boolean', raw: v };
@@ -70,6 +70,19 @@ describe('Bảng giá — đọc trang tính giá nhập thành cây dòng cha +
     ]);
     expect(r.items[3].description).toBe('Điều khiển dây\nModel: BRT63');
     expect(r.items.every((i) => i.unit === 'Bộ')).toBe(true);
+  });
+  it('cột "VAT%": 0.08 / 0.1 (tỉ lệ), 8 / 10, "10%" => 8 hoặc 10; trống / mức khác => null (người lập tự chọn)', () => {
+    const H = row(21, { A: 'STT', B: 'Chi tiết', H: 'VAT%', Q: 'Giá mau vào' });
+    const r = parsePriceSheet(extractOf([H, row(22, { A: '-', B: 'Hệ thống thử' }),
+      row(23, { B: 'M1', H: 0.08, Q: 1000 }), row(24, { B: 'M2', H: 0.1, Q: 1000 }), row(25, { B: 'M3', H: 10, Q: 1000 }),
+      row(26, { B: 'M4', H: '8%', Q: 1000 }), row(27, { B: 'M5', Q: 1000 }), row(28, { B: 'M6', H: 0.05, Q: 1000 })]));
+    if (!r.ok) throw new Error('parse');
+    expect(r.items.map((i) => [i.model, i.vatPercent])).toEqual([['M1', 8], ['M2', 10], ['M3', 10], ['M4', 8], ['M5', null], ['M6', null]]);
+  });
+  it('tệp không có cột VAT => mọi model vatPercent null', () => {
+    const r = parsePriceSheet(extractOf(SAMPLE));
+    if (!r.ok) throw new Error('parse');
+    expect(r.items.every((i) => i.vatPercent === null)).toBe(true);
   });
   it('dòng có chữ, không giá, không STT => bỏ qua và liệt kê (không kèm số nào)', () => {
     const r = parsePriceSheet(extractOf(SAMPLE));

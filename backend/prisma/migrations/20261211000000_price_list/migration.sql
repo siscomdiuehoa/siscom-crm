@@ -70,6 +70,7 @@ CREATE TABLE "price_item" (
     "origin" VARCHAR(100) NOT NULL DEFAULT '',
     "unit" VARCHAR(30) NOT NULL DEFAULT 'Bộ',
     "cost_vnd" BIGINT NOT NULL,
+    "vat_percent" SMALLINT,
 
     CONSTRAINT "price_item_pkey" PRIMARY KEY ("id")
 );
@@ -184,7 +185,8 @@ ALTER TABLE "price_item"
   ADD CONSTRAINT ck_pi_desc  CHECK (btrim(description) <> ''),
   ADD CONSTRAINT ck_pi_key   CHECK (item_key ~ '^[0-9a-f]{64}$'),
   ADD CONSTRAINT ck_pi_cost  CHECK (cost_vnd BETWEEN 1 AND 999999999999),
-  ADD CONSTRAINT ck_pi_seq   CHECK (seq >= 0);
+  ADD CONSTRAINT ck_pi_seq   CHECK (seq >= 0),
+  ADD CONSTRAINT ck_pi_vat   CHECK (vat_percent IS NULL OR vat_percent IN (8, 10));
 ALTER TABLE "price_factor"
   ADD CONSTRAINT ck_pf_target CHECK (target_key ~ '^(ALL|N:[0-9a-f]{64}|I:[0-9a-f]{64})$'),
   ADD CONSTRAINT ck_pf_factor CHECK (factor IS NULL OR factor > 0);

@@ -44,7 +44,7 @@ const money = (v: bigint | null): string | null => (v === null ? null : v.toStri
 const dec = (v: Prisma.Decimal | null): string | null => (v === null ? null : v.toFixed(4).replace(/\.?0+$/, '') || '0');
 
 interface NodeRow { id: string; parentId: string | null; seq: number; level: number; label: string; nodeKey: string }
-interface ItemRow { id: string; nodeId: string; seq: number; itemKey: string; model: string; description: string; capacityKw: string; origin: string; unit: string; costVnd: bigint }
+interface ItemRow { id: string; nodeId: string; seq: number; itemKey: string; model: string; description: string; capacityKw: string; origin: string; unit: string; costVnd: bigint; vatPercent: number | null }
 
 // Đường dẫn dòng cha của mỗi node: [gốc..chính nó].
 function pathsOf(nodes: readonly NodeRow[]): Map<string, NodeRow[]> {
@@ -61,6 +61,7 @@ async function factorMap(tx: Tx | PrismaService, priceListId: string): Promise<M
   const rows = await tx.priceFactor.findMany({ where: { priceListId, factor: { not: null } }, select: { targetKey: true, factor: true } });
   return new Map(rows.filter((r) => r.factor !== null).map((r) => [r.targetKey, dec(r.factor)!]));
 }
+const vatOf = (v: number | null): 8 | 10 | null => (v === 8 || v === 10 ? v : null);
 export type PriceIssue = 'NO_FACTOR' | 'OUT_OF_RANGE';
 function priceOf(item: ItemRow, path: readonly NodeRow[], factors: ReadonlyMap<string, string>): { sell: bigint | null; issue: PriceIssue | null; factor: { value: string; source: string } | null } {
   const f = resolveFactor(factors, item.itemKey, [...path].reverse().map((n) => n.nodeKey));
@@ -71,7 +72,7 @@ function priceOf(item: ItemRow, path: readonly NodeRow[], factors: ReadonlyMap<s
 
 // ───── Tính giá các dòng báo giá lấy từ bảng giá (gọi từ đường lưu nháp của báo giá, trong transaction của nó) ─────
 export interface PricedLineIn { kind: 'ITEM' | 'SECTION'; priceKey?: string | null }
-export interface PricedLineOut { index: number; unitPriceVnd: bigint; costPriceVnd: bigint }
+export interface PricedLineOut { index: number; unitPriceVnd: bigint; costPriceVnd: bigint; vatPercent: 8 | 10 | null }
 export interface PriceLineErr { field: string; code: string; message: string }
 export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonly PricedLineIn[]): Promise<{ priced: PricedLineOut[]; errs: PriceLineErr[] }> {
   const want = lines.map((l, index) => ({ l, index })).filter((x) => x.l.kind === 'ITEM' && x.l.priceKey);
@@ -83,7 +84,7 @@ export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonl
     return { priced: [], errs: want.map((x) => ({ field: 'lines[' + x.index + '].priceKey', code: 'PRICE_LIST_MISSING', message: 'Dòng ' + (x.index + 1) + ': loại báo giá này chưa có bảng giá đang dùng.' })) };
   }
   const keys = [...new Set(want.map((x) => x.l.priceKey as string))];
-  const items = await tx.priceItem.findMany({ where: { versionId: active.id, itemKey: { in: keys } }, select: { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true } });
+  const items = await tx.priceItem.findMany({ where: { versionId: active.id, itemKey: { in: keys } }, select: { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true, vatPercent: true } });
   const nodes = await tx.priceNode.findMany({ where: { versionId: active.id }, select: { id: true, parentId: true, seq: true, level: true, label: true, nodeKey: true } });
   const paths = pathsOf(nodes);
   const factors = await factorMap(tx, pl.id);
@@ -96,7 +97,7 @@ export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonl
     const p = priceOf(it, paths.get(it.nodeId) ?? [], factors);
     if (p.issue === 'NO_FACTOR') { errs.push({ field: at + '.unitPriceVnd', code: 'PRICE_NO_FACTOR', message: 'Dòng ' + (index + 1) + ': model chưa được đặt hệ số giá — báo Quản trị CRM.' }); continue; }
     if (p.sell === null) { errs.push({ field: at + '.unitPriceVnd', code: 'AMOUNT_OUT_OF_RANGE', message: 'Dòng ' + (index + 1) + ': đơn giá tính ra vượt giới hạn.' }); continue; }
-    priced.push({ index, unitPriceVnd: p.sell, costPriceVnd: it.costVnd });
+    priced.push({ index, unitPriceVnd: p.sell, costPriceVnd: it.costVnd, vatPercent: vatOf(it.vatPercent) });
   }
   return { priced, errs };
 }
@@ -146,7 +147,7 @@ export class PriceListService {
     const compact = term.replace(/\s+/g, '');
     const items = await this.prisma.priceItem.findMany({
       where: { versionId: active.id, OR: [{ model: { contains: compact, mode: 'insensitive' } }, { description: { contains: term, mode: 'insensitive' } }] },
-      select: { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true },
+      select: { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true, vatPercent: true },
       orderBy: { seq: 'asc' }, take: SEARCH_LIMIT,
     });
     const nodes = await this.prisma.priceNode.findMany({ where: { versionId: active.id }, select: { id: true, parentId: true, seq: true, level: true, label: true, nodeKey: true } });
@@ -158,7 +159,7 @@ export class PriceListService {
         const path = paths.get(it.nodeId) ?? [];
         const p = priceOf(it, path, factors);
         return {
-          key: it.itemKey, seq: it.seq, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit,
+          key: it.itemKey, seq: it.seq, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, vatPercent: vatOf(it.vatPercent),
           unitPriceVnd: money(p.sell), priceIssue: p.issue,
           path: path.map((n) => ({ key: n.nodeKey, level: n.level, label: n.label, seq: n.seq })),
         };
@@ -202,7 +203,7 @@ export class PriceListService {
     if (!v) throw priceListErrors.versionNotFound();
     const [nodes, items, factors] = await Promise.all([
       this.prisma.priceNode.findMany({ where: { versionId: v.id }, select: { id: true, parentId: true, seq: true, level: true, label: true, nodeKey: true }, orderBy: { seq: 'asc' } }),
-      this.prisma.priceItem.findMany({ where: { versionId: v.id }, select: { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true }, orderBy: { seq: 'asc' } }),
+      this.prisma.priceItem.findMany({ where: { versionId: v.id }, select: { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true, vatPercent: true }, orderBy: { seq: 'asc' } }),
       factorMap(this.prisma, pl.id),
     ]);
     const paths = pathsOf(nodes);
@@ -228,7 +229,7 @@ export class PriceListService {
       items: items.map((it) => {
         const p = priceOf(it, paths.get(it.nodeId) ?? [], factors);
         return {
-          key: it.itemKey, nodeKey: byId.get(it.nodeId)?.nodeKey ?? null, seq: it.seq, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit,
+          key: it.itemKey, nodeKey: byId.get(it.nodeId)?.nodeKey ?? null, seq: it.seq, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, vatPercent: vatOf(it.vatPercent),
           costVnd: it.costVnd.toString(), ownFactor: factors.get(factorKeyOfItem(it.itemKey)) ?? null, factor: p.factor, unitPriceVnd: money(p.sell), priceIssue: p.issue,
         };
       }),
@@ -257,7 +258,7 @@ export class PriceListService {
       });
       // Node cha luôn đứng trước node con (thứ tự đọc) => chèn theo thứ tự là đủ cho khoá ngoại parent_id.
       await tx.priceNode.createMany({ data: r.nodes.map((n, i) => ({ id: nodeIds[i], versionId: v.id, parentId: n.parentIndex === null ? null : nodeIds[n.parentIndex], seq: n.seq, level: n.level, label: n.label, nodeKey: n.key })) });
-      await tx.priceItem.createMany({ data: r.items.map((it) => ({ versionId: v.id, nodeId: nodeIds[it.nodeIndex], seq: it.seq, itemKey: it.key, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, costVnd: it.costVnd })) });
+      await tx.priceItem.createMany({ data: r.items.map((it) => ({ versionId: v.id, nodeId: nodeIds[it.nodeIndex], seq: it.seq, itemKey: it.key, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, costVnd: it.costVnd, vatPercent: it.vatPercent })) });
       await this.audit.record(tx, {
         action: 'price_list.upload', entityType: 'price_list_version', entityId: v.id, entityCode: pl.code, summary: 'Tải bảng giá ' + pl.code + ' (bản nháp)',
         changes: { nodeCount: r.nodes.length, itemCount: r.items.length, skippedCount: r.skipped.length }, actorEmployeeId: ctx.actor.employeeId, requestId: ctx.requestId,

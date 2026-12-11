@@ -4,6 +4,7 @@
 //                dòng gõ tay luôn ở sau phần bảng giá. Model đã có => không thêm, trả chỉ số dòng đó.
 //   removeLineAt: xoá một dòng; nếu là model của bảng giá thì bỏ luôn dòng cha không còn hàng nào bên dưới.
 //   plNumbers:   số thứ tự kiểu Excel: hệ thống "-", nhóm I. II. (đếm lại theo hệ thống), loại 1 2 (đếm lại theo nhóm), model không số.
+//   pickTyped / replaceTyped: gõ mã model trong ô Nội dung rồi Enter (Owner 11/12/2026) => chọn model khớp, thay hàng đã gõ bằng model + dòng cha.
 import { liveVnd } from './quotesModel.js';
 
 const oneLine = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
@@ -31,7 +32,8 @@ export function plExtra(cols, item) {
 const sectionLine = (node) => ({ kind: 'SECTION', description: oneLine(node.label), unit: '', note: '', extra: {}, quantity: '', unitPriceVnd: '', vatPercent: null, costPriceVnd: '', priceKey: node.key, sectionLevel: node.level });
 const modelLine = (item, cols) => ({
   kind: 'ITEM', description: oneLine(item.description || item.model), unit: item.unit || 'Bộ', note: '', extra: plExtra(cols, item),
-  quantity: '', unitPriceVnd: item.unitPriceVnd ? liveVnd(item.unitPriceVnd) : '', vatPercent: null, costPriceVnd: '', priceKey: item.key, sectionLevel: null,
+  quantity: '', unitPriceVnd: item.unitPriceVnd ? liveVnd(item.unitPriceVnd) : '', vatPercent: item.vatPercent === 8 || item.vatPercent === 10 ? item.vatPercent : null,
+  costPriceVnd: '', priceKey: item.key, sectionLevel: null,
 });
 
 // Khoá bảng giá đang có trong bảng mà chưa biết vị trí (để hỏi máy chủ trước khi chèn).
@@ -72,6 +74,23 @@ export function insertModel(lines, item, cols, pos) {
   return { lines: out, index: i, added: true };
 }
 
+// Chữ người lập gõ trong ô Nội dung => model của kết quả tìm: trùng đúng mã (bỏ khoảng trắng, không phân biệt hoa thường) trước;
+// chỉ một kết quả => chính nó; nhiều kết quả mà không trùng mã nào => null (người lập chọn trong ô "Thêm model").
+const codeOf = (s) => String(s == null ? '' : s).replace(/\s+/g, '').toUpperCase();
+export function pickTyped(items, text) {
+  const t = codeOf(text); const list = Array.isArray(items) ? items : [];
+  if (!t) return null;
+  return list.find((it) => codeOf(it.model) === t) || (list.length === 1 ? list[0] : null);
+}
+// Hàng i (dòng gõ tay vừa gõ mã) => bỏ hàng đó rồi chèn model + dòng cha như insertModel; SL đã gõ ở hàng đó được giữ.
+export function replaceTyped(lines, i, item, cols, pos) {
+  const typed = (lines || [])[i];
+  const r = insertModel((lines || []).filter((_, j) => j !== i), item, cols, pos);
+  const qty = typed && String(typed.quantity || '').trim();
+  if (!r.added || !qty) return r;
+  return { ...r, lines: r.lines.map((l, j) => (j === r.index ? { ...l, quantity: typed.quantity } : l)) };
+}
+
 // Dòng tiêu đề của bảng giá không còn dòng hàng nào bên dưới (tới dòng tiêu đề cùng cấp hoặc cấp trên kế tiếp) => bỏ.
 function prune(lines) {
   let out = lines;
@@ -108,6 +127,7 @@ export function plNumbers(lines) {
       return '';
     }
     if (isPl(l)) return '';
+    if (!oneLine(l.description) && !String(l.quantity || '').trim() && !String(l.unitPriceVnd || '').trim()) return '';   // hàng trống của bảng tính
     t += 1;
     return String(t);
   });

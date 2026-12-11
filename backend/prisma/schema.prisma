@@ -1413,6 +1413,7 @@ model PriceItem {
   origin      String @default("") @db.VarChar(100)
   unit        String @default("Bộ") @db.VarChar(30)
   costVnd     BigInt @map("cost_vnd")
+  vatPercent  Int?   @map("vat_percent") @db.SmallInt
 
   version PriceListVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
   node    PriceNode        @relation(fields: [nodeId], references: [id], onDelete: Restrict)

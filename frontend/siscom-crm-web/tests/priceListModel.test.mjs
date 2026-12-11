@@ -3,7 +3,7 @@
 // đánh số tờ in kiểu Excel ("-" / I. / 1 / model không số). Mọi số liệu là giả.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { insertModel, removeLineAt, plNumbers, roman, plExtra, needsPositions } from '../src/features/quotes/priceListModel.js';
+import { insertModel, removeLineAt, plNumbers, roman, plExtra, needsPositions, pickTyped, replaceTyped } from '../src/features/quotes/priceListModel.js';
 import { toSaveBody, fromVersion, validateDraft } from '../src/features/quotes/quotesModel.js';
 
 const K = (c) => c.repeat(64);
@@ -64,6 +64,37 @@ describe('Bảng giá — thêm model', () => {
   });
 });
 
+describe('Bảng giá — gõ mã model trong ô Nội dung rồi Enter (Owner 11/12/2026)', () => {
+  const A = { ...RX5, vatPercent: 8 }; const B = { ...RX4, model: 'RX5B', vatPercent: 10 };
+  it('pickTyped: trùng đúng mã (không phân biệt hoa thường / khoảng trắng) thắng; một kết quả => chọn; nhiều mà không trùng => null', () => {
+    assert.equal(pickTyped([B, A], ' rx5 '), A);
+    assert.equal(pickTyped([B], 'rx5'), B);
+    assert.equal(pickTyped([A, B], 'RX'), null);
+    assert.equal(pickTyped([], 'RX5'), null);
+    assert.equal(pickTyped([A], ''), null);
+  });
+  it('model chèn vào nhận mức VAT của bảng giá; model không có VAT => null', () => {
+    assert.equal(insertModel([], A, COLS).lines[2].vatPercent, 8);
+    assert.equal(insertModel([], RX5, COLS).lines[2].vatPercent, null);
+  });
+  it('replaceTyped: bỏ hàng đã gõ, chèn model + dòng cha, giữ SL đã gõ ở hàng đó; trả chỉ số dòng model', () => {
+    const blank = { ...manual, description: '', unit: '', quantity: '', unitPriceVnd: '' };
+    const typed = { ...blank, description: 'rx5', quantity: '2' };
+    const r = replaceTyped([typed, blank, blank], 0, A, COLS, {});
+    assert.deepEqual(shape(r.lines), ['S1:Hệ thống mini', 'S2:Dàn nóng, Model:', 'I:RX5', 'I:', 'I:']);
+    assert.equal(r.index, 2);
+    assert.equal(r.lines[2].quantity, '2');
+    assert.equal(r.lines[2].vatPercent, 8);
+  });
+  it('replaceTyped: model đã có trong báo giá => bỏ hàng đã gõ, trỏ về dòng model sẵn có', () => {
+    const a = insertModel([], A, COLS).lines.concat([{ ...manual, description: 'RX5', quantity: '' }]);
+    const r = replaceTyped(a, 3, A, COLS, {});
+    assert.deepEqual(shape(r.lines), ['S1:Hệ thống mini', 'S2:Dàn nóng, Model:', 'I:RX5']);
+    assert.equal(r.index, 2);
+    assert.equal(r.added, false);
+  });
+});
+
 describe('Bảng giá — xoá model', () => {
   const pos = { [RX5.key]: 25, [SYS.key]: 22, [OUT.key]: 23 };
   it('xoá model cuối cùng dưới loại/nhóm => bỏ luôn loại và nhóm trống; hệ thống còn model khác thì giữ', () => {
@@ -93,6 +124,14 @@ describe('Bảng giá — số thứ tự kiểu Excel', () => {
   });
   it('báo giá không có dòng bảng giá => null (giữ cách đánh số cũ)', () => {
     assert.equal(plNumbers([manual]), null);
+  });
+});
+
+describe('Bảng giá — hàng trống của bảng tính không có số (chạy thử 11/12)', () => {
+  it('hàng trống (không nội dung, SL, đơn giá) => không số, không làm lệch số của dòng gõ tay phía sau', () => {
+    const blank = { ...manual, description: '', unit: '', quantity: '', unitPriceVnd: '' };
+    const a = insertModel([], RX5, COLS).lines.concat([blank, manual, blank]);
+    assert.deepEqual(plNumbers(a), ['-', 'I.', '', '', '1', '']);
   });
 });
 

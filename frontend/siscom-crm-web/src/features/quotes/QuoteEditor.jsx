@@ -7,7 +7,7 @@ import { applyAiFill, undoAiFill } from './quoteAiFill.js';
 import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liveRate, vnDec, editQty } from './quotePricing.js';
 import { insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
-import { insertModel, needsPositions, plNumbers, removeLineAt } from './priceListModel.js';
+import { insertModel, needsPositions, pickTyped, plNumbers, removeLineAt, replaceTyped } from './priceListModel.js';
 import { PriceModelPicker } from './PriceModelPicker.jsx';
 
 // Báo giá Q7: màn hình SOẠN bản nháp (docs/QUOTES_DESIGN.md mục 8 điểm 2, mục 10). Hai khối đầu trang; bảng dòng hàng nhập trực tiếp với các cột
@@ -95,17 +95,38 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   }, [priceTemplateId]);
   const posRef = React.useRef({});
   const focusQty = (i) => setTimeout(() => { const el = document.querySelector('input[data-r="' + i + '"][data-k="quantity"]'); if (el) { el.focus(); if (typeof el.select === 'function') el.select(); } }, 0);
-  const addModel = async (item) => {
+  // fromRow (tuỳ chọn): hàng người lập vừa gõ mã model rồi Enter — hàng đó được thay bằng model + dòng cha (replaceTyped).
+  const addModel = async (item, fromRow = null) => {
     const miss = needsPositions(fRef.current.lines, posRef.current);
     if (miss.length) { const r = await ctl.pricePositions(priceTemplateId, miss.slice(0, 500)); if (r.ok) posRef.current = { ...posRef.current, ...r.data }; }
     const cur = fRef.current.lines;
-    const r = insertModel(cur, item, cols, posRef.current);
+    const r0 = fromRow === null ? insertModel(cur, item, cols, posRef.current) : replaceTyped(cur, fromRow, item, cols, posRef.current);
+    const r = fromRow !== null && sheet ? { ...r0, lines: padLines(r0.lines, cur.length) } : r0;
     if (r.added && r.lines.length > MAX_LINES) { ui.toast({ tone: 'warning', title: 'Đã đủ ' + MAX_LINES + ' dòng', message: 'Không thêm được model ' + item.model + '.' }); return; }
     for (const n of item.path || []) posRef.current[n.key] = n.seq;
     posRef.current[item.key] = item.seq;
-    if (r.added) { setF((x) => ({ ...x, lines: r.lines })); setErrs({}); setSavedAt(null); }
-    else ui.toast({ tone: 'info', title: 'Model đã có trong báo giá', message: item.model + ' — dòng ' + (r.index + 1) });
+    if (r.added || fromRow !== null) { setF((x) => ({ ...x, lines: r.lines })); setErrs({}); setSavedAt(null); }
+    if (!r.added) ui.toast({ tone: 'info', title: 'Model đã có trong báo giá', message: item.model + ' — dòng ' + (r.index + 1) });
     focusQty(r.index);
+  };
+  // Gõ mã model trong ô Nội dung của một dòng gõ tay rồi Enter (Owner 11/12/2026): tìm trong bảng giá đang dùng; khớp một model => thay hàng đó
+  // bằng model + dòng cha (kW, xuất xứ, ĐVT, đơn giá, VAT tự điền); không khớp / nhiều model => báo, giữ nguyên chữ đã gõ.
+  const typedBusy = React.useRef(false);
+  const typedModel = async (i) => {
+    const text = String((fRef.current.lines[i] || {}).description || '').trim();
+    if (typedBusy.current || text.length < 2) return false;
+    typedBusy.current = true;
+    try {
+      const r = await ctl.priceSearch(priceTemplateId, text);
+      if (!r.ok) { ui.toast({ tone: 'danger', title: 'Không tìm được model', message: (r.error && r.error.message) || 'Thử lại sau.' }); return true; }
+      const items = (r.data && r.data.items) || [];
+      const it = pickTyped(items, text);
+      if (!it) { ui.toast({ tone: 'info', title: items.length ? 'Có ' + items.length + ' model khớp "' + text + '"' : 'Không thấy model "' + text + '" trong bảng giá', message: items.length ? 'Gõ đủ mã model, hoặc chọn trong ô "Thêm model".' : 'Dòng giữ nguyên như đã gõ (dòng gõ tay).' }); return true; }
+      const cur = fRef.current.lines[i];
+      if (!cur || String(cur.description || '').trim() !== text) return true;   // người lập đã sửa hàng trong lúc chờ
+      await addModel(it, i);
+      return true;
+    } finally { typedBusy.current = false; }
   };
   const plNo = plNumbers(f.lines);
   const lineMode = f.vatMode === 'LINE';
@@ -165,7 +186,9 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   const inp = (i, k, label, extra = {}) => (
     <><Input size="sm" data-r={i} data-k={k} aria-label={'Dòng ' + (i + 1) + ': ' + label} value={k.startsWith('extra.') ? f.lines[i].extra[k.slice(6)] || '' : f.lines[i][k] || ''} onChange={setLine(i, k)} disabled={busy} error={undefined} {...(f.lines[i].ai && String(k.startsWith('extra.') ? f.lines[i].extra[k.slice(6)] || '' : f.lines[i][k] || '').trim() ? { className: 'sg-control--ai' } : {})} {...extra} {...autoCell(i, k)} />{errText(errs['lines[' + i + '].' + k.replace(/^extra\..*/, 'extra')])}</>
   );
-  const vatSel = (i) => <Select size="sm" aria-label={'Dòng ' + (i + 1) + ': VAT'} value={f.lines[i].vatPercent == null ? '' : String(f.lines[i].vatPercent)} onChange={(val) => setLine(i, 'vatPercent')(val === '' ? null : val === '8' ? 8 : 10)} options={[{ value: '', label: '—' }].concat(VAT_OPTIONS)} disabled={busy} />;
+  // Dòng từ bảng giá đã có mức VAT => khoá (máy chủ dùng mức VAT của model trong bảng giá khi lưu).
+  const vatFromList = (i) => !!(f.lines[i].priceKey && f.lines[i].vatPercent != null);
+  const vatSel = (i) => <Select size="sm" aria-label={'Dòng ' + (i + 1) + ': VAT'} value={f.lines[i].vatPercent == null ? '' : String(f.lines[i].vatPercent)} onChange={(val) => setLine(i, 'vatPercent')(val === '' ? null : val === '8' ? 8 : 10)} options={[{ value: '', label: '—' }].concat(VAT_OPTIONS)} disabled={busy || vatFromList(i)} />;
   const tools = (i) => (
     <div style={{ display: 'flex', gap: 2 }}>
       <IconButton icon="arrow-up" size="sm" label={'Đưa dòng ' + (i + 1) + ' lên'} disabled={busy || i === 0} onClick={() => move(i, -1)} />
@@ -181,6 +204,10 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   const cellOf = (e) => { const el = e.target; return el && el.tagName === 'INPUT' && el.dataset && el.dataset.r != null ? el : null; };
   const onSheetKey = (e) => {
     const el = cellOf(e); if (!el) return;
+    if (e.key === 'Enter' && plInfo && el.dataset.k === 'description' && !busy) {
+      const ln = f.lines[rowIndex(el.dataset.r)];
+      if (ln && ln.kind === 'ITEM' && !ln.priceKey && String(ln.description || '').trim().length >= 2) { e.preventDefault(); typedModel(rowIndex(el.dataset.r)); return; }
+    }
     const d = e.key === 'ArrowDown' || e.key === 'Enter' ? 1 : e.key === 'ArrowUp' ? -1 : 0; if (!d) return;
     const r = rowIndex(el.dataset.r) + d;
     const nx = e.currentTarget.querySelector('input[data-r="' + r + '"][data-k="' + el.dataset.k + '"]') || e.currentTarget.querySelector('input[data-r="' + r + '"]');

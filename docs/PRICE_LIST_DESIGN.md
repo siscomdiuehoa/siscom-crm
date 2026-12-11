@@ -22,7 +22,7 @@ trang tính Skyair và trang tính ẩn, xuất Excel.
 | `price_list` | Một bảng giá (mã `VRV_DAIKIN`), gắn với đúng một loại báo giá (`template_id`, duy nhất). |
 | `price_list_version` | Mỗi lần tải tệp là một phiên bản: `DRAFT` → `ACTIVE` → `ARCHIVED`. Mỗi bảng giá có tối đa một `DRAFT` và một `ACTIVE` (chỉ mục duy nhất một phần). |
 | `price_node` | Dòng cha của phiên bản: cấp 1..3, nhãn, `node_key`, số hàng trong tệp (`seq`). |
-| `price_item` | Model: `item_key`, model, mô tả, kW, xuất xứ, đơn vị, **giá nhập** (`cost_vnd`). |
+| `price_item` | Model: `item_key`, model, mô tả, kW, xuất xứ, đơn vị, **giá nhập** (`cost_vnd`), mức VAT (`vat_percent`: 8, 10 hoặc trống). |
 | `price_factor` | Hệ số theo bảng giá: `ALL`, `N:<node_key>` hoặc `I:<item_key>`. Không gắn với phiên bản nên tải tệp mới vẫn giữ hệ số. |
 | `price_factor_log` | Lịch sử đổi hệ số (giá trị cũ / mới, người đổi). Nhật ký chung chỉ ghi "đã đổi", không ghi giá trị. |
 
@@ -35,6 +35,7 @@ Dòng báo giá có thêm hai cột: `price_key` (khoá model hoặc dòng cha, 
 - Cột STT quyết định cấp: `-` là hệ thống (1), số La Mã là nhóm (2), giá trị khác là loại (3).
 - Hàng có giá nhập > 0 là model, thuộc dòng cha gần nhất phía trên. Hàng không STT, không giá thì bỏ qua và báo trong bản nháp.
 - Model lấy từ chữ sau "Model:" nếu có, nếu không thì lấy cả ô. Mô tả nhiều dòng được nối thành một dòng.
+- Cột "VAT%" (nếu có) cho mức VAT của từng model: 0,08 / 0,1 (ô định dạng %), 8 / 10 hoặc chữ "8%" đều được; trống hoặc mức khác thì để trống.
 - Khoá = sha256 của đường nhãn dòng cha (+ model + mô tả với model). Khoá trùng được thêm hậu tố `#n`.
   Cùng một tệp tải lại cho ra cùng khoá, nhờ đó hệ số riêng và báo giá cũ vẫn khớp.
 - Tệp gốc không được lưu: chỉ giữ trong bộ nhớ khi đọc. Giới hạn 10 MB, chỉ nhận `.xlsx`, dùng bộ đọc tệp F-2 (`QUOTE_FILE_READER_ENABLED`).
@@ -68,13 +69,18 @@ Hệ số dùng là hệ số gần model nhất: riêng model → dòng cha g�
 - Chọn model: chèn các dòng cha còn thiếu và dòng model, đúng thứ tự theo số hàng trong tệp, đặt trước các dòng gõ tay ở cuối;
   điền kW / xuất xứ vào cột riêng của loại báo giá (tìm theo tên cột); con trỏ nhảy tới ô số lượng.
   Model đã có thì không thêm lần nữa. Thứ tự của các dòng đã có lấy qua `POST /price-lists/positions`.
+- Cách nhanh (Owner 11/12/2026): gõ mã model ngay trong ô Nội dung của một dòng gõ tay rồi bấm Enter. Trùng đúng mã (không phân biệt hoa
+  thường, bỏ khoảng trắng) hoặc chỉ có một kết quả thì dòng đó được thay bằng model + dòng cha như trên, giữ SL nếu đã gõ;
+  nhiều kết quả hoặc không có thì báo và giữ nguyên chữ đã gõ (dòng gõ tay). Hàng trống của bảng không được đánh số.
+- Loại báo giá tính VAT theo từng dòng: dòng model nhận mức VAT của model; ô VAT của dòng đó bị khoá.
 - Đơn giá và giá vốn của dòng model chỉ đọc. Xoá model cuối cùng của một dòng cha thì bỏ luôn dòng cha đó.
   Dòng gõ tay không giữ dòng cha của bảng giá lại (nó được đánh số như một "loại" ngang hàng, mục 6).
 
 ## 5. Lưu báo giá và quyền giá vốn
 
 - Khi lưu, dòng có `priceKey` bị bỏ qua đơn giá và giá vốn trình duyệt gửi; máy chủ tra bảng giá đang dùng của loại báo giá rồi điền
-  đơn giá và giá vốn (= giá nhập). Lỗi: `PRICE_LIST_MISSING`, `PRICE_ITEM_NOT_FOUND`, `PRICE_NO_FACTOR`, `AMOUNT_OUT_OF_RANGE`.
+  đơn giá và giá vốn (= giá nhập). Loại báo giá tính VAT theo từng dòng: model có mức VAT trong bảng giá thì máy chủ dùng mức đó
+  (bỏ qua mức gửi lên); VAT cho cả báo giá thì mức của model bị bỏ qua. Lỗi: `PRICE_LIST_MISSING`, `PRICE_ITEM_NOT_FOUND`, `PRICE_NO_FACTOR`, `AMOUNT_OUT_OF_RANGE`.
 - Bản nháp lưu lại sau khi áp dụng bảng giá mới sẽ nhận giá mới; bản đã gửi không đổi.
 - Phiên bản có dòng từ bảng giá: chỉ người có `quote.cost` thấy giá vốn và lãi gộp. Người lập báo giá không thấy giá vốn của chính
   báo giá đó (nếu thấy, giá vốn sẽ lộ ra giá nhập). Giá vốn của dòng gõ tay trong phiên bản đó cũng bị ẩn với họ.

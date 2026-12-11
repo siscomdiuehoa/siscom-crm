@@ -22,7 +22,7 @@ const COST_HEADERS = ['gia mau vao', 'gia nhap', 'gia mua vao', 'gia goc', 'gia 
 const ROMAN = /^(?:x{0,3})(?:ix|iv|v?i{0,3})(?:\.|\b)/i;
 
 export interface ParsedNode { key: string; level: 1 | 2 | 3; label: string; parentIndex: number | null; seq: number }
-export interface ParsedItem { key: string; nodeIndex: number; seq: number; model: string; description: string; capacityKw: string; origin: string; unit: string; costVnd: bigint }
+export interface ParsedItem { key: string; nodeIndex: number; seq: number; model: string; description: string; capacityKw: string; origin: string; unit: string; costVnd: bigint; vatPercent: 8 | 10 | null }
 export type SkipReason = 'NO_STT' | 'NO_PARENT' | 'BAD_COST';
 export interface Skipped { row: number; reason: SkipReason; text: string }
 export type ParseResult = { ok: true; sheet: string; nodes: ParsedNode[]; items: ParsedItem[]; skipped: Skipped[] } | { ok: false; code: 'HEADER_NOT_FOUND' | 'NO_ITEMS' };
@@ -39,10 +39,10 @@ export function extractModel(text: string): string {
   return cut(oneLine(text), MODEL_MAX);
 }
 
-interface Cols { stt: number; desc: number; kw: number | null; origin: number | null; cost: number }
+interface Cols { stt: number; desc: number; kw: number | null; origin: number | null; vat: number | null; cost: number }
 function findHeader(rows: readonly Row[]): { at: number; cols: Cols } | null {
   for (let i = 0; i < rows.length; i++) {
-    let stt: number | null = null; let desc: number | null = null; let kw: number | null = null; let origin: number | null = null; let cost: number | null = null;
+    let stt: number | null = null; let desc: number | null = null; let kw: number | null = null; let origin: number | null = null; let vat: number | null = null; let cost: number | null = null;
     for (const c of rows[i].cells) {
       const h = normalizeForMatch(c.text);
       if (!h) continue;
@@ -50,9 +50,10 @@ function findHeader(rows: readonly Row[]): { at: number; cols: Cols } | null {
       else if (h === 'chi tiet' && desc === null) desc = c.col;
       else if (h.startsWith('cong suat') && h.includes('kw') && kw === null) kw = c.col;
       else if ((h.startsWith('nuoc san xuat') || h.startsWith('xuat xu')) && origin === null) origin = c.col;
+      else if (/^vat ?%?$|^thue (suat )?(gtgt|vat)/.test(h) && vat === null) vat = c.col;
       else if (COST_HEADERS.includes(h) && cost === null) cost = c.col;
     }
-    if (desc !== null && cost !== null) return { at: i, cols: { stt: stt ?? 0, desc, kw, origin, cost } };
+    if (desc !== null && cost !== null) return { at: i, cols: { stt: stt ?? 0, desc, kw, origin, vat, cost } };
   }
   return null;
 }
@@ -74,6 +75,15 @@ function costOf(c: Cell | undefined): bigint | null | 'bad' {
   const v = BigInt(t.replace(/[.,]/g, ''));
   if (v === 0n) return null;
   return v > COST_MAX ? 'bad' : v;
+}
+
+// Thuế suất VAT của model: ô 0.08 / 0.1 (định dạng %), 8 / 10, hoặc chữ "8%" / "10 %" => 8 | 10; trống hoặc mức khác => null (người lập tự chọn).
+function vatOf(c: Cell | undefined): 8 | 10 | null {
+  if (!c || c.rawType === 'empty') return null;
+  const n = c.rawType === 'number' && typeof c.raw === 'number' ? c.raw : Number(c.text.trim().replace(/\s*%$/, '').replace(',', '.'));
+  if (!Number.isFinite(n)) return null;
+  const pct = n > 0 && n < 1 ? Math.round(n * 1000) / 10 : n;
+  return pct === 8 ? 8 : pct === 10 ? 10 : null;
 }
 
 function levelOf(stt: Cell | undefined): 1 | 2 | 3 | null {
@@ -114,7 +124,7 @@ export function parsePriceSheet(x: Extract): ParseResult {
         const key = sha(uniq(nodes[current].key + '\u001f' + keyPart(model) + '\u001f' + keyPart(desc), usedItem));
         items.push({
           key, nodeIndex: current, seq: r.n, model, description: cut(desc, LABEL_MAX),
-          capacityKw: cut(oneLine(textAt(r, h.cols.kw)), KW_MAX), origin: cut(oneLine(textAt(r, h.cols.origin)), ORIGIN_MAX), unit: DEFAULT_UNIT, costVnd: cost,
+          capacityKw: cut(oneLine(textAt(r, h.cols.kw)), KW_MAX), origin: cut(oneLine(textAt(r, h.cols.origin)), ORIGIN_MAX), unit: DEFAULT_UNIT, costVnd: cost, vatPercent: vatOf(cellAt(r, h.cols.vat)),
         });
         continue;
       }

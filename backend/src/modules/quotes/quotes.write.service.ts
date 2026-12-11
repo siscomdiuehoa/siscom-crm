@@ -103,14 +103,17 @@ export function parseLines(lines: readonly QuoteLineDto[], vatMode: VatMode, col
 }
 const PRICE_KEY = /^[0-9a-f]{64}$/;
 // Bảng giá: ghi đơn giá + giá vốn do máy chủ tính (priceQuoteLines) vào dòng đã đọc — cả dữ liệu ghi lẫn đầu vào bộ tính tiền.
-export function applyPriced(parsed: ParsedLines, priced: readonly PricedLineOut[]): void {
+// VAT theo dòng: model có mức VAT trong bảng giá => dùng mức đó (ghi đè mức gửi lên); VAT cho cả báo giá => bỏ qua mức của model.
+export function applyPriced(parsed: ParsedLines, priced: readonly PricedLineOut[], vatMode: VatMode): void {
   for (const p of priced) {
     const row = parsed.rows[p.index];
     const inp = parsed.ins[p.index];
     if (!row || !inp || inp.kind !== 'ITEM') continue;
     row.unitPriceVnd = p.unitPriceVnd;
     row.costPriceVnd = p.costPriceVnd;
-    parsed.ins[p.index] = { ...inp, price: p.unitPriceVnd, cost: p.costPriceVnd };
+    const vat = vatMode === 'LINE' && p.vatPercent !== null ? p.vatPercent : inp.vat;
+    row.vatPercent = vat;
+    parsed.ins[p.index] = { ...inp, price: p.unitPriceVnd, cost: p.costPriceVnd, vat };
   }
 }
 // Bản chép cấu hình tính giá (mục 28) => giá trị ghi vào cột JSONB cho phép NULL (Prisma cần Prisma.DbNull thay cho null).
@@ -294,7 +297,7 @@ export class QuotesWriteService {
       if (!parsed.errs.length) {
         const pr = await priceQuoteLines(tx, q.templateId, dto.lines);
         errs.push(...pr.errs);
-        applyPriced(parsed, pr.priced);
+        applyPriced(parsed, pr.priced, cur.vatMode as VatMode);
       }
       // Mục 28: chỉ ba ô factor / exchangeRate / calcUsdPerM2, gộp lên bản chép của phiên bản; không gửi => giữ nguyên.
       const priced = dto.pricing === undefined ? null : mergeDraftPricing(cur.pricing, dto.pricing);

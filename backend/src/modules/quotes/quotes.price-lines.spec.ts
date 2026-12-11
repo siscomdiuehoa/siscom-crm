@@ -51,8 +51,20 @@ describe('Bảng giá — đọc dòng khi lưu nháp', () => {
   });
   it('applyPriced ghi đơn giá + giá vốn do máy chủ tính vào đúng dòng', () => {
     const r = parseLines([dto({ kind: 'SECTION', description: 'H' }), dto({ quantity: '2', priceKey: K('a') })], 'QUOTE', cols, 10);
-    applyPriced(r, [{ index: 1, unitPriceVnd: 5000n, costPriceVnd: 4000n }]);
+    applyPriced(r, [{ index: 1, unitPriceVnd: 5000n, costPriceVnd: 4000n, vatPercent: null }], 'QUOTE');
     expect(r.rows[1]).toMatchObject({ unitPriceVnd: 5000n, costPriceVnd: 4000n });
     expect(r.ins[1]).toMatchObject({ kind: 'ITEM', price: 5000n, cost: 4000n });
+  });
+  it('VAT theo dòng: dòng bảng giá nhận mức VAT của model (ghi đè mức gửi lên); model không có VAT => giữ mức người lập chọn', () => {
+    const r = parseLines([dto({ quantity: '1', priceKey: K('a'), vatPercent: 10 }), dto({ quantity: '1', priceKey: K('b'), vatPercent: 10 })], 'LINE', cols, null);
+    expect(r.errs).toEqual([]);
+    applyPriced(r, [{ index: 0, unitPriceVnd: 100n, costPriceVnd: 90n, vatPercent: 8 }, { index: 1, unitPriceVnd: 100n, costPriceVnd: 90n, vatPercent: null }], 'LINE');
+    expect([r.rows[0].vatPercent, r.ins[0]]).toEqual([8, expect.objectContaining({ vat: 8 })]);
+    expect([r.rows[1].vatPercent, r.ins[1]]).toEqual([10, expect.objectContaining({ vat: 10 })]);
+  });
+  it('VAT cho cả báo giá: mức VAT của model bị bỏ qua (dùng mức chung)', () => {
+    const r = parseLines([dto({ quantity: '1', priceKey: K('a') })], 'QUOTE', cols, 10);
+    applyPriced(r, [{ index: 0, unitPriceVnd: 100n, costPriceVnd: 90n, vatPercent: 8 }], 'QUOTE');
+    expect([r.rows[0].vatPercent, r.ins[0]]).toEqual([10, expect.objectContaining({ vat: 10 })]);
   });
 });
