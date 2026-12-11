@@ -48,3 +48,21 @@ describe('extractContacts', () => {
     expect(r).toEqual({ phones: [], emails: [] });
   });
 });
+
+describe('extractContacts — không lấy điện thoại / email của bên báo giá hay của chính công ty (Owner chốt 11/12/2026)', () => {
+  it('khối "Báo giá bởi" phía trên bảng, dòng "Người báo giá" trong đoạn văn và email công ty bị bỏ; số của khách vẫn lấy', () => {
+    const r = extractContacts(ext([
+      { id: 'b1', type: 'paragraph', source: { part: 'body', index: 1 }, text: 'Người báo giá: Người Bán Thử - ĐT 0900 000 002\nMọi thắc mắc gửi contact@siscom.vn' },
+      table({
+        headerRows: [11],
+        rows: [
+          { n: 3, cells: [cell(1, 'Client/ Khách hàng:'), cell(5, 'Quotation by/ Báo giá bởi:'), cell(7, 'Người Bán Thử')] },
+          { n: 4, cells: [cell(1, 'Mobile/ Điện thoại:'), cell(2, '0911 222 333'), cell(5, 'Mobile/ Điện thoại:'), cell(7, '0900.000.001')] },
+          { n: 5, cells: [cell(1, 'Email:'), cell(2, 'khach@vi-du.vn'), cell(5, 'Email:'), cell(7, 'nguoiban@vi-du.vn')] },
+          { n: 11, cells: [cell(0, 'STT'), cell(1, 'Chi tiết')] },
+        ],
+      }),
+    ]));
+    expect(r).toEqual({ phones: ['0911222333'], emails: ['khach@vi-du.vn'] });
+  });
+});

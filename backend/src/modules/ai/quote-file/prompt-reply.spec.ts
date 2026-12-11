@@ -197,3 +197,16 @@ describe('dòng hàng chỉ ghi model, tên nằm ở dòng nhóm phía trên', 
     expect(classifyText(t)).toEqual([]);
   });
 });
+
+describe('bên báo giá và chính công ty không phải khách (Owner chốt 11/12/2026)', () => {
+  const units = [unit(1, 'Họ tên người mua hàng: Tên đơn vị: CÔNG TY CỔ PHẦN THƯƠNG MẠI KỸ THUẬT SISCOM. Địa chỉ: Số 105 Hoàng Văn Thái, Hà Nội. Dự án: Nhà xưởng thử', [], 'text')];
+  it('bỏ tên / công ty / địa chỉ trùng thông tin của chính công ty, giữ phần còn lại', () => {
+    const r = mergeReplies([{ units, reply: { khachHang: 'SISCOM', congTy: 'CÔNG TY CỔ PHẦN THƯƠNG MẠI KỸ THUẬT SISCOM', diaChi: 'Số 105 Hoàng Văn Thái, Hà Nội', duAn: 'Nhà xưởng thử', dong: [] } }], ctx);
+    expect(r.head).toEqual({ projectName: 'Nhà xưởng thử' });
+  });
+  it('lời dẫn dặn AI không lấy thông tin bên báo giá làm khách', () => {
+    const t = buildPrompts(units, ctx).messages[0].text;
+    expect(t).toContain('Người lập báo giá, bên bán');
+    expect(classifyText(t)).toEqual([]);
+  });
+});

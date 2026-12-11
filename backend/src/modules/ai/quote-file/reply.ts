@@ -1,4 +1,5 @@
 import { hasRestrictedKeyword, isMoneyText, normalizeForMatch } from '../../file-reader';
+import { isOwnCompanyText } from '../../quote-file';
 import { isHeadingRow, priceLike, type SendUnit } from './gate';
 import type { PromptContext } from './prompt';
 
@@ -114,7 +115,8 @@ export function mergeReplies(parts: { units: SendUnit[]; reply: AiReply }[], ctx
     const sent = units.map((u) => u.text).join('\n');
     for (const [from, to, max] of HEAD) {
       const v = str(reply[from], max);
-      if (out.head[to] === undefined && usable(v) && inSource(v, sent)) out.head[to] = v;
+      // Chính công ty không bao giờ là khách (Owner chốt 11/12/2026): bỏ tên / công ty / địa chỉ trùng thông tin công ty mình.
+      if (out.head[to] === undefined && usable(v) && inSource(v, sent) && !isOwnCompanyText(v)) out.head[to] = v;
     }
     const item = str(reply.hangMuc, 120);
     if (!out.itemName && usable(item)) out.itemName = item;

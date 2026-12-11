@@ -2,3 +2,4 @@
 export { QuoteFileModule } from './quote-file.module';
 export { QuoteFileService, quoteFileErrors } from './quote-file.service';
 export { visibleTexts } from './contacts';
+export { isOwnCompanyText, sellerCellKeys, stripSellerLines } from './seller';

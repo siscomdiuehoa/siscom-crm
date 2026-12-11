@@ -72,6 +72,24 @@ describe('buildSendPlan', () => {
     expect(buildSendPlan(ex([table()]), sel({ extraColumns: { t9: [1] } }))).toEqual({ ok: false, code: 'UNKNOWN_ITEM' });
   });
 
+  it('ô gộp ngang ở hàng phía trên tiêu đề chỉ lấy chữ một lần', () => {
+    const t = table({ rows: [{ n: 1, cells: [cell(0, 'BẢNG BÁO GIÁ THỬ'), cell(1, 'BẢNG BÁO GIÁ THỬ', { mergedFrom: 'A1' }), cell(2, 'BẢNG BÁO GIÁ THỬ', { mergedFrom: 'A1' })] }, ...table().rows.slice(2)] });
+    expect(textChoices(ex([t])).map((c) => c.text)).toEqual(['BẢNG BÁO GIÁ THỬ']);
+  });
+
+  it('ô thuộc khối "Báo giá bởi" và dòng "Người báo giá" không bao giờ được gửi (Owner chốt 11/12/2026)', () => {
+    const head = table({ rows: [
+      { n: 1, cells: [cell(0, 'Client/ Khách hàng:'), cell(3, 'Quotation by/ Báo giá bởi:'), cell(5, 'Người Bán Thử')] },
+      { n: 2, cells: [cell(0, 'Project/ Dự án:'), cell(1, 'Nhà xưởng thử'), cell(3, 'Position/ Chức vụ:'), cell(5, 'Kinh doanh')] },
+      ...table().rows.slice(2),
+    ] });
+    const doc = ex([para('p1', 'Kính gửi: Công ty Khách Thử\nNgười báo giá: Người Bán Thử'), head]);
+    expect(textChoices(doc).map((c) => c.text)).toEqual(['Kính gửi: Công ty Khách Thử', 'Client/ Khách hàng:', 'Project/ Dự án: Nhà xưởng thử']);
+    const r = buildSendPlan(doc, sel({ texts: ['p1', 't1#1', 't1#2'] }));
+    if (!r.ok) throw new Error(r.code);
+    expect(r.units.map((u) => u.text).join('\n')).not.toMatch(/Người Bán Thử|Kinh doanh|Báo giá bởi|Chức vụ/);
+  });
+
   it('đoạn chữ chỉ gửi khi được chọn, điện thoại / email bị che', () => {
     const r = buildSendPlan(ex([para('p1', 'Liên hệ chị Mẫu: 0912 000 111, a@b-thu.vn'), table()]), sel({ texts: ['p1', 't1#1'] }));
     if (!r.ok) throw new Error(r.code);

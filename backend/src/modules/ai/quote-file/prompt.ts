@@ -63,6 +63,7 @@ function intro(ctx: PromptContext, part: number, total: number): string {
     '{"khachHang":"","congTy":"","duAn":"","diaChi":"","hangMuc":"","loai":"","dong":[{"nguon":0,"nhom":false,"noiDung":"","dvt":"","sl":"","ghiChu":"","cot":{}}]}',
     'Quy tắc:',
     '- khachHang: tên người liên hệ phía khách. congTy: tên công ty của khách. duAn: tên dự án hoặc công trình. diaChi: địa chỉ công trình hoặc công ty. hangMuc: tên ngắn của việc cần báo giá (dưới 100 ký tự). Không thấy thì để "".',
+    '- Người lập báo giá, bên bán và công ty SISCOM không phải khách: không lấy tên, công ty, địa chỉ của họ cho khachHang, congTy, diaChi.',
     '- loai: một mã trong danh sách "Loại báo giá" bên dưới nếu nội dung rõ ràng thuộc loại đó; không chắc thì để "".',
     '- dong: mỗi hàng hoá hoặc công việc khách cần là một phần tử, giữ đúng thứ tự. nguon là số trong ngoặc vuông [n] của dòng nguồn. nhom là true nếu đó chỉ là tiêu đề nhóm.',
     '- noiDung: tên và quy cách như trong dòng nguồn. dvt: đơn vị tính. sl: chép đúng con số số lượng ghi trong dòng nguồn, không tính, không đoán; không có thì "". ghiChu: ghi chú của dòng nguồn nếu có.',

@@ -1,5 +1,5 @@
 import { hasRestrictedKeyword, INTERNAL_DOCUMENT_SIGNS, isMoneyText, normalizeForMatch, type Cell, type Extract, type TableBlock } from '../../file-reader';
-import { visibleTexts } from '../../quote-file';
+import { sellerCellKeys, stripSellerLines, visibleTexts } from '../../quote-file';
 import { classifyText, maskCustomerData } from '../guard/rules';
 
 // Cổng kiểm Phần C (CUSTOMER_FILE_READER_DESIGN.md C.1) cho "AI đọc tệp trong trang Tạo báo giá" — Owner giữ nguyên cổng này
@@ -51,19 +51,28 @@ const visibleCells = (b: TableBlock, cells: Cell[]): Cell[] => {
   return cells.filter((c) => !hidden.has(c.col) && !c.flags?.includes('MERGED_FROM_HIDDEN') && c.text.trim() !== '');
 };
 
-// Các đoạn chữ người dùng có thể chọn gửi: đoạn văn / tiêu đề, và các hàng nằm TRÊN dòng tiêu đề của bảng (tên công ty, dự án…).
+// Hàng phía trên dòng tiêu đề, bỏ ô thuộc khối bên báo giá ("Báo giá bởi:", "Quotation by"… — Owner chốt 11/12/2026: thông tin
+// người lập báo giá không phải của khách và không rời máy chủ).
+// Ô chép từ ô gộp (mergedFrom) bỏ qua: chữ của ô gộp chỉ lấy một lần.
+const headText = (b: TableBlock, r: TableBlock['rows'][number], seller: Set<string>): string =>
+  visibleCells(b, r.cells).filter((c) => !c.mergedFrom && !seller.has(`${r.n}:${c.col}`)).map((c) => c.text.trim()).join(' ');
+
+// Các đoạn chữ người dùng có thể chọn gửi: đoạn văn / tiêu đề (bỏ dòng có nhãn bên báo giá), và các hàng nằm TRÊN dòng tiêu đề của
+// bảng (tên công ty, dự án…).
 export function textChoices(ex: Extract): TextChoice[] {
   const out: TextChoice[] = [];
   for (const b of ex.blocks) {
     if (b.type !== 'table') {
-      if (b.text.trim()) out.push({ id: b.id, text: b.text });
+      const t = stripSellerLines(b.text);
+      if (t.trim()) out.push({ id: b.id, text: t });
       continue;
     }
     if (b.hidden) continue;
     const top = firstHeader(b);
+    const seller = sellerCellKeys(b);
     for (const r of b.rows) {
       if (r.hidden || r.n >= top) continue;
-      const t = visibleCells(b, r.cells).map((c) => c.text.trim()).join(' ');
+      const t = headText(b, r, seller);
       if (t) out.push({ id: `${b.id}#${r.n}`, text: t });
     }
   }
@@ -165,7 +174,7 @@ export function buildSendPlan(ex: Extract, sel: Selection): SendPlan {
   const units: SendUnit[] = [];
   const push = (u: Omit<SendUnit, 'no'>) => units.push({ ...u, no: units.length + 1 });
   const addText = (ref: string, section: string, text: string) => {
-    if (!wanted.has(ref)) return;
+    if (!wanted.has(ref) || !text.trim()) return;
     if (blocked(text)) { counts.droppedTexts++; return; }
     const masked = maskCustomerData(text.trim());
     counts.texts++;
@@ -175,12 +184,13 @@ export function buildSendPlan(ex: Extract, sel: Selection): SendPlan {
   let tableNo = 0;
   for (const b of ex.blocks) {
     if (b.type !== 'table') {
-      addText(b.id, b.source.page ? `Trang ${b.source.page}` : 'Đoạn văn', b.text);
+      addText(b.id, b.source.page ? `Trang ${b.source.page}` : 'Đoạn văn', stripSellerLines(b.text));
       continue;
     }
     if (b.hidden) continue;
     const section = sectionName(b, ++tableNo);
     const top = firstHeader(b);
+    const seller = sellerCellKeys(b);
     const extra = new Set(sel.extraColumns[b.id] ?? []);
     const send = b.columns.filter((c) => !c.hidden && (c.cls === 'allowed' || (c.cls === 'unknown' && extra.has(c.col))));
     counts.lockedColumns += b.columns.filter((c) => c.hidden || c.cls === 'money' || c.cls === 'restricted').length;
@@ -190,7 +200,7 @@ export function buildSendPlan(ex: Extract, sel: Selection): SendPlan {
     const header = new Set(b.headerRows);
     for (const r of b.rows) {
       if (r.n < top) {
-        if (!r.hidden) addText(`${b.id}#${r.n}`, section, visibleCells(b, r.cells).map((c) => c.text.trim()).join(' '));
+        if (!r.hidden) addText(`${b.id}#${r.n}`, section, headText(b, r, seller));
         continue;
       }
       if (header.has(r.n)) continue;
