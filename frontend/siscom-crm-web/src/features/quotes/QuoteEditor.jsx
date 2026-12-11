@@ -5,7 +5,7 @@ import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { addDays } from './quoteQuickCreate.js';
 import { applyAiFill, undoAiFill } from './quoteAiFill.js';
 import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liveRate, vnDec, editQty } from './quotePricing.js';
-import { insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
+import { colMinCh, insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
 import { insertModel, needsPositions, pickTyped, plNumbers, removeLineAt, replaceTyped } from './priceListModel.js';
 import { PriceModelPicker } from './PriceModelPicker.jsx';
@@ -196,6 +196,13 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
       <IconButton icon="trash-2" size="sm" label={'Xoá dòng ' + (i + 1)} disabled={busy} onClick={() => remove(i)} />
     </div>
   );
+  // Độ rộng cột theo nội dung (Owner 11/12/2026): mỗi ô rộng tối thiểu bằng nội dung dài nhất của cột => kW, xuất xứ, đơn giá, VAT… không bị che;
+  // bảng rộng hơn khung thì cuộn ngang. Dòng tiêu đề nhóm trải ngang nhiều cột nên không tính.
+  const items = f.lines.filter((l) => l.kind === 'ITEM');
+  const mw = { description: colMinCh(items.map((l) => l.description), 24, 60), unit: colMinCh(items.map((l) => l.unit), 4, 12), quantity: colMinCh(items.map((l) => l.quantity), 4, 12),
+    unitPriceVnd: colMinCh(items.map((l) => l.unitPriceVnd), 9, 16), costPriceVnd: colMinCh(items.map((l) => l.costPriceVnd), 9, 16), note: colMinCh(items.map((l) => l.note), 10, 40) };
+  for (const c of cols) mw['extra.' + c.key] = colMinCh(items.map((l) => (l.extra || {})[c.key]), 6, 30);
+  const box = (k, node) => <div style={{ minWidth: 'calc(' + mw[k] + 'ch + 28px)' }}>{node}</div>;
   const amountOf = (i) => (f.lines[i].kind === 'ITEM' ? (t.amounts[i] === null ? (sheet && isBlankLine(f.lines[i]) ? '' : '—') : fmtVnd(t.amounts[i])) : '');
   const nItemCols = 6 + cols.length + (lineMode ? 1 : 0) + (f.costVisible ? 1 : 0);
 
@@ -255,15 +262,15 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
           ) : (
             <tr key={i} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
               <td style={{ ...cellStyle, paddingTop: 10, color: 'var(--text-3)' }}>{plNo ? plNo[i] : f.lines.slice(0, i + 1).filter((x) => x.kind === 'ITEM').length}</td>
-              <td style={cellStyle}>{inp(i, 'description', 'Nội dung')}</td>
-              {cols.map((c) => <td key={c.key} style={cellStyle}>{inp(i, 'extra.' + c.key, c.label)}</td>)}
-              <td style={{ ...cellStyle, width: 70 }}>{inp(i, 'unit', 'ĐVT')}</td>
-              <td style={{ ...cellStyle, width: 90 }}>{inp(i, 'quantity', 'Số lượng', { inputMode: 'decimal' })}</td>
-              <td style={{ ...cellStyle, width: 130 }}>{inp(i, 'unitPriceVnd', 'Đơn giá', { inputMode: 'numeric' })}</td>
-              {lineMode ? <td style={{ ...cellStyle, width: 100 }}>{vatSel(i)}{errText(errs['lines[' + i + '].vatPercent'])}</td> : null}
+              <td style={cellStyle}>{box('description', inp(i, 'description', 'Nội dung'))}</td>
+              {cols.map((c) => <td key={c.key} style={cellStyle}>{box('extra.' + c.key, inp(i, 'extra.' + c.key, c.label))}</td>)}
+              <td style={cellStyle}>{box('unit', inp(i, 'unit', 'ĐVT'))}</td>
+              <td style={cellStyle}>{box('quantity', inp(i, 'quantity', 'Số lượng', { inputMode: 'decimal' }))}</td>
+              <td style={cellStyle}>{box('unitPriceVnd', inp(i, 'unitPriceVnd', 'Đơn giá', { inputMode: 'numeric' }))}</td>
+              {lineMode ? <td style={cellStyle}><div style={{ minWidth: 108 }}>{vatSel(i)}</div>{errText(errs['lines[' + i + '].vatPercent'])}</td> : null}
               <td style={{ ...cellStyle, paddingTop: 10, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{amountOf(i)}</td>
-              {f.costVisible ? <td style={{ ...cellStyle, width: 130 }}>{inp(i, 'costPriceVnd', 'Giá vốn', { inputMode: 'numeric' })}</td> : null}
-              <td style={cellStyle}>{inp(i, 'note', 'Ghi chú')}</td>
+              {f.costVisible ? <td style={cellStyle}>{box('costPriceVnd', inp(i, 'costPriceVnd', 'Giá vốn', { inputMode: 'numeric' }))}</td> : null}
+              <td style={cellStyle}>{box('note', inp(i, 'note', 'Ghi chú'))}</td>
               <td style={cellStyle}>{tools(i)}</td>
             </tr>
           )))}
