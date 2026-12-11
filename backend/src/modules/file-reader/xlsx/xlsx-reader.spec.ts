@@ -457,6 +457,46 @@ describe('bộ đọc Excel', () => {
       ]);
     });
 
+    it('ô tiêu đề tài liệu gộp ngang cả bảng không phải dòng tiêu đề cột', async () => {
+      const rows = [
+        row(1, [str('A1', 'BẢNG KÊ THIẾT BỊ')]),
+        row(3, [str('A3', 'STT'), str('B3', 'Tên hàng'), str('C3', 'ĐVT'), str('D3', 'Số lượng')]),
+        row(4, [num('A4', 1), str('B4', 'Quạt ly tâm'), str('C4', 'bộ'), num('D4', 2)]),
+      ];
+      const t = tables(await read(makeXlsx({ sheets: [one(rows, { merges: ['A1:D1'] })] })))[0];
+      expect(t.headerRows).toEqual([3]);
+      expect(t.columns.map((c) => c.role)).toEqual(['ordinal', 'description', 'unit', 'quantity']);
+    });
+
+    it('mẫu báo giá có khối thông tin "Nhãn:" phía trên: dòng tiêu đề là hàng STT / Chi tiết / Số lượng, cột tiền vẫn là tiền', async () => {
+      const rows = [
+        row(2, [str('A2', 'BÁO GIÁ THIẾT BỊ ĐIỀU HÒA KHÔNG KHÍ')]),
+        row(3, [str('B3', 'Client/ Khách hàng:'), str('F3', 'Quotation by/ Báo giá bởi:'), str('H3', 'Người Bán Thử')]),
+        row(4, [str('B4', 'Project/ Dự án:'), str('F4', 'Position/ Chức vụ:'), str('H4', 'Kinh doanh')]),
+        row(5, [str('B5', 'Mobile/ Điện thoại:'), str('F5', 'Mobile/ Điện thoại:'), str('H5', '0900.000.001')]),
+        row(6, [str('B6', 'Company/ Công ty:'), str('F6', 'Date/ Ngày:'), str('H6', '01/01/2026')]),
+        row(11, [
+          str('A11', 'STT'), str('B11', 'Chi tiết'), str('C11', 'Công suất\n(kW)'), str('D11', 'Công suất\n(Btu/h)'), str('E11', 'Số\nlượng'),
+          str('F11', 'Đơn giá, \nchưa VAT\n(VND)'), str('G11', 'Thành tiền chưa VAT (VND)'), str('H11', 'VAT%'), str('I11', 'Nước sản xuất/\nNhập khẩu từ'),
+        ]),
+        row(12, [str('A12', 'I.'), str('B12', 'Dàn nóng thử, Model:')]),
+        row(13, [num('A13', 1), str('B13', 'MAU-001'), num('C13', 10), num('D13', 34000), num('E13', 2), num('F13', 0), num('G13', 0), num('H13', 0.08), str('I13', 'Thái Lan')]),
+      ];
+      const t = tables(await read(makeXlsx({ sheets: [one(rows, { merges: ['A2:I2'] })] })))[0];
+      expect(t.headerRows).toEqual([11]);
+      expect(t.columns.map((c) => [c.letter, c.cls, c.role])).toEqual([
+        ['A', 'allowed', 'ordinal'],
+        ['B', 'allowed', 'description'],
+        ['C', 'allowed', 'specification'],
+        ['D', 'allowed', 'specification'],
+        ['E', 'allowed', 'quantity'],
+        ['F', 'money', undefined],
+        ['G', 'money', undefined],
+        ['H', 'money', undefined],
+        ['I', 'allowed', 'origin'],
+      ]);
+    });
+
     it('cột tiền và cột có từ khoá Restricted được phân loại riêng; tiêu đề lạ là chưa xác định', async () => {
       const t = tables(
         await read(

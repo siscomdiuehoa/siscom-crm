@@ -38,8 +38,9 @@ const ALLOWED_HEADERS: Readonly<Record<ColumnRole, readonly string[]>> = {
   description: [
     'ten hang', 'ten hang hoa', 'ten san pham', 'ten vat tu', 'ten thiet bi', 'ten', 'hang muc', 'mo ta', 'dien giai',
     'noi dung', 'noi dung cong viec', 'san pham', 'vat tu', 'thiet bi', 'chung loai', 'description', 'hang hoa',
+    'chi tiet',
   ],
-  specification: ['quy cach', 'thong so', 'thong so ky thuat', 'dac tinh', 'tieu chuan', 'spec', 'specification'],
+  specification: ['quy cach', 'thong so', 'thong so ky thuat', 'dac tinh', 'tieu chuan', 'spec', 'specification', 'cong suat'],
   model: ['model', 'ma hang', 'ma san pham', 'ma hieu', 'ky hieu', 'ma', 'code', 'part no'],
   brand: ['hang', 'hang san xuat', 'nha san xuat', 'nhan hieu', 'thuong hieu', 'brand'],
   origin: ['xuat xu', 'nuoc san xuat', 'origin'],
@@ -92,8 +93,16 @@ export function classifyHeader(text: string): HeaderClass {
 const isHeaderLike = (cell: Cell): boolean =>
   cell.rawType === 'string' && cell.text.trim() !== '' && cell.text.length <= 80;
 
+// Ô nhãn kiểu biểu mẫu ("Khách hàng:", "Báo giá bởi:") thuộc khối thông tin đầu trang, không phải tiêu đề cột.
+const isFormLabel = (cell: Cell): boolean => /[:：]\s*$/.test(cell.text);
+
+// Đếm số tiêu đề KHÁC NHAU trúng từ vựng: ô tiêu đề tài liệu gộp ngang cả bảng lặp một chữ ở mọi cột chỉ tính một lần.
 function rowKnownCount(row: Row): number {
-  return row.cells.filter((c) => isHeaderLike(c) && classifyHeader(c.text).cls !== 'unknown').length;
+  const seen = new Set<string>();
+  for (const c of row.cells) {
+    if (isHeaderLike(c) && !isFormLabel(c) && classifyHeader(c.text).cls !== 'unknown') seen.add(normalizeForMatch(c.text));
+  }
+  return seen.size;
 }
 
 const allTextRow = (row: Row): boolean =>
@@ -110,15 +119,26 @@ export interface HeaderDetection {
   columns: ColumnInfo[];
 }
 
-// Tìm dòng tiêu đề trong các hàng đầu của bảng: hàng toàn chữ có từ hai ô trở lên trúng từ vựng.
-// Hàng toàn chữ liền trên / liền dưới có ô trúng từ vựng hoặc là ô gộp được coi là tầng tiêu đề thứ hai.
+// Tìm dòng tiêu đề trong các hàng đầu của bảng: hàng toàn chữ có nhiều tiêu đề khác nhau trúng từ vựng nhất (ít nhất hai);
+// bằng nhau thì lấy hàng trên. Hàng toàn chữ liền trên / liền dưới có ô trúng từ vựng hoặc là ô gộp được coi là tầng tiêu đề thứ hai.
 export function detectHeader(
   rows: Row[],
   columnCount: number,
   opts: { letters?: boolean; hiddenColumns?: ReadonlySet<number> } = {},
 ): HeaderDetection {
   const scan = rows.slice(0, LIMITS.maxHeaderScanRows);
-  const at = scan.findIndex((r) => allTextRow(r) && rowKnownCount(r) >= 2);
+  // Lấy hàng trúng nhiều nhất chứ không lấy hàng đầu tiên: khối "Khách hàng / Dự án / Hạng mục" phía trên bảng
+  // có thể trúng hai từ, còn dòng tiêu đề thật (STT, Tên hàng, ĐVT, Số lượng, Đơn giá…) trúng nhiều hơn.
+  let at = -1;
+  let most = 1;
+  scan.forEach((r, i) => {
+    if (!allTextRow(r)) return;
+    const k = rowKnownCount(r);
+    if (k > most) {
+      most = k;
+      at = i;
+    }
+  });
   const tiers: Row[] = [];
   if (at >= 0) {
     const above = scan[at - 1];
