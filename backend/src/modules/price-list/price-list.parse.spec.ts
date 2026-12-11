@@ -1,16 +1,19 @@
 import type { Cell, Extract, Row, TableBlock } from '../file-reader';
 import { parsePriceSheet, extractModel } from './price-list.parse';
+import { storedAccessories, readStoredAccessories } from './price-list.accessory';
 
 // Bảng giá giả dựng theo BỐ CỤC tệp giá VRV thật (trang "Detail 1"): cột A STT (giá trị đã tính của công thức), B Chi tiết,
 // C Công suất (kW), I Nước sản xuất, Q giá nhập. MỌI số và tên ở đây là giả.
-const C = { A: 0, B: 1, C: 2, E: 4, F: 5, H: 7, I: 8, Q: 16, R: 17 };
-function cell(col: number, v: string | number | boolean): Cell {
+const C = { A: 0, B: 1, C: 2, E: 4, F: 5, H: 7, I: 8, Q: 16, R: 17, U: 20 };
+type V = string | number | boolean | { f: string };
+function cell(col: number, v: V): Cell {
+  if (typeof v === 'object') return { col, text: '0', rawType: 'number', raw: 0, flags: ['FORMULA'], formula: v.f };
   if (typeof v === 'number') return { col, text: String(v), rawType: 'number', raw: v };
   if (typeof v === 'boolean') return { col, text: v ? 'TRUE' : 'FALSE', rawType: 'boolean', raw: v };
   return { col, text: v, rawType: 'string', raw: v };
 }
-function row(n: number, cols: Partial<Record<keyof typeof C, string | number | boolean>>): Row {
-  return { n, cells: Object.entries(cols).map(([k, v]) => cell(C[k as keyof typeof C], v as string | number | boolean)) };
+function row(n: number, cols: Partial<Record<keyof typeof C, V>>): Row {
+  return { n, cells: Object.entries(cols).map(([k, v]) => ({ ...cell(C[k as keyof typeof C], v as V), ref: k + n })) };
 }
 function extractOf(rows: Row[], extra: Partial<TableBlock> = {}): Extract {
   const block: TableBlock = { id: 's1', type: 'table', source: { sheet: 'Detail 1' }, columnCount: 20, headerRows: [], columns: [], rows, ...extra };
@@ -126,4 +129,96 @@ describe('Bảng giá — mã model từ ô Chi tiết', () => {
     ['Lưu lượng 150 m3/h\nModel:VAM150HVE', 'VAM150HVE'],
     ['Phụ kiện kết nối không hàn loại thử', 'Phụ kiện kết nối không hàn loại thử'],
   ])('%s => %s', (text, model) => expect(extractModel(text)).toBe(model));
+});
+
+// Hàng đi kèm (Owner 11/12/2026): SL của hàng đi kèm là công thức cột "Số lượng" theo SL các model khác — CRM đọc công thức thành quy tắc.
+// Dạng đọc được: SUM(ô / vùng cột Số lượng, ...), SUMIF(vùng mã nhóm, "mã", vùng Số lượng), bọc trong IF($A$n=TRUE, ..., 0) = ô chọn bật / tắt.
+describe('Bảng giá — quy tắc hàng đi kèm từ công thức cột Số lượng', () => {
+  const ACC = [
+    HEADER,
+    row(22, { A: '-', B: 'Hệ thống thử' }),
+    row(23, { A: 'I.0', B: 'Dàn nóng ghép thử, Model:' }),
+    row(24, { B: 'RXK8', I: 'Thái Lan', Q: 9000000, U: 'K1' }),
+    row(25, { B: 'RXK10', I: 'Thái Lan', Q: 9500000, U: 'K2' }),
+    row(26, { B: 'RXK12', I: 'Thái Lan', Q: 9900000, U: 'K1' }),
+    row(30, { A: 'II', B: 'Dàn lạnh thử :' }),
+    row(31, { A: 1, B: 'Loại Treo tường, Model:' }),
+    row(32, { B: 'FXT20', I: 'Thái Lan', Q: 5000000 }),
+    row(33, { A: 2, B: 'Loại Cassette, Model:' }),
+    row(34, { B: 'FXC25', I: 'Thái Lan', Q: 6000000 }),
+    row(35, { B: 'FXC32', I: 'Thái Lan', Q: 6100000 }),
+    row(36, { A: 3, B: 'Loại Áp trần, Model:' }),
+    row(37, { B: 'FXH32', I: 'Thái Lan', Q: 7000000 }),
+    row(40, { A: 'III', B: 'Phụ kiện :' }),
+    row(41, { A: true, B: 'Điều khiển dây Model: BRT63', E: { f: 'IF($A$41=TRUE,SUM($E$32,$E$34:$E$37),0)' }, Q: 1500000 }),
+    row(42, { A: false, B: 'Điều khiển dây Model: BRT61', E: { f: 'IF($A$42=TRUE,SUM($E$32,$E$34:$E$37),0)' }, Q: 1400000 }),
+    row(43, { B: 'Mặt nạ cho FXC25-32 Model: PNL1', E: { f: 'SUM($E$34:$E$35)' }, Q: 800000 }),
+    row(44, { A: false, B: 'Phin lọc ( cho FXT20 ) Model: FLT1', E: { f: 'IF($A$45=TRUE,SUM($E$34),0)' }, Q: 300000 }),
+    row(45, { A: true, B: 'Phin lọc ( cho FXH32 ) Model: FLT2', E: { f: 'IF($A$45=TRUE,SUM($E$37),0)' }, Q: 310000 }),
+    row(46, { B: 'KIT1', E: { f: 'SUMIF($U$24:$U$26,"K1",$E$24:$E$26)' }, Q: 200000 }),
+    row(47, { B: 'KIT9', E: { f: 'SUM(E32)*2' }, Q: 210000 }),
+  ];
+  const parsed = () => { const r = parsePriceSheet(extractOf(ACC)); if (!r.ok) throw new Error('parse'); return r; };
+  const models = (r: ReturnType<typeof parsed>, ix: number[]) => ix.map((i) => r.items[i].model);
+  const rule = (r: ReturnType<typeof parsed>, model: string) => {
+    const a = r.accessories.find((x) => r.items[x.target].model === model);
+    if (!a) throw new Error('không có quy tắc cho ' + model);
+    return { ...a, sources: models(r, a.sources) };
+  };
+
+  it('SUM theo ô / vùng cột Số lượng => nguồn là các model trong vùng (bỏ dòng cha); không có IF => luôn bật, không có ô chọn', () => {
+    const r = parsed();
+    expect(rule(r, 'PNL1')).toMatchObject({ optional: false, on: true, sources: ['FXC25', 'FXC32'] });
+    expect(rule(r, 'BRT63')).toMatchObject({ optional: true, on: true, sources: ['FXT20', 'FXC25', 'FXC32', 'FXH32'], fixes: [] });
+  });
+  it('IF($A$n=TRUE, …, 0) => có ô chọn; mặc định theo ô A (TRUE bật / FALSE tắt); hai quy tắc có ô chọn cùng nguồn => một nhóm thay thế nhau', () => {
+    const r = parsed();
+    const a = rule(r, 'BRT63'); const b = rule(r, 'BRT61');
+    expect(b).toMatchObject({ optional: true, on: false });
+    expect(a.group).toBe(b.group);
+    expect(rule(r, 'PNL1').group).not.toBe(a.group);
+  });
+  it('SUMIF(vùng mã, "mã", vùng Số lượng) => nguồn là model có mã đó ở cột mã nhóm', () => {
+    expect(rule(parsed(), 'KIT1')).toMatchObject({ optional: false, sources: ['RXK8', 'RXK12'] });
+  });
+  it('chỉnh theo chữ trong ô: mặt nạ ghi "cho FXC…" mà công thức gồm cả FXH => bỏ FXH (ghi chỗ chỉnh)', () => {
+    const r = parsed();
+    expect(rule(r, 'PNL1').fixes).toEqual([]);
+    const r2 = parsePriceSheet(extractOf(ACC.map((x) => (x.n === 43 ? row(43, { B: 'Mặt nạ cho FXC25-32 Model: PNL1', E: { f: 'SUM($E$34:$E$37)' }, Q: 800000 }) : x))));
+    if (!r2.ok) throw new Error('parse');
+    const x = r2.accessories.find((a) => r2.items[a.target].model === 'PNL1');
+    expect(x && models(r2, x.sources)).toEqual(['FXC25', 'FXC32']);
+    expect(x?.fixes).toEqual([{ code: 'NAMED_FAMILIES', detail: 'FXH' }]);
+  });
+  it('chỉnh theo chữ trong ô: ghi "cho FXT20" mà công thức lấy model khác => nguồn là FXT20; ô chọn của hàng khác => dùng ô chọn của chính hàng', () => {
+    const f = rule(parsed(), 'FLT1');
+    expect(f).toMatchObject({ optional: true, on: false, sources: ['FXT20'] });
+    expect(f.fixes).toEqual([{ code: 'CHECKBOX_OWN_ROW', detail: 'A45 → A44' }, { code: 'NAMED_MODELS', detail: 'FXT20' }]);
+    expect(rule(parsed(), 'FLT2')).toMatchObject({ on: true, sources: ['FXH32'], fixes: [] });
+  });
+  it('công thức dạng khác (nhân, chia, hàm khác…) => không thành quy tắc, liệt kê BAD_FORMULA; model vẫn có trong bảng giá', () => {
+    const r = parsed();
+    expect(r.accessories.some((a) => r.items[a.target].model === 'KIT9')).toBe(false);
+    expect(r.items.some((i) => i.model === 'KIT9')).toBe(true);
+    expect(r.skipped).toContainEqual({ row: 47, reason: 'BAD_FORMULA', text: 'KIT9' });
+  });
+  it('tệp không có công thức => không có quy tắc nào', () => {
+    const r = parsePriceSheet(extractOf(SAMPLE));
+    expect(r.ok && r.accessories).toEqual([]);
+  });
+});
+
+describe('Bảng giá — lưu quy tắc hàng đi kèm theo khoá model', () => {
+  it('lưu theo khoá model (ổn định giữa các bản) và đọc lại được; dữ liệu hỏng => bỏ phần hỏng', () => {
+    const r = parsePriceSheet(extractOf([
+      HEADER, row(22, { A: '-', B: 'Hệ thống thử' }), row(23, { A: 'I', B: 'Dàn lạnh :' }),
+      row(24, { B: 'FXT20', Q: 5000000 }), row(25, { A: true, B: 'Điều khiển Model: BRT63', E: { f: 'IF($A$25=TRUE,SUM($E$24),0)' }, Q: 1500000 }),
+    ]));
+    if (!r.ok) throw new Error('parse');
+    const st = storedAccessories(r);
+    expect(st).toEqual([{ target: r.items[1].key, sources: [r.items[0].key], optional: true, on: true, group: 0, fixes: [] }]);
+    expect(readStoredAccessories(JSON.parse(JSON.stringify(st)))).toEqual(st);
+    expect(readStoredAccessories([{ target: 1 }, null, 'x', { ...st[0], sources: 'k' }, st[0]])).toEqual(st);
+    expect(readStoredAccessories(null)).toEqual([]);
+  });
 });

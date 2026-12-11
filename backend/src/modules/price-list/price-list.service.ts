@@ -8,6 +8,7 @@ import { DomainException } from '../../common/errors/domain.exception';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { ReadOutcome } from '../file-reader';
 import { parsePriceSheet } from './price-list.parse';
+import { readStoredAccessories, storedAccessories } from './price-list.accessory';
 import { FACTOR_ALL, factorKeyOfItem, factorKeyOfNode, isFactorTarget, parseFactor, resolveFactor, sellPrice } from './price-list.price';
 
 // Bảng giá (docs/PRICE_LIST_DESIGN.md). QĐ-11: giá nhập (price_item.cost_vnd) và hệ số (price_factor*) là Restricted —
@@ -68,6 +69,19 @@ function priceOf(item: ItemRow, path: readonly NodeRow[], factors: ReadonlyMap<s
   if (!f) return { sell: null, issue: 'NO_FACTOR', factor: null };
   const sell = sellPrice(item.costVnd, parseFactor(f.factor)!);
   return { sell, issue: sell === null ? 'OUT_OF_RANGE' : null, factor: { value: f.factor, source: f.source } };
+}
+
+const ITEM_SELECT = { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true, vatPercent: true } as const;
+const NODE_SELECT = { id: true, parentId: true, seq: true, level: true, label: true, nodeKey: true } as const;
+// Model cho người lập báo giá: CHỈ giá bán (không giá nhập / hệ số — QĐ-11) + đường dẫn dòng cha để chèn đúng chỗ.
+function userItem(it: ItemRow, paths: ReadonlyMap<string, NodeRow[]>, factors: ReadonlyMap<string, string>) {
+  const path = paths.get(it.nodeId) ?? [];
+  const p = priceOf(it, path, factors);
+  return {
+    key: it.itemKey, seq: it.seq, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, vatPercent: vatOf(it.vatPercent),
+    unitPriceVnd: money(p.sell), priceIssue: p.issue,
+    path: path.map((n) => ({ key: n.nodeKey, level: n.level, label: n.label, seq: n.seq })),
+  };
 }
 
 // ───── Tính giá các dòng báo giá lấy từ bảng giá (gọi từ đường lưu nháp của báo giá, trong transaction của nó) ─────
@@ -147,22 +161,35 @@ export class PriceListService {
     const compact = term.replace(/\s+/g, '');
     const items = await this.prisma.priceItem.findMany({
       where: { versionId: active.id, OR: [{ model: { contains: compact, mode: 'insensitive' } }, { description: { contains: term, mode: 'insensitive' } }] },
-      select: { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true, vatPercent: true },
+      select: ITEM_SELECT,
       orderBy: { seq: 'asc' }, take: SEARCH_LIMIT,
     });
-    const nodes = await this.prisma.priceNode.findMany({ where: { versionId: active.id }, select: { id: true, parentId: true, seq: true, level: true, label: true, nodeKey: true } });
+    const nodes = await this.prisma.priceNode.findMany({ where: { versionId: active.id }, select: NODE_SELECT });
     const paths = pathsOf(nodes);
     const factors = await factorMap(this.prisma, pl.id);
     return {
       priceList: { code: pl.code, name: pl.name },
-      items: items.map((it) => {
-        const path = paths.get(it.nodeId) ?? [];
-        const p = priceOf(it, path, factors);
-        return {
-          key: it.itemKey, seq: it.seq, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, vatPercent: vatOf(it.vatPercent),
-          unitPriceVnd: money(p.sell), priceIssue: p.issue,
-          path: path.map((n) => ({ key: n.nodeKey, level: n.level, label: n.label, seq: n.seq })),
-        };
+      items: items.map((it) => userItem(it, paths, factors)),
+    };
+  }
+
+  // ───── Người lập báo giá: quy tắc hàng đi kèm của bảng giá đang dùng (Owner 11/12/2026) — hàng đi kèm có đủ thông tin để chèn như "Thêm model" ─────
+  async accessories(ctx: RequestCtx, templateId: string) {
+    this.user(ctx);
+    const pl = await this.prisma.priceList.findUnique({ where: { templateId }, select: { id: true } });
+    if (!pl) throw priceListErrors.notFound();
+    const active = await this.prisma.priceListVersion.findFirst({ where: { priceListId: pl.id, status: 'ACTIVE' }, select: { id: true, accessories: true } });
+    const rules = active ? readStoredAccessories(active.accessories) : [];
+    if (!active || rules.length === 0) return { rules: [] };
+    const items = await this.prisma.priceItem.findMany({ where: { versionId: active.id, itemKey: { in: rules.map((r) => r.target) } }, select: ITEM_SELECT });
+    const nodes = await this.prisma.priceNode.findMany({ where: { versionId: active.id }, select: NODE_SELECT });
+    const paths = pathsOf(nodes);
+    const factors = await factorMap(this.prisma, pl.id);
+    const byKey = new Map(items.map((it) => [it.itemKey, it]));
+    return {
+      rules: rules.flatMap((r) => {
+        const it = byKey.get(r.target);
+        return it ? [{ group: r.group, optional: r.optional, on: r.on, sources: r.sources, target: userItem(it, paths, factors) }] : [];
       }),
     };
   }
@@ -208,6 +235,14 @@ export class PriceListService {
     ]);
     const paths = pathsOf(nodes);
     const byId = new Map(nodes.map((n) => [n.id, n]));
+    const acc = await this.prisma.priceListVersion.findUnique({ where: { id: v.id }, select: { accessories: true } });
+    const itemByKey = new Map(items.map((it) => [it.itemKey, it]));
+    // Hàng đi kèm (bản nháp / bản đang dùng): Quản trị xem trước khi Áp dụng — hàng đi kèm, model kéo theo, ô chọn, các chỗ đã chỉnh theo chữ trong ô.
+    const accessories = readStoredAccessories(acc?.accessories).flatMap((a) => {
+      const t = itemByKey.get(a.target);
+      const sourceModels = Array.from(new Set(a.sources.map((k) => itemByKey.get(k)?.model).filter((m): m is string => !!m)));
+      return t ? [{ group: a.group, optional: a.optional, on: a.on, fixes: a.fixes, target: { key: t.itemKey, seq: t.seq, model: t.model }, sourceModels }] : [];
+    });
     let diff: { added: number; removed: number; changed: Array<{ key: string; model: string; oldCostVnd: string; newCostVnd: string }> } | null = null;
     if (v.status === 'DRAFT') {
       const act = await this.prisma.priceListVersion.findFirst({ where: { priceListId: pl.id, status: 'ACTIVE' }, select: { id: true } });
@@ -223,7 +258,7 @@ export class PriceListService {
       } else diff = { added: items.length, removed: 0, changed: [] };
     }
     return {
-      priceList: { code: pl.code, name: pl.name }, version: v, diff,
+      priceList: { code: pl.code, name: pl.name }, version: v, diff, accessories,
       factorAll: factors.get(FACTOR_ALL) ?? null,
       nodes: nodes.map((n) => ({ key: n.nodeKey, level: n.level, label: n.label, seq: n.seq, parentKey: n.parentId ? byId.get(n.parentId)?.nodeKey ?? null : null, factor: factors.get(factorKeyOfNode(n.nodeKey)) ?? null })),
       items: items.map((it) => {
@@ -253,7 +288,7 @@ export class PriceListService {
       await lockList(tx, pl.id);
       await tx.priceListVersion.updateMany({ where: { priceListId: pl.id, status: 'DRAFT' }, data: { status: 'ARCHIVED' } });
       const v = await tx.priceListVersion.create({
-        data: { priceListId: pl.id, status: 'DRAFT', sourceName, nodeCount: r.nodes.length, itemCount: r.items.length, skipped: r.skipped as unknown as Prisma.InputJsonValue, createdById: ctx.actor.employeeId },
+        data: { priceListId: pl.id, status: 'DRAFT', sourceName, nodeCount: r.nodes.length, itemCount: r.items.length, skipped: r.skipped as unknown as Prisma.InputJsonValue, accessories: storedAccessories(r) as unknown as Prisma.InputJsonValue, createdById: ctx.actor.employeeId },
         select: { id: true },
       });
       // Node cha luôn đứng trước node con (thứ tự đọc) => chèn theo thứ tự là đủ cho khoá ngoại parent_id.
@@ -261,7 +296,7 @@ export class PriceListService {
       await tx.priceItem.createMany({ data: r.items.map((it) => ({ versionId: v.id, nodeId: nodeIds[it.nodeIndex], seq: it.seq, itemKey: it.key, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, costVnd: it.costVnd, vatPercent: it.vatPercent })) });
       await this.audit.record(tx, {
         action: 'price_list.upload', entityType: 'price_list_version', entityId: v.id, entityCode: pl.code, summary: 'Tải bảng giá ' + pl.code + ' (bản nháp)',
-        changes: { nodeCount: r.nodes.length, itemCount: r.items.length, skippedCount: r.skipped.length }, actorEmployeeId: ctx.actor.employeeId, requestId: ctx.requestId,
+        changes: { nodeCount: r.nodes.length, itemCount: r.items.length, skippedCount: r.skipped.length, accessoryCount: r.accessories.length }, actorEmployeeId: ctx.actor.employeeId, requestId: ctx.requestId,
       });
       return v;
     }, { timeout: 30000 });

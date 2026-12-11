@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { readAccessories } from './price-list.accessory';
+import type { ParsedAccessory } from './price-list.accessory';
 import { normalizeForMatch } from '../file-reader';
 import type { Cell, Extract, Row, TableBlock } from '../file-reader';
 
@@ -23,9 +25,9 @@ const ROMAN = /^(?:x{0,3})(?:ix|iv|v?i{0,3})(?:\.|\b)/i;
 
 export interface ParsedNode { key: string; level: 1 | 2 | 3; label: string; parentIndex: number | null; seq: number }
 export interface ParsedItem { key: string; nodeIndex: number; seq: number; model: string; description: string; capacityKw: string; origin: string; unit: string; costVnd: bigint; vatPercent: 8 | 10 | null }
-export type SkipReason = 'NO_STT' | 'NO_PARENT' | 'BAD_COST';
+export type SkipReason = 'NO_STT' | 'NO_PARENT' | 'BAD_COST' | 'BAD_FORMULA';
 export interface Skipped { row: number; reason: SkipReason; text: string }
-export type ParseResult = { ok: true; sheet: string; nodes: ParsedNode[]; items: ParsedItem[]; skipped: Skipped[] } | { ok: false; code: 'HEADER_NOT_FOUND' | 'NO_ITEMS' };
+export type ParseResult = { ok: true; sheet: string; nodes: ParsedNode[]; items: ParsedItem[]; skipped: Skipped[]; accessories: ParsedAccessory[] } | { ok: false; code: 'HEADER_NOT_FOUND' | 'NO_ITEMS' };
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim();
 const cut = (s: string, n: number): string => (s.length > n ? s.slice(0, n) : s);
@@ -39,10 +41,10 @@ export function extractModel(text: string): string {
   return cut(oneLine(text), MODEL_MAX);
 }
 
-interface Cols { stt: number; desc: number; kw: number | null; origin: number | null; vat: number | null; cost: number }
+interface Cols { stt: number; desc: number; kw: number | null; origin: number | null; vat: number | null; qty: number | null; cost: number }
 function findHeader(rows: readonly Row[]): { at: number; cols: Cols } | null {
   for (let i = 0; i < rows.length; i++) {
-    let stt: number | null = null; let desc: number | null = null; let kw: number | null = null; let origin: number | null = null; let vat: number | null = null; let cost: number | null = null;
+    let stt: number | null = null; let desc: number | null = null; let kw: number | null = null; let origin: number | null = null; let vat: number | null = null; let qty: number | null = null; let cost: number | null = null;
     for (const c of rows[i].cells) {
       const h = normalizeForMatch(c.text);
       if (!h) continue;
@@ -51,9 +53,10 @@ function findHeader(rows: readonly Row[]): { at: number; cols: Cols } | null {
       else if (h.startsWith('cong suat') && h.includes('kw') && kw === null) kw = c.col;
       else if ((h.startsWith('nuoc san xuat') || h.startsWith('xuat xu')) && origin === null) origin = c.col;
       else if (/^vat ?%?$|^thue (suat )?(gtgt|vat)/.test(h) && vat === null) vat = c.col;
+      else if ((h === 'so luong' || h === 'sl') && qty === null) qty = c.col;
       else if (COST_HEADERS.includes(h) && cost === null) cost = c.col;
     }
-    if (desc !== null && cost !== null) return { at: i, cols: { stt: stt ?? 0, desc, kw, origin, vat, cost } };
+    if (desc !== null && cost !== null) return { at: i, cols: { stt: stt ?? 0, desc, kw, origin, vat, qty, cost } };
   }
   return null;
 }
@@ -142,7 +145,10 @@ export function parsePriceSheet(x: Extract): ParseResult {
       current = idx;
     }
     if (items.length === 0) return { ok: false, code: 'NO_ITEMS' };
-    return { ok: true, sheet, nodes, items, skipped };
+    // Hàng đi kèm: công thức cột Số lượng => quy tắc (price-list.accessory.ts); công thức không đọc được => liệt kê BAD_FORMULA.
+    const acc = readAccessories(rows.slice(h.at + 1), h.cols.qty, items);
+    for (const seq of acc.bad) { const it = items.find((x) => x.seq === seq); if (it) skipped.push({ row: seq, reason: 'BAD_FORMULA', text: cut(oneLine(it.description), SKIP_TEXT_MAX) }); }
+    return { ok: true, sheet, nodes, items, skipped, accessories: acc.accessories };
   }
   return { ok: false, code: 'HEADER_NOT_FOUND' };
 }

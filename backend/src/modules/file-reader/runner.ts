@@ -22,6 +22,8 @@ export interface RunnerOptions {
   queueWaitMs: number;
   maxInputBytes: number;
   maxOutputBytes: number;
+  // Trả kèm nội dung công thức của ô Excel (chỉ bảng giá bật); mặc định tắt.
+  formulas: boolean;
   // Chẩn đoán cho nhật ký vận hành: chỉ số liệu, không bao giờ có nội dung tệp.
   onDiagnostics?: (d: RunDiagnostics) => void;
 }
@@ -58,6 +60,7 @@ export class FileReaderRunner {
       queueWaitMs: LIMITS.queueWaitMs,
       maxInputBytes: LIMITS.maxFileBytes,
       maxOutputBytes: LIMITS.maxExtractBytes,
+      formulas: false,
       ...opts,
     };
   }
@@ -126,7 +129,7 @@ export class FileReaderRunner {
       }
       let child: ChildProcess;
       try {
-        child = spawn(process.execPath, [`--max-old-space-size=${o.heapCapMb}`, o.childPath, String(o.rssCapMb)], {
+        child = spawn(process.execPath, [`--max-old-space-size=${o.heapCapMb}`, o.childPath, String(o.rssCapMb), o.formulas ? '1' : '0'], {
           env: {},
           stdio: ['pipe', 'pipe', 'pipe'],
           shell: false,

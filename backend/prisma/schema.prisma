@@ -1367,6 +1367,8 @@ model PriceListVersion {
   nodeCount   Int                    @map("node_count")
   itemCount   Int                    @map("item_count")
   skipped     Json                   @default("[]")
+  // Quy tắc hàng đi kèm đọc từ công thức cột Số lượng (price-list.accessory.ts, StoredAccessory[]).
+  accessories Json                   @default("[]")
   createdById String                 @map("created_by") @db.Uuid
   createdAt   DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
   appliedById String?                @map("applied_by") @db.Uuid

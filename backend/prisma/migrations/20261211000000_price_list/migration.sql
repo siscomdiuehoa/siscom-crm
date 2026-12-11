@@ -36,6 +36,7 @@ CREATE TABLE "price_list_version" (
     "node_count" INTEGER NOT NULL,
     "item_count" INTEGER NOT NULL,
     "skipped" JSONB NOT NULL DEFAULT '[]',
+    "accessories" JSONB NOT NULL DEFAULT '[]',
     "created_by" UUID NOT NULL,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "applied_by" UUID,

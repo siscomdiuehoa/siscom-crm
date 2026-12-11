@@ -12,7 +12,7 @@ import { PRICE_LIST_READER, PriceListService } from './price-list.service';
 @Module({
   imports: [AuthModule, AuditModule, PrismaModule],
   controllers: [PriceListController],
-  providers: [PriceListService, { provide: PRICE_LIST_READER, useFactory: () => new FileReaderRunner() }],
+  providers: [PriceListService, { provide: PRICE_LIST_READER, useFactory: () => new FileReaderRunner({ formulas: true }) }],
 })
 export class PriceListModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {

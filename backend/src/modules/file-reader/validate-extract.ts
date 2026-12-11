@@ -96,7 +96,7 @@ const isSource = (v: unknown): boolean =>
 const isRaw = (v: unknown): boolean => str(v) || bool(v) || (typeof v === 'number' && Number.isFinite(v));
 
 const isCell = (v: unknown): boolean =>
-  obj(v, ['col', 'ref', 'text', 'rawType', 'raw', 'iso', 'format', 'unitHint', 'currency', 'mergedFrom', 'flags']) &&
+  obj(v, ['col', 'ref', 'text', 'rawType', 'raw', 'iso', 'format', 'unitHint', 'currency', 'mergedFrom', 'flags', 'formula']) &&
   count(v.col) &&
   str(v.text) &&
   oneOf(RAW_TYPES)(v.rawType) &&
@@ -108,6 +108,7 @@ const isCell = (v: unknown): boolean =>
   opt(v.currency, bool) &&
   opt(v.mergedFrom, str) &&
   opt(v.flags, (f) => all(f, oneOf(CELL_FLAGS))) &&
+  opt(v.formula, str) &&
   // Cờ "ô gộp lấy nội dung từ vùng ẩn" chỉ có nghĩa khi ô ghi rõ ô gốc.
   (!(Array.isArray(v.flags) && v.flags.includes('MERGED_FROM_HIDDEN')) || str(v.mergedFrom));
 

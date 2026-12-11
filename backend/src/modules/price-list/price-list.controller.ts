@@ -40,6 +40,12 @@ export class PriceListController {
     return { data: await this.service.search(ctx, templateId, String(q ?? '').slice(0, 100)) };
   }
 
+  // Quy tắc hàng đi kèm của bảng giá đang dùng (Owner 11/12/2026).
+  @Get('accessories')
+  async accessories(@CurrentCtx() ctx: RequestCtx, @Query('templateId', new ParseUUIDPipe()) templateId: string) {
+    return { data: await this.service.accessories(ctx, templateId) };
+  }
+
   @Post('positions')
   @HttpCode(200)
   async positions(@CurrentCtx() ctx: RequestCtx, @Body() dto: PositionsDto) { return { data: await this.service.positions(ctx, dto.templateId, dto.keys) }; }
