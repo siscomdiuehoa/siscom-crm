@@ -169,3 +169,47 @@ describe('validateEnv — adapter Anthropic (R1-4)', () => {
     expect(errorOf({ ANTHROPIC_API_KEY: 'ngan' })).toContain('ANTHROPIC_API_KEY');
   });
 });
+
+// T1 (kế hoạch AI theo tab bản 2, Owner chốt Q4 ngày 10/12/2026): gõ tự do tới AI thật CHỈ trên bản thử cục bộ.
+describe('validateEnv — gõ tự do tới AI thật trên bản thử (T1)', () => {
+  const TRIAL_DB = { DATABASE_URL: 'postgresql://siscom_app:unit-test-only@127.0.0.1:5432/siscom_crm_test_unit_t1?schema=public' };
+  it('mặc định: tắt', () => {
+    expect(run().AI_TRIAL_FREE_INPUT_ENABLED).toBe(false);
+  });
+  it('nhận true khi database là database thử siscom_crm_test_*', () => {
+    expect(run({ ...TRIAL_DB, AI_TRIAL_FREE_INPUT_ENABLED: 'true' }).AI_TRIAL_FREE_INPUT_ENABLED).toBe(true);
+  });
+  it('từ chối giá trị sai', () => {
+    expect(errorOf({ AI_TRIAL_FREE_INPUT_ENABLED: 'yes' })).toContain('AI_TRIAL_FREE_INPUT_ENABLED phải là true hoặc false');
+  });
+  it('production: không được bật', () => {
+    const prod = { NODE_ENV: 'production', CORS_ORIGINS: 'https://crm.example.test' };
+    expect(errorOf({ ...TRIAL_DB, ...prod, AI_TRIAL_FREE_INPUT_ENABLED: 'true' })).toContain('AI_TRIAL_FREE_INPUT_ENABLED');
+    expect(run({ ...prod, AI_TRIAL_FREE_INPUT_ENABLED: 'false' }).AI_TRIAL_FREE_INPUT_ENABLED).toBe(false);
+  });
+  it('database không phải database thử: không được bật', () => {
+    const msg = errorOf({ DATABASE_URL: 'postgresql://siscom_app:unit-test-only@127.0.0.1:5432/siscom_crm_prod?schema=public', AI_TRIAL_FREE_INPUT_ENABLED: 'true' });
+    expect(msg).toContain('AI_TRIAL_FREE_INPUT_ENABLED');
+    expect(msg).toContain('siscom_crm_test_');
+    expect(msg).not.toContain('unit-test-only');
+  });
+});
+
+// Đọc tệp báo giá (Owner chốt 10/12/2026): công tắc riêng, mặc định TẮT ở mọi môi trường (thiết kế C.2.4a). Bật ở production
+// cần K7 + Owner duyệt riêng, nên production bị từ chối khi bật.
+describe('validateEnv — đọc tệp của khách trong trang Tạo báo giá', () => {
+  it('mặc định: tắt', () => {
+    expect(run().QUOTE_FILE_READER_ENABLED).toBe(false);
+  });
+  it('nhận true ngoài production', () => {
+    expect(run({ QUOTE_FILE_READER_ENABLED: 'true' }).QUOTE_FILE_READER_ENABLED).toBe(true);
+  });
+  it('từ chối giá trị sai', () => {
+    expect(errorOf({ QUOTE_FILE_READER_ENABLED: '1' })).toContain('QUOTE_FILE_READER_ENABLED phải là true hoặc false');
+  });
+  it('production: không được bật', () => {
+    const prod = { NODE_ENV: 'production', CORS_ORIGINS: 'https://crm.example.test' };
+    expect(errorOf({ ...prod, QUOTE_FILE_READER_ENABLED: 'true' })).toContain('QUOTE_FILE_READER_ENABLED');
+    expect(run({ ...prod, QUOTE_FILE_READER_ENABLED: 'false' }).QUOTE_FILE_READER_ENABLED).toBe(false);
+  });
+});

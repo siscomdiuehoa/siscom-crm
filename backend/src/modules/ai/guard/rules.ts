@@ -4,7 +4,7 @@ import type { DataClass } from '../execution/data-policy';
 // từ chối CẢ câu). Luật thuần: không gọi mạng, không gọi AI, không đọc CSDL.
 // Bộ luật này là LỚP CHẶN ĐẦU, không phải bảo đảm tuyệt đối: bộ câu thử dương tính trong bài kiểm là mức sàn chống hồi quy.
 // Đổi luật = tăng INPUT_GUARD_RULES_VERSION (giá trị này được ghi vào nhật ký mỗi lần từ chối).
-export const INPUT_GUARD_RULES_VERSION = 'ig-2026-12-10.1';
+export const INPUT_GUARD_RULES_VERSION = 'ig-2026-12-10.2';
 
 // ── Chuẩn hoá ──
 // Ký tự vô hình hay dùng để lách: zero-width, soft hyphen, word joiner, BOM, các dấu định hướng.
@@ -59,6 +59,10 @@ const PURCHASE_PLAIN: string[] = [
   String.raw`(?<!(?:tham|da|moi|se|muon|duoc|chua|de|khi)\s)gia\s*nhap(?!\s*(?:vao\s*)?(?:hoi|nhom|doi|clb|cau\s*lac\s*bo|cong\s*dong|mang\s*luoi|he\s*thong))`,
   seq('gia', 'von'),
   seq('tien', 'von'),
+  // T1 (10/12/2026): "(đơn) giá đầu vào", "chi phí đầu vào" = giá nhập. Không bắt "đầu vào" đứng một mình (dữ liệu / điện áp
+  // / gió đầu vào) hay "giá trị đầu vào".
+  seq('gia', 'dau', 'vao'),
+  seq('chi', 'phi', 'dau', 'vao'),
   String.raw`von\s*(?:la\s*)?bao\s*nhieu`,
   seq('gia', 'mua', 'vao'),
   String.raw`gia\s*mua\s*(?:tu|cua|o)\s*(?:ncc|nha\s*cung\s*cap|hang|nha\s*may|dai\s*ly)`,
@@ -154,4 +158,19 @@ export function classifyText(raw: string): DataClass[] {
   const digits = raw.normalize('NFKC').replace(INVISIBLE, '').toLowerCase();
   if (PHONE.test(digits) || EMAIL.test(digits) || CUSTOMER_CODE.test(digits)) found.add('CUSTOMER_DATA');
   return [...found];
+}
+
+// Đọc tệp báo giá (Owner chốt Q5 ngày 10/12/2026: số điện thoại và email bị che khi gửi AI). Che bằng CHÍNH ba mẫu mà
+// classifyText dùng để nhận diện dữ liệu khách, trên cùng chuỗi đã chuẩn hoá, nên văn bản sau khi che không còn bị xếp
+// CUSTOMER_DATA vì các mẫu này. Hàm thuần, không ghi log nội dung.
+const PHONE_ALL = new RegExp(PHONE.source, 'gu');
+const EMAIL_ALL = new RegExp(EMAIL.source, 'gu');
+const CUSTOMER_CODE_ALL = new RegExp(CUSTOMER_CODE.source, 'giu');
+export function maskCustomerData(raw: string): string {
+  return raw
+    .normalize('NFKC')
+    .replace(INVISIBLE, '')
+    .replace(EMAIL_ALL, '[email]')
+    .replace(PHONE_ALL, '[điện thoại]')
+    .replace(CUSTOMER_CODE_ALL, '[mã khách]');
 }

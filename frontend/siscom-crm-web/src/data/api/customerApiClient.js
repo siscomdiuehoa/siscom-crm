@@ -48,8 +48,10 @@ export function createCustomerApi(config, fetchImpl, options) {
   const cfg = config || { enabled: false, baseUrl: '' };
   const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
   // opts.raw (FV-4A): phản hồi thành công là FILE (text/csv) => trả Blob nguyên byte (Response.text() sẽ bỏ BOM UTF-8) kèm header X-Export-*.
+  // opts.form (đọc tệp báo giá): body là FormData — gửi nguyên, KHÔNG tự đặt Content-Type (trình duyệt tự thêm ranh giới multipart).
   async function call(method, path, body, opts) {
     const raw = !!(opts && opts.raw);
+    const form = !!(opts && opts.form);
     if (!cfg.enabled) throw new ApiDisabledError();
     if (!doFetch) throw new Error('fetch không khả dụng.');
     let authHeader = null;
@@ -62,8 +64,8 @@ export function createCustomerApi(config, fetchImpl, options) {
     }
     const res = await doFetch(cfg.baseUrl + path, {
       method, credentials: session ? 'include' : 'omit',
-      headers: { Accept: 'application/json', ...(authHeader ? { Authorization: authHeader } : {}), ...(csrf ? { 'X-CSRF-Token': csrf } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      headers: { Accept: 'application/json', ...(authHeader ? { Authorization: authHeader } : {}), ...(csrf ? { 'X-CSRF-Token': csrf } : {}), ...(body && !form ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body ? { body: form ? body : JSON.stringify(body) } : {}),
     });
     let json = null; let blob = null;
     if (raw && res.ok) blob = await res.blob();
@@ -85,6 +87,8 @@ export function createCustomerApi(config, fetchImpl, options) {
       throw e;
     }
     if (raw) return { blob, rows: Number(header(res, 'X-Export-Rows')), skipped: Number(header(res, 'X-Export-Skipped') || 0), exportId: header(res, 'X-Export-Id'), disposition: header(res, 'Content-Disposition') };
+    // opts.envelope (BIZ-02 PR B): cần cả cờ ngoài `data` — POST /quotes/quick trả { data, replayed } (200 replayed = lần gửi lại của một lần đã lưu).
+    if (opts && opts.envelope) return json && typeof json === 'object' ? { data: json.data, replayed: json.replayed === true } : null;
     return json ? json.data : null;
   }
   function header(res, name) { try { return res.headers && typeof res.headers.get === 'function' ? res.headers.get(name) : null; } catch (e) { return null; } }
@@ -131,6 +135,14 @@ export function createCustomerApi(config, fetchImpl, options) {
       const p = String(path);
       if (!/^\/(quotes(\/|\?|$)|opportunities\/[0-9a-fA-F-]{36}\/quotes(\/|\?|$))/.test(p) || /\.\.|\/\//.test(p)) throw new Error('Đường dẫn API báo giá không hợp lệ.');
       return await call(method, p, body);
+    },
+    // BIZ-02 PR B: lưu MỘT lần (khách mới? + cơ hội mới? + báo giá + nội dung) — docs/QUOTES_DESIGN.md mục 34. Trả { data, replayed }.
+    async quoteQuick(body) { return await call('POST', '/quotes/quick', body, { envelope: true }); },
+    // Đọc tệp của khách trong trang "Tạo báo giá": MỘT cổng cho đúng bốn đường /quote-file/status | read | preview | suggest.
+    async quoteFile(method, path, body, opts) {
+      const p = String(path);
+      if (!/^\/quote-file\/(status|read|preview|suggest)$/.test(p)) throw new Error('Đường dẫn API đọc tệp không hợp lệ.');
+      return await call(method, p, body, opts && opts.form ? { form: true } : undefined);
     },
     qs,
   };

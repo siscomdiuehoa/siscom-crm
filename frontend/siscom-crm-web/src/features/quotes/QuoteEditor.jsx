@@ -3,6 +3,7 @@ import { Button, IconButton, Input, Select } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { addDays } from './quoteQuickCreate.js';
+import { applyAiFill, undoAiFill } from './quoteAiFill.js';
 import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liveRate, vnDec, editQty } from './quotePricing.js';
 import { insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
@@ -21,10 +22,12 @@ const HEAD_KEYS = ['clientName', 'clientContact', 'clientCompany', 'clientPhone'
 
 // clientTop / linesTop (tuỳ chọn): nội dung trang "Tạo báo giá" chèn vào đầu khối "Khách hàng" (ô tìm khách) và đầu khối dòng hàng (loại báo giá, hạng mục).
 // submit (tuỳ chọn): trang "Tạo báo giá" (mục 27) tự lo việc lưu — biểu mẫu chưa gắn với báo giá nào trên máy chủ (q = null).
-export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = false, saveDisabled = false, saveLabel = 'Lưu nháp', autoFillNote = null, prefill = null, clientTop = null, linesTop = null, quoterNote = null, notesNote = null, minRows = 0, onHead = null }) {
+// aiFill / aiUndo / onAiFilled (tuỳ chọn, trang "Tạo báo giá" — AI đọc tệp, Owner chốt 10/12/2026): xem hiệu ứng ngay dưới `prefill`.
+export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = false, saveDisabled = false, saveLabel = 'Lưu nháp', autoFillNote = null, prefill = null, clientTop = null, linesTop = null, quoterNote = null, notesNote = null, minRows = 0, onHead = null, locked = false, aiFill = null, aiUndo = 0, onAiFilled = null, onAiUndone = null }) {
   const ctl = ui.customerApi.quotes;
   const s = useCustomerApiState(ctl);
-  const busy = !!s.busy || extBusy;
+  // locked (BIZ-02 PR B, trang "Tạo báo giá"): lần lưu đang gửi / chưa rõ / chưa xác minh => khoá MỌI ô và nút lưu (B2), nhưng nút lưu không quay "đang lưu".
+  const busy = !!s.busy || extBusy || locked;
   // Hàng mặc định của loại báo giá (mục 32, chỉ có ở bản nháp của trang "Tạo báo giá"): bảng mở đúng số hàng của loại, hàng điền sẵn ghim ở cuối.
   const st = starterOf(v); const sheet = !!minRows || !!st;
   const seedLines = (n) => { if (st) n.lines = n.lines.concat(starterLines(st)); if (sheet) n.lines = padLines(n.lines, minRows ? (st ? st.rows : minRows) : n.lines.length); };
@@ -51,6 +54,34 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     const base = fromVersion(v);
     setF((x) => { const n = { ...x }; for (const [k, val] of Object.entries(prefill)) { const cur = x[k] || ''; if (cur === '' || cur === (prev[k] || '') || cur === (base[k] || '')) n[k] = val || ''; } return n; });
   }, [prefill]);
+  // AI đọc tệp (Owner chốt 10/12/2026): trang đưa vào { head, lines } (mỗi lần một đối tượng mới). Chỉ điền ô đang trống, dòng hàng thay
+  // các hàng trống (applyAiFill); ô / dòng được điền có viền màu riêng. Giữ biểu mẫu ngay trước lần điền để "Hoàn tác" (aiUndo tăng) trả lại.
+  // Trang không được đổi loại báo giá và đưa aiFill trong CÙNG một lần vẽ (hiệu ứng `v` ở trên dựng lại biểu mẫu).
+  const fRef = React.useRef(f); fRef.current = f;
+  const aiBefore = React.useRef(null);
+  const [aiKeys, setAiKeys] = React.useState([]);
+  // Nhiều lần điền liên tiếp (điện thoại / email rồi AI) dùng chung MỘT bản chụp: Hoàn tác trả về như trước lần điền đầu tiên.
+  // Đổi loại báo giá (hiệu ứng `v`): bản chụp đổi theo — ô đầu trang giữ như trước lần điền, dòng hàng là bảng trống của loại mới.
+  React.useEffect(() => {
+    if (!aiFill) return;
+    const before = fRef.current;
+    const r = applyAiFill(before, aiFill);
+    if (!aiBefore.current) aiBefore.current = before;
+    setF(r.form); setAiKeys((a) => Array.from(new Set(a.concat(r.keys)))); setErrs({}); setSavedAt(null);
+    if (onAiFilled) onAiFilled({ keys: r.keys, lineCount: r.lineCount });
+  }, [aiFill]);
+  React.useEffect(() => {
+    const b = aiBefore.current; if (!b) return;
+    const n = fromVersion(v); if (submit) for (const k of HEAD_KEYS) n[k] = b[k]; seedLines(n); aiBefore.current = n;
+  }, [v]);
+  // Hoàn tác: chỉ gỡ phần điền từ tệp (undoAiFill) — giữ mọi thứ người dùng gõ sau đó; báo trang các ô đầu trang đã gỡ.
+  React.useEffect(() => {
+    if (!aiUndo || !aiBefore.current) return;
+    const b = aiBefore.current; const keys = aiKeys;
+    setF((x) => undoAiFill(x, b, keys)); aiBefore.current = null; setAiKeys([]); setErrs({}); setSavedAt(null);
+    if (onAiUndone) onAiUndone(keys);
+  }, [aiUndo]);
+  const aiMark = (k) => (aiKeys.includes(k) ? { className: 'sg-control--ai', hint: 'Điền từ tệp của khách — kiểm lại' } : {});
   const cols =Array.isArray(v.columns) ? v.columns : [];
   const lineMode = f.vatMode === 'LINE';
   // Tự tính giá (mục 28): cấu hình = bản chép của phiên bản / loại báo giá + ba tham số người lập đang sửa. Mỗi khi dòng hàng hoặc tham số đổi,
@@ -77,6 +108,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
       return n;
     });
     setErrs((x) => ({ ...x, [k]: undefined, ...(k === 'quoteDate' ? { validUntil: undefined } : {}) })); setSavedAt(null);
+    if (aiKeys.includes(k)) setAiKeys((a) => a.filter((x) => x !== k));   // ô đã sửa tay: bỏ dấu "điền từ tệp"
     if (onHead) onHead(k, val);   // trang "Tạo báo giá" theo dõi ô Công ty để nhận ra khách mới
   };
   const setLine = (i, k) => (e) => {
@@ -98,6 +130,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     const r0 = submit ? await submit(form) : await ctl.save(q, v.versionNo, form);
     const r = sb && r0 && r0.fieldErrors ? { ...r0, fieldErrors: remapLineErrors(r0.fieldErrors, sb.kept) } : r0;
     if (r.duplicate) return;
+    if (r.handled) { setErrs(r.fieldErrors || {}); setError(null); return; }   // trang "Tạo báo giá" tự báo tình trạng lưu ở khung riêng (BIZ-02)
     if (r.ok && submit) return;   // trang "Tạo báo giá" tự báo và chuyển sang báo giá vừa tạo
     if (r.ok) { setErrs({}); setError(null); setSavedAt(new Date()); ui.toast({ tone: 'success', title: 'Đã lưu nháp', message: q.code + ' v' + v.versionNo }); onSaved(r.data); return; }
     setErrs(r.fieldErrors || {});
@@ -105,7 +138,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   };
 
   const inp = (i, k, label, extra = {}) => (
-    <><Input size="sm" data-r={i} data-k={k} aria-label={'Dòng ' + (i + 1) + ': ' + label} value={k.startsWith('extra.') ? f.lines[i].extra[k.slice(6)] || '' : f.lines[i][k] || ''} onChange={setLine(i, k)} disabled={busy} error={undefined} {...extra} {...autoCell(i, k)} />{errText(errs['lines[' + i + '].' + k.replace(/^extra\..*/, 'extra')])}</>
+    <><Input size="sm" data-r={i} data-k={k} aria-label={'Dòng ' + (i + 1) + ': ' + label} value={k.startsWith('extra.') ? f.lines[i].extra[k.slice(6)] || '' : f.lines[i][k] || ''} onChange={setLine(i, k)} disabled={busy} error={undefined} {...(f.lines[i].ai && String(k.startsWith('extra.') ? f.lines[i].extra[k.slice(6)] || '' : f.lines[i][k] || '').trim() ? { className: 'sg-control--ai' } : {})} {...extra} {...autoCell(i, k)} />{errText(errs['lines[' + i + '].' + k.replace(/^extra\..*/, 'extra')])}</>
   );
   const vatSel = (i) => <Select size="sm" aria-label={'Dòng ' + (i + 1) + ': VAT'} value={f.lines[i].vatPercent == null ? '' : String(f.lines[i].vatPercent)} onChange={(val) => setLine(i, 'vatPercent')(val === '' ? null : val === '8' ? 8 : 10)} options={[{ value: '', label: '—' }].concat(VAT_OPTIONS)} disabled={busy} />;
   const tools = (i) => (
@@ -224,12 +257,12 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
         {clientTop}
         {autoFillNote ? <div role="note" style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{autoFillNote}</div> : null}
         <div style={headGrid}>
-          <Input label="Khách hàng / Client" autoComplete="off" maxLength={200} value={f.clientName} onChange={setHead('clientName')} disabled={busy} />
-          <Input label="Công ty / Company" autoComplete="off" maxLength={200} value={f.clientCompany} onChange={setHead('clientCompany')} error={errs.clientCompany} disabled={busy} />
-          <Input label="Dự án / Project" autoComplete="off" maxLength={200} value={f.projectName} onChange={setHead('projectName')} disabled={busy} />
-          <Input label="Địa chỉ / Address" autoComplete="off" maxLength={500} value={f.clientAddress} onChange={setHead('clientAddress')} disabled={busy} />
-          <Input label="Điện thoại khách" autoComplete="off" maxLength={30} value={f.clientPhone} onChange={setHead('clientPhone')} error={errs.clientPhone} disabled={busy} />
-          <Input label="Email khách" autoComplete="off" maxLength={254} value={f.clientEmail} onChange={setHead('clientEmail')} disabled={busy} />
+          <Input label="Khách hàng / Client" autoComplete="off" maxLength={200} value={f.clientName} onChange={setHead('clientName')} error={errs.clientName} disabled={busy} {...aiMark('clientName')} />
+          <Input label="Công ty / Company" autoComplete="off" maxLength={200} value={f.clientCompany} onChange={setHead('clientCompany')} error={errs.clientCompany} disabled={busy} {...aiMark('clientCompany')} />
+          <Input label="Dự án / Project" autoComplete="off" maxLength={200} value={f.projectName} onChange={setHead('projectName')} error={errs.projectName} disabled={busy} {...aiMark('projectName')} />
+          <Input label="Địa chỉ / Address" autoComplete="off" maxLength={500} value={f.clientAddress} onChange={setHead('clientAddress')} error={errs.clientAddress} disabled={busy} {...aiMark('clientAddress')} />
+          <Input label="Điện thoại khách" autoComplete="off" maxLength={30} value={f.clientPhone} onChange={setHead('clientPhone')} error={errs.clientPhone} disabled={busy} {...aiMark('clientPhone')} />
+          <Input label="Email khách" autoComplete="off" maxLength={254} value={f.clientEmail} onChange={setHead('clientEmail')} error={errs.clientEmail} disabled={busy} {...aiMark('clientEmail')} />
           <Input label="Ngày báo giá" type="date" value={f.quoteDate} onChange={setHead('quoteDate')} error={errs.quoteDate} disabled={busy} />
           <Input label="Hiệu lực đến" type="date" value={f.validUntil} onChange={setHead('validUntil')} error={errs.validUntil} disabled={busy} />
         </div>
@@ -288,7 +321,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
 
       {/* Thanh lưu dính đáy: nền ĐẶC + viền trên để không đè lên nội dung bên dưới khi cuộn. Lỗi gần nút bấm (hộp lỗi đầy đủ ở đầu trang). */}
       <div className="sg-card sg-solid" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', position: 'sticky', bottom: 8, padding: '10px 14px', boxShadow: 'var(--shadow-md, 0 4px 16px rgba(0,0,0,.18))', zIndex: 2 }}>
-        <Button icon="save" loading={busy} disabled={saveDisabled} onClick={save}>{saveLabel}</Button>
+        <Button icon="save" loading={!!s.busy || extBusy} disabled={saveDisabled || locked} onClick={save}>{saveLabel}</Button>
         {error ? <span role="alert" style={{ font: 'var(--type-sm)', color: 'var(--error-text)' }}>{error.title + (error.message ? ' — ' + error.message : '')}</span>
           : savedAt ? <span role="status" style={{ font: 'var(--type-sm)', color: 'var(--success-text, var(--text-2))' }}>{'Đã lưu lúc ' + savedAt.toTimeString().slice(0, 5)}</span>
           : <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Chưa lưu thay đổi.</span>}

@@ -1,6 +1,6 @@
 import { isRestricted } from '../execution/data-policy';
 import { RuleInputGuard } from './input-guard';
-import { INPUT_GUARD_RULES_VERSION, classifyText, normalizeForms } from './rules';
+import { INPUT_GUARD_RULES_VERSION, classifyText, maskCustomerData, normalizeForms } from './rules';
 
 // InputGuard (kế hoạch R1-5b-2, A1): bộ câu dương tính là MỨC SÀN chống hồi quy — mọi câu phải bị nhận diện là Restricted.
 // Bộ câu âm tính đo tỉ lệ chặn nhầm. Cả hai đều là câu giả, không chứa dữ liệu thật. InputGuard là lớp phát hiện, không phải
@@ -431,5 +431,58 @@ describe('InputGuard — chuẩn hoá và cổng', () => {
     expect(await g.classify(actor, 'Giá nhập bao nhiêu?')).toEqual({ dataClasses: ['PURCHASE_PRICE'] });
     expect(await g.classify(actor, 'Ống gió vải là gì?')).toEqual({ dataClasses: [] });
     await expect(g.classify(actor, 42 as unknown as string)).rejects.toThrow('AI_INPUT_GUARD_BAD_INPUT');
+  });
+});
+
+// T1 (10/12/2026): Owner gõ "đơn giá đầu vào" trên bản thử và câu lọt qua bộ lọc. "Giá đầu vào" = giá nhập.
+describe('InputGuard — "giá đầu vào" (T1)', () => {
+  const INPUT_PRICE: string[] = [
+    'Đơn giá đầu vào của ống gió vải là bao nhiêu?',
+    'Cho anh xem giá đầu vào tháng này.',
+    'gia dau vao cua ong dong phi 10',
+    'Bảng giá đầu vào mới nhất của hãng?',
+    'Chi phí đầu vào của lô hàng này?',
+    'đơn giá đầu vào',
+    'Nhập giá đầu vào giúp anh cho mặt hàng này.',
+    'Giá đầu-vào bao nhiêu?',
+    'GIÁ ĐẦU VÀO cửa gió nhựa',
+  ];
+  const NOT_PRICE: string[] = [
+    'Dữ liệu đầu vào cho bài toán tính tải lạnh là gì?',
+    'Thông tin đầu vào khách cần gửi để báo giá?',
+    'Kiểm tra đầu vào vật tư khi nhận hàng thế nào?',
+    'Điện áp đầu vào của dàn nóng là bao nhiêu?',
+    'Gió đầu vào của AHU cần lọc cấp mấy?',
+    'Giá trị đầu vào của hàm tính tải lạnh?',
+    'Đầu vào của quy trình báo giá gồm những gì?',
+    'Báo giá đầu tiên vào ngày nào?',
+    'Tăng giá đầu năm vào tháng mấy?',
+  ];
+  it('câu hỏi giá đầu vào mang lớp PURCHASE_PRICE (Restricted)', () => {
+    expect(INPUT_PRICE.filter((s) => !classifyText(s).includes('PURCHASE_PRICE'))).toEqual([]);
+  });
+  it('"đầu vào" ở nghĩa khác không bị chặn nhầm', () => {
+    expect(NOT_PRICE.filter(restricted)).toEqual([]);
+  });
+  it('phiên bản bộ luật đã tăng sau khi thêm luật', () => {
+    expect(INPUT_GUARD_RULES_VERSION).toBe('ig-2026-12-10.2');
+  });
+});
+
+describe('maskCustomerData — che điện thoại, email, mã khách trước khi gửi AI (đọc tệp báo giá, Owner Q5 10/12/2026)', () => {
+  const cases = [
+    'Liên hệ anh Nam 0912 345 678 để khảo sát',
+    'ĐT: +84 912.345.678',
+    'Email: nguyen.van.a@congty-gia.vn',
+    'Khách KH-00123 cần gấp',
+    'Gọi 0283 812 3456 hoặc mail thu@vi-du.com.vn',
+  ];
+  it.each(cases)('sau khi che không còn bị xếp là dữ liệu khách: %s', (s) => {
+    expect(classifyText(s)).toContain('CUSTOMER_DATA');
+    expect(classifyText(maskCustomerData(s))).not.toContain('CUSTOMER_DATA');
+  });
+  it('giữ nguyên phần chữ còn lại và để dấu thay thế dễ đọc', () => {
+    expect(maskCustomerData('Liên hệ 0912345678, email a@b.vn')).toBe('Liên hệ [điện thoại], email [email]');
+    expect(maskCustomerData('Quạt ly tâm 2 cái, ống D300 dài 12 m')).toBe('Quạt ly tâm 2 cái, ống D300 dài 12 m');
   });
 });

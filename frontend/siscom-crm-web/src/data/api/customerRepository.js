@@ -66,13 +66,14 @@ export function createCustomerRepository({ env, fetchImpl, local, auth, session 
       async opportunities() { throw new CustomerRepoError('config', 'Chế độ demo: cơ hội chỉ có ở chế độ API.'); },
       async accounts() { throw new CustomerRepoError('config', 'Chế độ demo: quản lý tài khoản chỉ có ở chế độ API.'); },
       async quotes() { throw new CustomerRepoError('config', 'Chế độ demo: báo giá chỉ có ở chế độ API.'); },
+      async quoteFile() { throw new CustomerRepoError('config', 'Chế độ demo: đọc tệp của khách chỉ có ở chế độ API.'); },
       async exportCustomers() { throw new CustomerRepoError('config', 'Chế độ demo: xuất dùng hộp thoại cục bộ.'); },
     };
   }
 
   if (!config.enabled) {
     const err = () => new CustomerRepoError('config', 'Đã bật VITE_CRM_API_ENABLED nhưng thiếu VITE_CRM_API_BASE. Không dùng dữ liệu cục bộ thay thế.');
-    return { mode: 'misconfigured', async lookups() { throw err(); }, async ownerCandidates() { throw err(); }, async list() { throw err(); }, async create() { throw err(); }, async get() { throw err(); }, async update() { throw err(); }, async contacts() { throw err(); }, async setPrimaryContact() { throw err(); }, async addContact() { throw err(); }, async updateContact() { throw err(); }, async deleteContact() { throw err(); }, async activities() { throw err(); }, async createActivity() { throw err(); }, async assigneeCandidates() { throw err(); }, async tasks() { throw err(); }, async opportunities() { throw err(); }, async accounts() { throw err(); }, async quotes() { throw err(); }, async exportCustomers() { throw err(); } };
+    return { mode: 'misconfigured', async lookups() { throw err(); }, async ownerCandidates() { throw err(); }, async list() { throw err(); }, async create() { throw err(); }, async get() { throw err(); }, async update() { throw err(); }, async contacts() { throw err(); }, async setPrimaryContact() { throw err(); }, async addContact() { throw err(); }, async updateContact() { throw err(); }, async deleteContact() { throw err(); }, async activities() { throw err(); }, async createActivity() { throw err(); }, async assigneeCandidates() { throw err(); }, async tasks() { throw err(); }, async opportunities() { throw err(); }, async accounts() { throw err(); }, async quotes() { throw err(); }, async quoteFile() { throw err(); }, async exportCustomers() { throw err(); } };
   }
 
   // Wrap fetch: transport failures become kind 'network', and we know whether a request was sent
@@ -250,6 +251,16 @@ export function createCustomerRepository({ env, fetchImpl, local, auth, session 
     async quotes(method, path, body) {
       sent = false;
       try { return await api.quoteRequest(method, path, body); } catch (err) { throw classify(err); }
+    },
+    // BIZ-02 PR B: lưu MỘT lần (POST /quotes/quick). Trả { data, replayed }. Không thử lại ngầm — trang quyết định (Q3).
+    async quoteQuick(body) {
+      sent = false;
+      try { return await api.quoteQuick(body); } catch (err) { throw classify(err); }
+    },
+    // Đọc tệp của khách (trang "Tạo báo giá"): /quote-file/status | read (FormData) | suggest. Không thử lại ngầm.
+    async quoteFile(method, path, body, opts) {
+      sent = false;
+      try { return await api.quoteFile(method, path, body, opts); } catch (err) { throw classify(err); }
     },
     qs: api.qs,
   };

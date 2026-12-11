@@ -164,3 +164,55 @@ describe('isCertainExternalOrigin — PR290-R1-SEC-01', () => {
     expect(certain(run({ toolRounds: 1 }))).toBe(false);
   });
 });
+
+// T1 (kế hoạch AI theo tab bản 2, Owner chốt Q4 ngày 10/12/2026): gõ tự do tới AI thật CHỈ trên bản thử cục bộ. Câu ngoài
+// bộ đã duyệt được coi là lớp freeTextClass; mọi chốt chặn khác của cổng ra giữ nguyên.
+describe('checkEgress — T1 gõ tự do trên bản thử (freeTextClass)', () => {
+  const FREE: ApprovedExternal = { ...APPROVED, freeTextClass: 'INTERNAL_KNOWLEDGE' };
+  const checkFree = (r: NeutralRequest, meta: EgressMeta[], approved: ApprovedExternal = FREE) => checkEgress(r, meta, EXTERNAL, approved, certain);
+  const FREE_Q = 'Điều hòa 2HP dùng cho phòng bao nhiêu mét vuông?';
+
+  it('câu ngoài bộ đã duyệt được gửi, mang lớp freeTextClass', () => {
+    expect(approvedPromptClass(FREE_Q, FREE)).toBe('INTERNAL_KNOWLEDGE');
+    expect(checkFree(req([user(FREE_Q)]), [input(['INTERNAL_KNOWLEDGE'])])).toEqual({ ok: true });
+  });
+
+  it('câu nằm trong bộ đã duyệt vẫn giữ lớp Owner khai cho câu đó', () => {
+    expect(approvedPromptClass(Q, FREE)).toBe('PUBLIC_KNOWLEDGE');
+  });
+
+  it('không đặt freeTextClass: hành vi cũ, câu ngoài bộ bị từ chối', () => {
+    expect(approvedPromptClass(FREE_Q, APPROVED)).toBeNull();
+    expect(checkFree(req([user(FREE_Q)]), [input()], APPROVED)).toEqual({ ok: false, code: 'INPUT_NOT_APPROVED_FOR_EXTERNAL' });
+  });
+
+  it('freeTextClass ngoài danh sách gửi ra ngoài (ví dụ CUSTOMER_DATA) không có tác dụng', () => {
+    const bad: ApprovedExternal = { ...APPROVED, freeTextClass: 'CUSTOMER_DATA' };
+    expect(approvedPromptClass(FREE_Q, bad)).toBeNull();
+    expect(checkFree(req([user(FREE_Q)]), [input()], bad)).toEqual({ ok: false, code: 'INPUT_NOT_APPROVED_FOR_EXTERNAL' });
+  });
+
+  it('lời dẫn hệ thống chưa duyệt: vẫn từ chối', () => {
+    expect(checkFree(req([user(FREE_Q)], { system: 'Lời dẫn tự đặt chưa ai duyệt' }), [input()])).toEqual({ ok: false, code: 'EGRESS_SYSTEM_PROMPT' });
+  });
+
+  it('câu mang lớp dữ liệu khách hàng (số điện thoại, email): vẫn từ chối', () => {
+    expect(checkFree(req([user(FREE_Q)]), [input(['CUSTOMER_DATA'])])).toEqual({ ok: false, code: 'INPUT_NOT_ALLOWED_FOR_PROVIDER' });
+  });
+
+  it('lịch sử không chắc do nhà cung cấp bên ngoài sinh ra: vẫn từ chối cả lượt', () => {
+    const r = req([user('Câu cũ hỏi lúc dùng adapter giả'), bot('[fake] trả lời'), user(FREE_Q)]);
+    const fakeRun = run({ providerKey: 'fake', modelIdText: 'fake-model-1', servedModels: ['fake-model-1'] });
+    expect(checkFree(r, [hist(['INTERNAL_KNOWLEDGE'], fakeRun), hist(['INTERNAL_KNOWLEDGE'], fakeRun), input()])).toEqual({ ok: false, code: 'EGRESS_HISTORY' });
+  });
+
+  it('lịch sử gõ tự do do nhà cung cấp bên ngoài trả lời trọn vẹn: được gửi lại', () => {
+    const r = req([user('Ống gió vải lắp ở đâu?'), bot('Thường lắp ở nhà xưởng.'), user(FREE_Q)]);
+    expect(checkFree(r, [hist(['INTERNAL_KNOWLEDGE']), hist(['INTERNAL_KNOWLEDGE']), input()])).toEqual({ ok: true });
+  });
+
+  it('có công cụ trong yêu cầu: vẫn từ chối', () => {
+    const tool = { name: 't', description: 'd', inputSchema: { type: 'object' } } as unknown as NeutralRequest['tools'][number];
+    expect(checkFree(req([user(FREE_Q)], { tools: [tool] }), [input()])).toEqual({ ok: false, code: 'EGRESS_TOOLS' });
+  });
+});

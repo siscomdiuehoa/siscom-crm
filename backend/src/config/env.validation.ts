@@ -1,3 +1,5 @@
+import { isTrialDatabaseUrl } from '../modules/ai/guard/approved-external-prompts';
+
 type LogLevelName = 'log' | 'error' | 'warn' | 'debug' | 'verbose' | 'fatal';
 
 const LEVELS: Record<string, LogLevelName[]> = {
@@ -95,13 +97,29 @@ function validateAiEnv(str: (k: string) => string, nodeEnv: string, errors: stri
   const sweeperRaw = (str('AI_SWEEPER_ENABLED') || 'true').toLowerCase();
   if (sweeperRaw !== 'true' && sweeperRaw !== 'false') errors.push('AI_SWEEPER_ENABLED phải là true hoặc false');
 
+  // T1 (kế hoạch AI theo tab bản 2, Owner chốt Q4 ngày 10/12/2026): gõ tự do tới AI thật CHỈ trên bản thử cục bộ. Mặc định
+  // tắt; production cấm; chỉ nhận khi DATABASE_URL trỏ tới database thử siscom_crm_test_*. Lớp chặn thứ hai nằm trong
+  // buildApprovedExternal (cùng ba điều kiện), nên bỏ qua validateEnv cũng không bật được ở production.
+  const trialFreeRaw = (str('AI_TRIAL_FREE_INPUT_ENABLED') || 'false').toLowerCase();
+  if (trialFreeRaw !== 'true' && trialFreeRaw !== 'false') errors.push('AI_TRIAL_FREE_INPUT_ENABLED phải là true hoặc false');
+  if (trialFreeRaw === 'true' && nodeEnv === 'production') errors.push('Môi trường production không được đặt AI_TRIAL_FREE_INPUT_ENABLED=true');
+  if (trialFreeRaw === 'true' && !isTrialDatabaseUrl(str('DATABASE_URL'))) errors.push('AI_TRIAL_FREE_INPUT_ENABLED=true chỉ dùng được với database thử (tên bắt đầu bằng siscom_crm_test_)');
+
+  // Đọc tệp của khách trong trang Tạo báo giá (Owner chốt 10/12/2026). Công tắc riêng, mặc định TẮT ở mọi môi trường (thiết kế
+  // đọc tệp C.2.4a): tắt thì đường đọc tệp trả mã cố định và không sinh tiến trình con. Production cần K7 + Owner duyệt riêng.
+  const fileReaderRaw = (str('QUOTE_FILE_READER_ENABLED') || 'false').toLowerCase();
+  if (fileReaderRaw !== 'true' && fileReaderRaw !== 'false') errors.push('QUOTE_FILE_READER_ENABLED phải là true hoặc false');
+  if (fileReaderRaw === 'true' && nodeEnv === 'production') errors.push('Môi trường production chưa được phép đặt QUOTE_FILE_READER_ENABLED=true');
+
   return {
+    QUOTE_FILE_READER_ENABLED: fileReaderRaw === 'true',
     AI_FAKE_PROVIDER_ENABLED: fakeRaw === 'true',
     AI_PROVIDER_TIMEOUT_MS: timeout,
     AI_ANTHROPIC_ENABLED: anthropicRaw === 'true',
     ANTHROPIC_API_KEY: anthropicKey || undefined,
     AI_CHAT_ENABLED: chatRaw === 'true',
     AI_SWEEPER_ENABLED: sweeperRaw === 'true',
+    AI_TRIAL_FREE_INPUT_ENABLED: trialFreeRaw === 'true',
   };
 }
 

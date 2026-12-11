@@ -1,8 +1,8 @@
-// Báo giá — "Tạo báo giá" một bước (docs/QUOTES_DESIGN.md mục 27). Phần thuần: không React / DOM / bộ nhớ trình duyệt.
-// Báo giá vẫn LUÔN thuộc một cơ hội (mục 7.1): nút một bước chỉ gộp hai lệnh gọi đã có — POST /opportunities (khi chưa có cơ hội phù hợp)
-// rồi POST /opportunities/:id/quotes. Không có API mới, không đổi quyền: máy chủ kiểm từng lệnh như khi người dùng làm hai bước.
-import { EMPTY_CREATE, validateCreate } from '../opportunities/opportunitiesModel.js';
-import { fromVersion, validateDraft } from './quotesModel.js';
+// Báo giá — trang "Tạo báo giá" (docs/QUOTES_DESIGN.md mục 27 + mục 34). Phần thuần: không React / DOM / bộ nhớ trình duyệt.
+// Báo giá vẫn LUÔN thuộc một cơ hội (mục 7.1). BIZ-02 PR B: lưu bằng MỘT lệnh POST /quotes/quick (khách mới / cơ hội mới / báo giá / nội dung trong một
+// giao dịch của máy chủ) — phần dưới dựng thân yêu cầu, đổi lỗi theo ô và giữ máy trạng thái lưu của trang.
+import { EMPTY_CREATE, toCreateBody, validateCreate } from '../opportunities/opportunitiesModel.js';
+import { toSaveBody } from './quotesModel.js';
 
 // Giá trị của ô "Gắn vào cơ hội" khi người dùng chọn tạo cơ hội mới.
 export const NEW_OPPORTUNITY = '__new__';
@@ -35,40 +35,6 @@ export function eligibleOpportunities(items, mayQuote) {
   return (Array.isArray(items) ? items : []).filter((o) => o && o.status === 'OPEN' && o.access === 'FULL' && mayQuote(o) === true);
 }
 
-// Lỗi theo trường của biểu mẫu cơ hội -> ô tương ứng của hộp thoại một bước (tiêu đề cơ hội chính là ô hạng mục).
-const fromOppErrors = (fe) => { const out = {}; for (const [k, v] of Object.entries(fe || {})) out[k === 'title' ? 'itemName' : k] = v; return out; };
-
-// ctl: { opps, quotes } — hai controller của giao diện (opportunitiesUi, quotesUi). Kết quả:
-//   { ok: true, data: báo giá, createdOpportunity: cơ hội vừa tạo | null }
-//   { ok: false, invalid: true, fieldErrors }                              — biểu mẫu còn lỗi, CHƯA gọi máy chủ
-//   { ok: false, stage: 'opportunity' | 'quote', error, fieldErrors, createdOpportunity }
-// stage 'quote' kèm createdOpportunity != null nghĩa là cơ hội ĐÃ được tạo: người gọi phải chuyển đích sang cơ hội đó trước khi thử lại
-// để không sinh cơ hội thứ hai.
-// Lỗi mà KHÔNG biết máy chủ đã ghi hay chưa (mất kết nối, 5xx, trả lời hỏng) — khác lỗi bị máy chủ từ chối rõ ràng (4xx). PR277-R1-BIZ-02.
-export const unknownOutcome = (e) => !!e && (e.retryable === true || ['network', 'server', 'http', 'malformed'].includes(e.kind));
-// Gộp tiến độ lưu một lần: tiến độ chỉ tăng — kết quả trả về chậm / trùng không bao giờ xoá khách, cơ hội, báo giá đã tạo. PR277-R1-BIZ-01.
-export function mergeProgress(prev, next) {
-  const out = { ...(prev || {}), ...(next || {}) };
-  for (const k of ['createdCustomer', 'createdOpportunity', 'quote', 'contactWarning']) if (prev && prev[k] && !(next && next[k])) out[k] = prev[k];
-  return out;
-}
-export async function runQuickCreate(ctl, form) {
-  const meta = ctl.opps.getState().meta.data;
-  const fieldErrors = validateQuick(form, meta);
-  if (Object.keys(fieldErrors).length) return { ok: false, invalid: true, fieldErrors };
-  let oppId = form.target; let created = null;
-  if (form.target === NEW_OPPORTUNITY) {
-    const o = await ctl.opps.create(oppForm(form));
-    if (o.duplicate) return { ok: false, duplicate: true };
-    if (!o.ok) return { ok: false, stage: 'opportunity', error: o.invalid ? null : o.error || null, fieldErrors: fromOppErrors(o.fieldErrors), createdOpportunity: null, unknown: unknownOutcome(o.error) };
-    created = o.data; oppId = o.data.id;
-  }
-  const q = await ctl.quotes.create(oppId, { templateId: form.templateId, itemName: t(form.itemName) });
-  if (q.duplicate) return created ? { ok: false, stage: 'quote', error: null, fieldErrors: {}, createdOpportunity: created } : { ok: false, duplicate: true };
-  if (!q.ok) return { ok: false, stage: 'quote', error: q.invalid ? null : q.error || null, fieldErrors: q.fieldErrors || {}, createdOpportunity: created, unknown: unknownOutcome(q.error) };
-  return { ok: true, data: q.data, createdOpportunity: created };
-}
-
 // ───── Trang "Tạo báo giá" (#/quotes/new): soạn ngay trên một trang, lưu một lần (mục 27) ─────
 // Bản nháp TẠI CHỖ dựng từ loại báo giá, cùng hình dạng một phiên bản của API để dùng lại màn hình soạn. Khách, người báo giá, ngày để trống:
 // máy chủ điền khi tạo báo giá (mục 8 điểm 1); câu chào và điều khoản của loại hiện sẵn để người dùng sửa. Người lập là người tạo phiên bản
@@ -87,66 +53,90 @@ export function draftFromTemplate(tpl, today = null) {
 // Các ô chữ của biểu mẫu soạn mà máy chủ có thể đã điền sẵn.
 const TEXT_KEYS = ['quoteDate', 'validUntil', 'clientName', 'clientContact', 'clientCompany', 'clientPhone', 'clientEmail', 'clientAddress', 'projectName',
   'quoterName', 'quoterTitle', 'quoterPhone', 'quoterEmail', 'intro', 'terms', 'paymentInfo', 'note'];
-// Gộp biểu mẫu người dùng soạn tại chỗ vào bản nháp máy chủ vừa tạo: ô người dùng để trống => giữ giá trị máy chủ điền sẵn;
-// ô đã gõ, mức VAT và mọi dòng hàng => của người dùng. Quyền xem giá vốn theo máy chủ.
-export function mergeDraft(server, user) {
-  const out = { ...server, vatPercent: user.vatPercent, lines: user.lines || [] };
-  for (const k of TEXT_KEYS) if (t(user[k]) !== '') out[k] = user[k];
-  if (user.pricing) out.pricing = user.pricing;   // tham số tính giá người dùng đã sửa trên trang (mục 28)
+
+// ───── BIZ-02 PR B: lưu MỘT lần bằng POST /quotes/quick (docs/QUOTES_DESIGN.md mục 34; kế hoạch BIZ-02 bản 3 mục 3.4) ─────
+// Khoá chống ghi lặp (Q1): UUID v4 do trình duyệt sinh MỘT lần cho mỗi lần lập; máy chủ tạo báo giá với id = khoá. Chỉ dùng bộ sinh ngẫu nhiên
+// mật mã (crypto.randomUUID, hoặc getRandomValues khi trang không chạy https) — không bao giờ Math.random. Khoá chỉ nằm trong bộ nhớ của trang (Q4).
+export function newClientQuoteId(c = globalThis.crypto) {
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  if (!c || typeof c.getRandomValues !== 'function') throw new Error('Trình duyệt không có bộ sinh số ngẫu nhiên an toàn.');
+  const b = new Uint8Array(16); c.getRandomValues(b);
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+}
+
+// `content` của lệnh = thân PUT /quotes/:id/versions/:no trừ `version`. Ô đầu trang để trống thì KHÔNG gửi: máy chủ giữ giá trị tự điền lúc tạo
+// (khách, người báo giá, ngày, câu chào…) — đúng như cách gộp cũ (ô trống lấy giá trị máy chủ điền sẵn).
+export function quickContent(draft) {
+  const b = toSaveBody(draft, 0); delete b.version;
+  for (const k of TEXT_KEYS) if (t(draft[k]) === '') delete b[k];
+  return b;
+}
+
+const nonBlank = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== ''));
+// Thân POST /quotes/quick. quick: phần chọn cơ hội / loại / hạng mục của trang; customerId: khách có sẵn; newCustomer: { name, contactName, phone,
+// email, address } lấy từ các ô của khối "Khách hàng" (khách chưa có trong CRM) hoặc null; draft: biểu mẫu soạn (dòng trống đã bỏ).
+export function buildQuickBody({ key, quick, customerId, newCustomer, draft, meta }) {
+  const nc = newCustomer;
+  const customer = nc ? { new: nonBlank({ name: t(nc.name), phone: t(nc.phone), email: t(nc.email), address: t(nc.address), contactName: t(nc.contactName) }) } : { id: t(customerId) };
+  let opportunity;
+  if (quick.target === NEW_OPPORTUNITY) {
+    const { customerId: _ignored, ...o } = toCreateBody(oppForm({ ...quick, customerId: t(customerId) || 'new' }), meta);   // khách lấy từ `customer` ở trên
+    opportunity = { new: o };
+  } else opportunity = { id: t(quick.target) };
+  return { clientQuoteId: key, customer, opportunity, quote: { templateId: quick.templateId, itemName: t(quick.itemName) }, content: quickContent(draft) };
+}
+
+// Lỗi 400 của lệnh có tiền tố tên ô (customer.new.*, opportunity.new.*, quote.*, content.*) => ô tương ứng của trang. Ô trang không có (ví dụ mã
+// số thuế của khách mới) => null: quickFieldErrors.unplaced trả các thông điệp đó để hiện thành thông báo chung, không làm mất lỗi.
+const NEW_CUSTOMER_FIELD = { name: 'clientCompany', phone: 'clientPhone', email: 'clientEmail', address: 'clientAddress', contactName: 'clientName' };
+function placeOf(k) {
+  if (k.startsWith('content.')) return k.slice(8);
+  if (k.startsWith('customer.new.')) return NEW_CUSTOMER_FIELD[k.slice(13)] || null;
+  if (k === 'customer' || k === 'customer.id') return 'customerId';
+  if (k === 'opportunity.new.title') return 'itemName';
+  if (k.startsWith('opportunity.new.')) return k.slice(16);
+  if (k === 'opportunity' || k === 'opportunity.id') return 'target';
+  if (k.startsWith('quote.')) return k.slice(6);
+  return k;
+}
+export function quickFieldErrors(fe) {
+  const out = {};
+  for (const [k, v] of Object.entries(fe || {})) { const p = placeOf(k); if (p && !(p in out)) out[p] = v; }
   return out;
 }
-const sameForm = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+quickFieldErrors.unplaced = (fe) => Object.entries(fe || {}).filter(([k]) => !placeOf(k)).map(([, v]) => v);
 
-// Lưu một lần từ trang "Tạo báo giá". quick: phần chọn khách / cơ hội / loại / hạng mục; draft: biểu mẫu soạn; progress: việc ĐÃ xong ở lần bấm trước
-// ({ createdOpportunity?, quote? }) để lần bấm lại không tạo trùng. Thứ tự: kiểm tại chỗ (cả hai biểu mẫu) => tạo cơ hội (nếu cần) => tạo báo giá
-// => lưu nội dung vào bản nháp v1. Kết quả lỗi luôn kèm progress mới nhất.
-export async function runQuickSave(ctl, quick, draft, progress = {}) {
-  const meta = ctl.opps.getState().meta.data;
-  let prog = { ...progress };
-  // Bước tạo trước đó không rõ kết quả: KHÔNG tự thử lại (có thể đã tạo trùng); chờ người dùng kiểm tra và xác nhận (trang xoá cờ uncertain). PR277-R1-BIZ-02.
-  if (prog.uncertain) return { ok: false, uncertain: prog.uncertain, progress: prog };
-  if (!prog.quote) {
-    const target = prog.createdOpportunity ? prog.createdOpportunity.id : quick.target;
-    const fieldErrors = { ...validateQuick({ ...quick, target }, meta), ...validateDraft(draft) };
-    if (Object.keys(fieldErrors).length) return { ok: false, invalid: true, fieldErrors, progress: prog };
-    // Khách mới: lưu vào Quản lý khách hàng TRƯỚC (cơ hội và báo giá cần khách đã có). Chỉ sau khi mọi ô đã hợp lệ; đã tạo rồi thì không tạo lại.
-    if (quick.newCustomer && !prog.createdCustomer) {
-      const nc = quick.newCustomer;
-      const c = await ctl.customers.create({ name: t(nc.name), contactName: t(nc.contactName), phone: t(nc.phone), email: t(nc.email), address: t(nc.address) });
-      if (c.duplicate) return { ok: false, duplicate: true, progress: prog };
-      if (!c.ok && unknownOutcome(c.error)) return { ok: false, stage: 'customer', unknown: true, error: c.error || null, fieldErrors: {}, progress: { ...prog, uncertain: 'customer' } };
-      if (!c.ok) { const fe = {}; for (const [k, v] of Object.entries(c.fieldErrors || {})) fe[k === 'name' ? 'newCustomerName' : k === 'phone' ? 'newCustomerPhone' : k] = v; return { ok: false, stage: 'customer', error: c.error || null, fieldErrors: fe, progress: prog }; }
-      prog = { ...prog, createdCustomer: c.customer };
-      if (c.contactError) prog = { ...prog, contactWarning: (c.contactError && c.contactError.message) || 'Chưa lưu được người liên hệ.' };   // PR277-R1-BIZ-03: khách đã lưu, người liên hệ chưa
-    }
-    const customerId = prog.createdCustomer ? prog.createdCustomer.id : quick.customerId;
-    const r = await runQuickCreate(ctl, { ...quick, newCustomer: null, customerId, target });
-    if (r.duplicate) return { ok: false, duplicate: true, progress: prog };
-    if (r.createdOpportunity) prog = { ...prog, createdOpportunity: r.createdOpportunity };
-    if (!r.ok) return { ok: false, stage: r.stage, error: r.error, fieldErrors: r.fieldErrors || {}, unknown: r.unknown || undefined, progress: r.unknown ? { ...prog, uncertain: r.stage } : prog };
-    prog = { ...prog, quote: r.data };
-  } else {
-    const fieldErrors = validateDraft(draft);
-    if (Object.keys(fieldErrors).length) return { ok: false, invalid: true, fieldErrors, progress: prog };
-  }
-  const q = prog.quote;
-  const v1 = (q.versions || [])[0];
-  if (!v1) return { ok: true, data: q, progress: prog };
-  const server = fromVersion(v1);
-  const merged = mergeDraft(server, draft);
-  if (sameForm(merged, server)) return { ok: true, data: q, progress: prog };   // người dùng chưa gõ gì thêm: bản nháp máy chủ tạo đã đủ
-  const s = await ctl.quotes.save(q, v1.versionNo, merged);
-  if (s.duplicate) return { ok: false, duplicate: true, progress: prog };
-  if (!s.ok) return { ok: false, stage: 'save', invalid: !!s.invalid, error: s.invalid ? null : s.error || null, fieldErrors: s.fieldErrors || {}, progress: prog };
-  return { ok: true, data: s.data, progress: prog };
+// Kết quả một lần gửi: 'saved' (201 hoặc 200 replayed) · 'rejected' (400 / 403 / 404 / 409 — máy chủ đã trả lời rõ ràng) · 'auth' (401 hết phiên) ·
+// 'unknown' (mất kết nối, 5xx gồm 503 QUICK_OUTCOME_UNKNOWN / QUICK_RETRY_LATER, phản hồi hỏng, lỗi khác): KHÔNG biết máy chủ đã lưu hay chưa.
+export function quickOutcome(r) {
+  if (r && r.ok === true) return 'saved';
+  const e = (r && r.error) || {};
+  if (e.status === 401) return 'auth';
+  if ([400, 403, 404, 409].includes(e.status) || e.kind === 'config') return 'rejected';   // config: lệnh chưa được gửi đi (không có API báo giá)
+  return 'unknown';
 }
 
-// PR277-R2-BIZ-02: dấu vết của lần lưu CHƯA XONG (chưa rõ kết quả, hoặc mới tạo được một phần) — giữ TRONG BỘ NHỚ của ứng dụng để còn đó khi người
-// dùng rời trang "Tạo báo giá" rồi quay lại. Chỉ gồm bước chưa rõ (stage) và MÃ của thứ máy chủ đã tạo (KH-…, CH-…, BG-…); không có tên khách, số điện
-// thoại, dòng hàng hay giá. KHÔNG ghi vào bộ nhớ trình duyệt, nên tải lại trang / mở tab khác thì mất (giới hạn đã ghi ở docs/QUOTES_DESIGN.md mục 27).
-let unfinishedSave = null;
-export const setUnfinishedSave = (m) => { unfinishedSave = m && (m.stage || m.customer || m.opportunity || m.quote) ? { stage: m.stage || null, customer: m.customer || null, opportunity: m.opportunity || null, quote: m.quote || null } : null; };
-export const getUnfinishedSave = () => unfinishedSave;
+// Máy trạng thái lưu (kế hoạch 3.4): editing · sending · uncertain · unverified · saved. Mọi thứ chỉ nằm trong bộ nhớ của trang (Q4).
+// snapshot = chuỗi JSON của thân lần gửi ĐẦU TIÊN của khoá: lần tự gửi lại và mỗi lần "Thử lại" gửi đúng chuỗi đó (B3), không dựng lại từ biểu mẫu.
+export const QUICK_GUARDED = new Set(['sending', 'uncertain', 'unverified']);
+export const initialQuickState = (key) => ({ phase: 'editing', key, snapshot: null, everUncertain: false, authExpired: false, replayed: false });
+export const startQuickSend = (s, body) => ({ ...s, phase: 'sending', authExpired: false, snapshot: s.snapshot || JSON.stringify(body) });
+// freshKey: khoá mới, chỉ dùng khi máy chủ báo khoá trùng ngẫu nhiên ở một khoá CHƯA từng ở trạng thái chưa rõ.
+export function afterQuickSend(s, r, freshKey) {
+  const o = quickOutcome(r);
+  if (o === 'saved') return { ...s, phase: 'saved', replayed: !!(r && r.replayed) };
+  if (o === 'unknown') return { ...s, phase: 'uncertain', everUncertain: true };
+  // Khoá đã từng chưa rõ kết quả: chỉ 201 / 200 replayed mới kết thúc. 400 / 403 / 404 / 409 KHÔNG chứng minh là chưa lưu => unverified (giữ khoá,
+  // giữ khoá biểu mẫu). 401 => vẫn chưa rõ, đăng nhập lại rồi "Thử lại" với đúng bản chụp.
+  if (s.everUncertain) return o === 'auth' ? { ...s, phase: 'uncertain', authExpired: true } : { ...s, phase: 'unverified' };
+  // Khoá chưa từng chưa rõ: máy chủ chắc chắn chưa ghi gì với khoá này => sửa rồi lưu lại với CÙNG khoá; riêng khoá trùng ngẫu nhiên thì đổi khoá.
+  const keyConflict = o === 'rejected' && r.error.status === 409 && r.error.code === 'QUICK_KEY_CONFLICT';
+  return { ...s, phase: 'editing', snapshot: null, key: keyConflict ? freshKey : s.key };
+}
+// Thoát unverified CHỈ khi người dùng bấm "Tôi đã kiểm tra, lập báo giá khác" và xác nhận: khoá mới, mở lại biểu mẫu (nội dung đang có giữ nguyên).
+export const abandonUnverified = (s, freshKey) => (s.phase === 'unverified' ? initialQuickState(freshKey) : s);
 
 // Khách chọn sẵn khi mở trang "Tạo báo giá" từ chi tiết khách hàng: giữ TRONG BỘ NHỚ, đọc một lần rồi xoá (tải lại trang => chọn lại khách).
 let customerPreset = null;
