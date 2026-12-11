@@ -151,6 +151,16 @@ describe('buildSendPlan — giá viết trần, tên trang tính, tiêu đề c�
     expect(all).toContain('Cột 4=B2');
   });
 
+  it('mỗi hàng mang chữ ở cột STT (nhận ra dòng nhóm đánh số La Mã); bảng không có cột STT thì không có', () => {
+    const t = table({ rows: [...table().rows.slice(0, 3), { n: 4, cells: [cell(0, 'II.'), cell(1, 'Phụ kiện:')] }, { n: 5, cells: [cell(0, '1'), cell(1, 'Ống gió vải D400'), cell(3, '2')] }] });
+    const r = buildSendPlan(ex([t]), sel());
+    if (!r.ok) throw new Error(r.code);
+    expect(r.units.filter((u) => u.kind === 'row').map((u) => u.ordinal)).toEqual(['II.', '1']);
+    const r2 = buildSendPlan(ex([notes([['Ống gió', 'x']])]), sel());
+    if (!r2.ok) throw new Error(r2.code);
+    expect(r2.units[0].ordinal).toBeUndefined();
+  });
+
   it('bảng không có cột Số lượng: chỉ số đứng riêng dùng để đối chiếu (không lấy 100 từ "DN100", 300/200 từ "300x200")', () => {
     const t = notes([['Ống DN100 300x200', '12'], ['Quạt 300 m3/h', 'D500']]);
     const r = buildSendPlan(ex([para('p1', 'Giao 2 đợt, ống D500'), t]), sel({ texts: ['p1'] }));

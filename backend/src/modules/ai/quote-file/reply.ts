@@ -1,5 +1,5 @@
 import { hasRestrictedKeyword, isMoneyText, normalizeForMatch } from '../../file-reader';
-import { priceLike, type SendUnit } from './gate';
+import { isHeadingRow, priceLike, type SendUnit } from './gate';
 import type { PromptContext } from './prompt';
 
 // Đọc và đối chiếu câu trả lời của AI cho "AI đọc tệp trong trang Tạo báo giá" (Owner "Theo đề xuất" 10/12/2026).
@@ -82,10 +82,34 @@ function traced(value: string, src: string): boolean {
   return normalizeForMatch(value).split(' ').filter(Boolean).every((w) => n.includes(w));
 }
 
+// Mẫu báo giá kiểu "dòng nhóm mô tả, dòng hàng chỉ ghi model" (Owner chốt "Theo đề xuất" 11/12/2026):
+// - hàng không có số lượng là dòng nhóm; dòng nhóm đánh số La Mã (I., II.…) giữ thành dòng nhóm của báo giá;
+// - dòng mô tả kết thúc bằng "Model:" (không đánh số La Mã) là tên của các dòng hàng bên dưới: không thành dòng riêng;
+// - tên hàng được đối chiếu với chính hàng đó cộng các dòng nhóm liền phía trên (chỉ chuỗi nhóm gần nhất, không mượn nhóm khác).
+const ROMAN = /^[IVXLC]+\s*[.)]?$/;
+const DESCRIPTOR = /model\s*[:：]\s*$/i;
+const MAX_LOOKBACK = 60;
+const tableOf = (u: SendUnit): string => u.ref.slice(0, u.ref.lastIndexOf('#'));
+const descriptorRow = (u: SendUnit): boolean => isHeadingRow(u) && !ROMAN.test(u.ordinal ?? '') && u.text.split(' | ').some((p) => DESCRIPTOR.test(p));
+function withHeadings(all: SendUnit[], idx: number): string {
+  const u = all[idx];
+  const texts = [u.text];
+  let seen = false;
+  for (let i = idx - 1; i >= 0 && i >= idx - MAX_LOOKBACK; i--) {
+    const p = all[i];
+    if (p.kind !== 'row' || tableOf(p) !== tableOf(u)) break;
+    if (isHeadingRow(p)) { texts.push(p.text); seen = true; } else if (seen) break;
+  }
+  return texts.join('\n');
+}
+
 export function mergeReplies(parts: { units: SendUnit[]; reply: AiReply }[], ctx: PromptContext): Suggestion {
   const out: Suggestion = { head: {}, itemName: '', templateId: null, lines: [], issues: [] };
   const columns = new Set(ctx.columns.map((c) => c.key));
   const templates = new Set(ctx.templates.map((t) => t.id));
+  // Mọi đơn vị của mọi tin, theo số nguồn: dòng nhóm có thể nằm ở tin trước dòng hàng của nó.
+  const all = [...new Map(parts.flatMap((p) => p.units).map((u) => [u.no, u])).values()].sort((a, b) => a.no - b.no);
+  const at = new Map(all.map((u, i) => [u.no, i]));
   for (const { units, reply } of parts) {
     const sent = units.map((u) => u.text).join('\n');
     for (const [from, to, max] of HEAD) {
@@ -108,7 +132,9 @@ export function mergeReplies(parts: { units: SendUnit[]; reply: AiReply }[], ctx
       if (!u) { out.issues.push({ source: Number.isFinite(source) ? source : 0, code: 'NO_SOURCE' }); continue; }
       if (!description || MASKED.test(description)) continue;
       if (bad(description)) { out.issues.push({ source, code: 'MONEY_REMOVED' }); continue; }
-      if (!inSource(description, u.text)) { out.issues.push({ source, code: 'NOT_IN_SOURCE' }); continue; }
+      if (descriptorRow(u)) continue;
+      const src = d.nhom === true ? u.text : withHeadings(all, at.get(u.no) ?? 0);
+      if (!inSource(description, src)) { out.issues.push({ source, code: 'NOT_IN_SOURCE' }); continue; }
       if (d.nhom === true) {
         out.lines.push({ kind: 'SECTION', description, unit: '', quantity: '', note: '', extra: {}, source });
         continue;

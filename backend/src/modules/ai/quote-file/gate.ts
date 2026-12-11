@@ -78,7 +78,11 @@ export interface SendUnit {
   text: string;
   // Các số có trong phần được gửi (chỉ cột Số lượng nếu bảng có) — để đối chiếu số lượng AI trả về.
   numbers: string[];
+  // Chữ ở cột STT của hàng (nếu bảng có cột STT): nhận ra dòng nhóm đánh số La Mã.
+  ordinal?: string;
 }
+// Hàng bảng không có số lượng: dòng nhóm (tiêu đề nhóm hoặc dòng mô tả chung cho các dòng hàng bên dưới).
+export const isHeadingRow = (u: SendUnit): boolean => u.kind === 'row' && u.numbers.length === 0;
 export interface PlanCounts {
   rows: number;
   texts: number;
@@ -182,6 +186,7 @@ export function buildSendPlan(ex: Extract, sel: Selection): SendPlan {
     counts.lockedColumns += b.columns.filter((c) => c.hidden || c.cls === 'money' || c.cls === 'restricted').length;
     counts.skippedColumns += b.columns.filter((c) => !c.hidden && c.cls === 'unknown' && !extra.has(c.col)).length;
     const qtyCols = new Set(send.filter((c) => c.role === 'quantity').map((c) => c.col));
+    const ordCol = send.find((c) => c.role === 'ordinal')?.col;
     const header = new Set(b.headerRows);
     for (const r of b.rows) {
       if (r.n < top) {
@@ -192,6 +197,7 @@ export function buildSendPlan(ex: Extract, sel: Selection): SendPlan {
       if (r.hidden) { counts.hiddenRows++; continue; }
       const parts: string[] = [];
       const nums: string[] = [];
+      let ordinal: string | undefined;
       let kept = 0;
       for (const ci of send) {
         const c = r.cells.find((x) => x.col === ci.col && !x.flags?.includes('MERGED_FROM_HIDDEN'));
@@ -201,13 +207,14 @@ export function buildSendPlan(ex: Extract, sel: Selection): SendPlan {
         if (blocked(t, c)) { counts.droppedCells++; parts.push(`${name}=${DROPPED}`); continue; }
         const m = maskCustomerData(t);
         parts.push(`${name}=${m}`);
+        if (ci.col === ordCol) ordinal = m;
         kept++;
         // Có cột Số lượng: chỉ lấy số ở cột đó. Không có: chỉ số đứng riêng trong các ô đã gửi.
         if (qtyCols.size) { if (qtyCols.has(ci.col)) nums.push(...numbersIn(m)); } else nums.push(...loneNumbersIn(m));
       }
       if (!kept) continue;
       counts.rows++;
-      push({ ref: `${b.id}#${r.n}`, kind: 'row', section, text: parts.join(' | '), numbers: nums });
+      push({ ref: `${b.id}#${r.n}`, kind: 'row', section, text: parts.join(' | '), numbers: nums, ...(ordinal ? { ordinal } : {}) });
     }
   }
   if (!units.length) return { ok: false, code: 'NOTHING_TO_SEND' };

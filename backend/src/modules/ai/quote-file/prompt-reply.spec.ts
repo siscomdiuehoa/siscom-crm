@@ -146,3 +146,54 @@ describe('mergeReplies — giá viết trần và đối chiếu với tệp', (
     expect(r.itemName).toBe('Ống gió vải cho xưởng');
   });
 });
+
+// Mẫu báo giá kiểu "dòng nhóm mô tả, dòng hàng chỉ ghi model" (Owner chốt "Theo đề xuất" 11/12/2026): dòng có số La Mã là dòng
+// nhóm; dòng mô tả "…, Model:" không thành dòng riêng mà ghép vào dòng hàng bên dưới; dòng hàng được đối chiếu với chính nó cộng
+// các dòng nhóm liền phía trên.
+describe('dòng hàng chỉ ghi model, tên nằm ở dòng nhóm phía trên', () => {
+  const units: SendUnit[] = [
+    { ...unit(1, 'STT=I. | Chi tiết=Hệ thống điều hòa trung tâm'), ordinal: 'I.' },
+    unit(2, 'Chi tiết=Dàn nóng thử một chiều, Model:'),
+    { ...unit(3, 'STT=1 | Chi tiết=MAU-001 | Công suất (kW)=10 | Số lượng=2 | Nước sản xuất=Thái Lan', ['2']), ordinal: '1' },
+    { ...unit(4, 'STT=2 | Chi tiết=MAU-002 | Số lượng=1', ['1']), ordinal: '2' },
+    { ...unit(5, 'STT=II. | Chi tiết=Phụ kiện:'), ordinal: 'II.' },
+    unit(6, 'Chi tiết=Bộ chia gas thử, Model:'),
+    { ...unit(7, 'STT=3 | Chi tiết=CHIA-01 | Số lượng=4', ['4']), ordinal: '3' },
+  ];
+  it('nhận tên ghép từ dòng nhóm liền trên; giữ dòng nhóm La Mã, bỏ dòng mô tả "…, Model:"; không mượn chữ của nhóm khác', () => {
+    const r = mergeReplies([{ units: units.slice(0, 4), reply: { dong: [
+      { nguon: 1, nhom: true, noiDung: 'Hệ thống điều hòa trung tâm' },
+      { nguon: 2, nhom: true, noiDung: 'Dàn nóng thử một chiều, Model:' },
+      { nguon: 3, noiDung: 'Dàn nóng thử một chiều, Model: MAU-001', sl: '2', ghiChu: 'Thái Lan' },
+      { nguon: 4, noiDung: 'Dàn nóng thử một chiều, Model: MAU-002', sl: '1' },
+    ] } }, { units: units.slice(4), reply: { dong: [
+      { nguon: 5, nhom: true, noiDung: 'Phụ kiện' },
+      { nguon: 6, nhom: false, noiDung: 'Bộ chia gas thử' },
+      { nguon: 7, noiDung: 'Bộ chia gas thử CHIA-01', sl: '4' },
+      { nguon: 7, noiDung: 'Hệ thống điều hòa trung tâm CHIA-01', sl: '4' },
+    ] } }], ctx);
+    expect(r.lines.map((l) => [l.kind, l.source, l.description, l.quantity])).toEqual([
+      ['SECTION', 1, 'Hệ thống điều hòa trung tâm', ''],
+      ['ITEM', 3, 'Dàn nóng thử một chiều, Model: MAU-001', '2'],
+      ['ITEM', 4, 'Dàn nóng thử một chiều, Model: MAU-002', '1'],
+      ['SECTION', 5, 'Phụ kiện', ''],
+      ['ITEM', 7, 'Bộ chia gas thử CHIA-01', '4'],
+    ]);
+    expect(r.issues).toEqual([{ source: 7, code: 'NOT_IN_SOURCE' }]);
+  });
+  it('chia tin: dòng nhóm cuối tin được chuyển sang tin sau, không tách khỏi dòng hàng của nó', () => {
+    const many: SendUnit[] = [
+      ...Array.from({ length: 24 }, (_, i) => unit(i + 1, `STT=${i + 1} | Chi tiết=MAU-${i + 1} | Số lượng=1`, ['1'])),
+      unit(25, 'STT=II. | Chi tiết=Phụ kiện:'),
+      unit(26, 'Chi tiết=Bộ chia gas thử, Model:'),
+      unit(27, 'STT=25 | Chi tiết=CHIA-01 | Số lượng=4', ['4']),
+    ];
+    const r = buildPrompts(many, ctx);
+    expect(r.messages.map((m) => m.units.map((u) => u.no))).toEqual([Array.from({ length: 24 }, (_, i) => i + 1), [25, 26, 27]]);
+  });
+  it('lời dẫn dặn AI ghép tên ở dòng nhóm vào dòng hàng chỉ ghi model', () => {
+    const t = buildPrompts(units, ctx).messages[0].text;
+    expect(t).toContain('dòng tiêu đề nhóm ngay phía trên');
+    expect(classifyText(t)).toEqual([]);
+  });
+});
