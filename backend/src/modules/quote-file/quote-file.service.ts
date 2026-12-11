@@ -67,7 +67,8 @@ export class QuoteFileService {
   private readonly logger = new Logger('QuoteFile');
 
   constructor(
-    @Optional() private readonly config: ConfigService | undefined,
+    // @Inject(ConfigService) bắt buộc: kiểu `ConfigService | undefined` làm siêu dữ liệu thành Object, Nest không biết tiêm gì.
+    @Optional() @Inject(ConfigService) private readonly config: ConfigService | undefined,
     @Inject(ACTOR_PROVIDER) private readonly actors: ActorProvider,
     @Inject(QUOTE_FILE_READER) private readonly reader: FileReadPort,
     private readonly store: QuoteFileStore,

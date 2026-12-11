@@ -1,8 +1,8 @@
 import { ConfigService } from '@nestjs/config';
-import type { Actor, ActorProvider, Permission, Scope } from '../../common/auth/actor';
+import { ACTOR_PROVIDER, type Actor, type ActorProvider, type Permission, type Scope } from '../../common/auth/actor';
 import { DomainException } from '../../common/errors/domain.exception';
 import type { Extract, ReadOutcome } from '../file-reader';
-import { QuoteFileService, type FileReadPort } from './quote-file.service';
+import { QUOTE_FILE_READER, QuoteFileService, type FileReadPort } from './quote-file.service';
 import { QuoteFileStore, ReadLimiter } from './quote-file.store';
 
 // Đọc tệp báo giá — phần 1 (F-3 thu gọn cho trang Tạo báo giá, Owner chốt 10/12/2026). Dữ liệu giả.
@@ -155,5 +155,36 @@ describe('QuoteFileEnabledGuard — chặn trước khi nhận tệp khi công t
     const svc = new QuoteFileService(undefined, new FakeActors({ 'quote.create': 'ALL' }), { read: jest.fn() } as never, new QuoteFileStore(), new ReadLimiter());
     expect(svc.enabled()).toBe(false);
     expect(svc.status({ actor: { employeeId: 'e1' } } as never)).toEqual({ enabled: false, ai: false });
+  });
+});
+
+// Dựng qua bộ tiêm phụ thuộc THẬT của Nest (bản thử 11/12/2026: tham số kiểu `ConfigService | undefined` làm Nest không biết cần tiêm
+// ConfigService nên công tắc luôn coi là tắt — bài kiểm dựng tay ở trên không thấy lỗi này).
+describe('QuoteFileModule — tiêm ConfigService qua Nest', () => {
+  const build = async (withConfig: boolean) => {
+    const { Test } = await import('@nestjs/testing');
+    const { QuoteFileEnabledGuard } = jest.requireActual('./quote-file.controller') as typeof import('./quote-file.controller');
+    const m = await Test.createTestingModule({
+      providers: [
+        ...(withConfig ? [{ provide: ConfigService, useValue: new ConfigService({ QUOTE_FILE_READER_ENABLED: true }) }] : []),
+        { provide: ACTOR_PROVIDER, useValue: new FakeActors({ 'quote.create': 'OWN' }) },
+        { provide: QUOTE_FILE_READER, useValue: new FakeReader() },
+        { provide: QuoteFileStore, useValue: new QuoteFileStore() },
+        { provide: ReadLimiter, useValue: new ReadLimiter() },
+        QuoteFileService,
+        QuoteFileEnabledGuard,
+      ],
+    }).compile();
+    return { svc: m.get(QuoteFileService), guard: m.get(QuoteFileEnabledGuard) };
+  };
+  it('có ConfigService bật công tắc: dịch vụ và lớp chặn đều thấy BẬT', async () => {
+    const { svc, guard } = await build(true);
+    expect(svc.enabled()).toBe(true);
+    expect(guard.canActivate()).toBe(true);
+  });
+  it('không có ConfigService: vẫn dựng được, coi là TẮT', async () => {
+    const { svc, guard } = await build(false);
+    expect(svc.enabled()).toBe(false);
+    expect(() => guard.canActivate()).toThrow(DomainException);
   });
 });
