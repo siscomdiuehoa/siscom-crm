@@ -40,6 +40,13 @@ export function allowsQuoteWrite(actor: Actor, scopeOf: ScopeOf, code: QuoteWrit
 export function seesCost(actor: Actor, scopeOf: ScopeOf, versionCreatedById: string): boolean {
   return scopeOf('quote.cost') !== null || versionCreatedById === actor.employeeId;
 }
+// Bảng giá (docs/PRICE_LIST_DESIGN.md mục 5): phiên bản có dòng lấy từ bảng giá => giá vốn của dòng là GIÁ NHẬP (Restricted) nên chỉ
+// quote.cost thấy giá vốn và lãi của cả phiên bản — người tạo phiên bản không có quote.cost thì không thấy.
+export function seesVersionCost(actor: Actor, scopeOf: ScopeOf, versionCreatedById: string, hasPriceListLines: boolean): boolean {
+  if (scopeOf('quote.cost') !== null) return true;
+  return !hasPriceListLines && versionCreatedById === actor.employeeId;
+}
+export const hasPriceListLines = (lines: ReadonlyArray<{ kind: string; priceKey?: string | null }>): boolean => lines.some((l) => l.kind === 'ITEM' && !!l.priceKey);
 
 // Loại báo giá: đọc danh sách đang dùng = người có quote.create hoặc quote.template; xem cả loại đã ngừng / quản lý = quote.template [QB19].
 export const mayUseTemplates = (scopeOf: ScopeOf): boolean => scopeOf('quote.create') !== null || scopeOf('quote.template') !== null;

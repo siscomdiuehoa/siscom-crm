@@ -1,0 +1,312 @@
+import { randomUUID } from 'node:crypto';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Prisma } from '../../generated/prisma/client';
+import { ACTOR_PROVIDER, ActorProvider, RequestCtx } from '../../common/auth/actor';
+import { AUDIT_PORT, AuditPort } from '../../common/audit/audit.port';
+import { DomainException } from '../../common/errors/domain.exception';
+import { PrismaService } from '../../prisma/prisma.service';
+import type { ReadOutcome } from '../file-reader';
+import { parsePriceSheet } from './price-list.parse';
+import { FACTOR_ALL, factorKeyOfItem, factorKeyOfNode, isFactorTarget, parseFactor, resolveFactor, sellPrice } from './price-list.price';
+
+// Bảng giá (docs/PRICE_LIST_DESIGN.md). QĐ-11: giá nhập (price_item.cost_vnd) và hệ số (price_factor*) là Restricted —
+// chỉ trả cho người có quote.cost; đường tìm model của người lập báo giá (quote.create) chỉ trả GIÁ BÁN do máy chủ tính.
+// Không có đường nào đưa bảng giá tới AI. Nhật ký chỉ ghi mã, số đếm — không ghi số tiền hay hệ số.
+
+type Tx = Prisma.TransactionClient;
+export const PRICE_LIST_READER = Symbol('PRICE_LIST_READER');
+export interface PriceFileReadPort { read(buf: Buffer, opts?: { signal?: AbortSignal }): Promise<ReadOutcome> }
+export interface UploadedPriceFile { buffer: Buffer; originalname?: string; size?: number }
+
+const SEARCH_LIMIT = 20;
+const SEARCH_MIN = 2;
+const SOURCE_NAME_MAX = 200;
+
+export const priceListErrors = {
+  forbidden: () => new DomainException(403, 'FORBIDDEN', 'Chỉ Quản trị CRM (quyền xem giá vốn) được dùng trang Bảng giá.'),
+  forbiddenUse: () => new DomainException(403, 'FORBIDDEN', 'Không có quyền lập báo giá.'),
+  notFound: () => new DomainException(404, 'PRICE_LIST_NOT_FOUND', 'Không tìm thấy bảng giá.'),
+  versionNotFound: () => new DomainException(404, 'PRICE_LIST_VERSION_NOT_FOUND', 'Không tìm thấy bản bảng giá.'),
+  notDraft: () => new DomainException(409, 'PRICE_LIST_NOT_DRAFT', 'Bản này không còn là bản nháp — tải lại trang.'),
+  readerOff: () => new DomainException(503, 'FILE_READER_DISABLED', 'Bộ đọc tệp đang tắt trên máy chủ này.'),
+  noFile: () => new DomainException(400, 'NO_FILE', 'Chưa chọn tệp Excel.'),
+  readFailed: (code: string) => new DomainException(422, 'PRICE_FILE_' + code, 'Không đọc được tệp (' + code + ').'),
+  notXlsx: () => new DomainException(422, 'PRICE_FILE_NOT_XLSX', 'Bảng giá phải là tệp Excel .xlsx.'),
+  parse: (code: 'HEADER_NOT_FOUND' | 'NO_ITEMS') => new DomainException(422, 'PRICE_FILE_' + code, code === 'HEADER_NOT_FOUND'
+    ? 'Không thấy hàng tiêu đề có cột "Chi tiết" và cột giá nhập ("Giá mau vào" / "Giá nhập").'
+    : 'Tệp có hàng tiêu đề nhưng không có dòng nào có giá nhập.'),
+  badTarget: () => new DomainException(400, 'INVALID_FACTOR_TARGET', 'Đối tượng đặt hệ số không hợp lệ.'),
+  badFactor: () => new DomainException(400, 'INVALID_FACTOR', 'Hệ số phải là số lớn hơn 0, tối đa 5 chữ số nguyên và 4 chữ số thập phân (ví dụ 1.15).'),
+};
+
+const money = (v: bigint | null): string | null => (v === null ? null : v.toString());
+const dec = (v: Prisma.Decimal | null): string | null => (v === null ? null : v.toFixed(4).replace(/\.?0+$/, '') || '0');
+
+interface NodeRow { id: string; parentId: string | null; seq: number; level: number; label: string; nodeKey: string }
+interface ItemRow { id: string; nodeId: string; seq: number; itemKey: string; model: string; description: string; capacityKw: string; origin: string; unit: string; costVnd: bigint }
+
+// Đường dẫn dòng cha của mỗi node: [gốc..chính nó].
+function pathsOf(nodes: readonly NodeRow[]): Map<string, NodeRow[]> {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const out = new Map<string, NodeRow[]>();
+  for (const n of nodes) {
+    const p: NodeRow[] = [];
+    for (let c: NodeRow | undefined = n; c; c = c.parentId ? byId.get(c.parentId) : undefined) p.unshift(c);
+    out.set(n.id, p);
+  }
+  return out;
+}
+async function factorMap(tx: Tx | PrismaService, priceListId: string): Promise<Map<string, string>> {
+  const rows = await tx.priceFactor.findMany({ where: { priceListId, factor: { not: null } }, select: { targetKey: true, factor: true } });
+  return new Map(rows.filter((r) => r.factor !== null).map((r) => [r.targetKey, dec(r.factor)!]));
+}
+export type PriceIssue = 'NO_FACTOR' | 'OUT_OF_RANGE';
+function priceOf(item: ItemRow, path: readonly NodeRow[], factors: ReadonlyMap<string, string>): { sell: bigint | null; issue: PriceIssue | null; factor: { value: string; source: string } | null } {
+  const f = resolveFactor(factors, item.itemKey, [...path].reverse().map((n) => n.nodeKey));
+  if (!f) return { sell: null, issue: 'NO_FACTOR', factor: null };
+  const sell = sellPrice(item.costVnd, parseFactor(f.factor)!);
+  return { sell, issue: sell === null ? 'OUT_OF_RANGE' : null, factor: { value: f.factor, source: f.source } };
+}
+
+// ───── Tính giá các dòng báo giá lấy từ bảng giá (gọi từ đường lưu nháp của báo giá, trong transaction của nó) ─────
+export interface PricedLineIn { kind: 'ITEM' | 'SECTION'; priceKey?: string | null }
+export interface PricedLineOut { index: number; unitPriceVnd: bigint; costPriceVnd: bigint }
+export interface PriceLineErr { field: string; code: string; message: string }
+export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonly PricedLineIn[]): Promise<{ priced: PricedLineOut[]; errs: PriceLineErr[] }> {
+  const want = lines.map((l, index) => ({ l, index })).filter((x) => x.l.kind === 'ITEM' && x.l.priceKey);
+  if (want.length === 0) return { priced: [], errs: [] };
+  const errs: PriceLineErr[] = [];
+  const pl = await tx.priceList.findUnique({ where: { templateId }, select: { id: true } });
+  const active = pl ? await tx.priceListVersion.findFirst({ where: { priceListId: pl.id, status: 'ACTIVE' }, select: { id: true } }) : null;
+  if (!pl || !active) {
+    return { priced: [], errs: want.map((x) => ({ field: 'lines[' + x.index + '].priceKey', code: 'PRICE_LIST_MISSING', message: 'Dòng ' + (x.index + 1) + ': loại báo giá này chưa có bảng giá đang dùng.' })) };
+  }
+  const keys = [...new Set(want.map((x) => x.l.priceKey as string))];
+  const items = await tx.priceItem.findMany({ where: { versionId: active.id, itemKey: { in: keys } }, select: { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true } });
+  const nodes = await tx.priceNode.findMany({ where: { versionId: active.id }, select: { id: true, parentId: true, seq: true, level: true, label: true, nodeKey: true } });
+  const paths = pathsOf(nodes);
+  const factors = await factorMap(tx, pl.id);
+  const byKey = new Map(items.map((i) => [i.itemKey, i]));
+  const priced: PricedLineOut[] = [];
+  for (const { l, index } of want) {
+    const it = byKey.get(l.priceKey as string);
+    const at = 'lines[' + index + ']';
+    if (!it) { errs.push({ field: at + '.priceKey', code: 'PRICE_ITEM_NOT_FOUND', message: 'Dòng ' + (index + 1) + ': model không còn trong bảng giá đang dùng — xoá dòng rồi thêm lại.' }); continue; }
+    const p = priceOf(it, paths.get(it.nodeId) ?? [], factors);
+    if (p.issue === 'NO_FACTOR') { errs.push({ field: at + '.unitPriceVnd', code: 'PRICE_NO_FACTOR', message: 'Dòng ' + (index + 1) + ': model chưa được đặt hệ số giá — báo Quản trị CRM.' }); continue; }
+    if (p.sell === null) { errs.push({ field: at + '.unitPriceVnd', code: 'AMOUNT_OUT_OF_RANGE', message: 'Dòng ' + (index + 1) + ': đơn giá tính ra vượt giới hạn.' }); continue; }
+    priced.push({ index, unitPriceVnd: p.sell, costPriceVnd: it.costVnd });
+  }
+  return { priced, errs };
+}
+
+const on = (config: ConfigService | undefined, key: string): boolean => config?.get<unknown>(key) === true;
+// Mọi lệnh ghi của MỘT bảng giá (tải tệp, áp dụng, đổi hệ số) xếp hàng bằng khoá tư vấn theo giao dịch. Không dùng SELECT … FOR UPDATE:
+// PostgreSQL đòi quyền UPDATE trên price_list mà role ứng dụng không có (docs/B1.3_S1_APP_GRANTS_V5.sql.txt mục 2g).
+const lockList = (tx: Prisma.TransactionClient, priceListId: string) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'price-list:' + priceListId}, 0))`;
+
+@Injectable()
+export class PriceListService {
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(ACTOR_PROVIDER) private readonly actors: ActorProvider,
+    @Inject(AUDIT_PORT) private readonly audit: AuditPort,
+    @Inject(PRICE_LIST_READER) private readonly reader: PriceFileReadPort,
+    @Optional() @Inject(ConfigService) private readonly config: ConfigService | undefined,
+  ) {}
+
+  private admin(ctx: RequestCtx): void { if (this.actors.scopeFor(ctx.actor, 'quote.cost') === null) throw priceListErrors.forbidden(); }
+  private user(ctx: RequestCtx): void {
+    if (this.actors.scopeFor(ctx.actor, 'quote.create') === null && this.actors.scopeFor(ctx.actor, 'quote.cost') === null) throw priceListErrors.forbiddenUse();
+  }
+  private async list(code: string) {
+    const pl = await this.prisma.priceList.findUnique({ where: { code }, select: { id: true, code: true, name: true, templateId: true } });
+    if (!pl) throw priceListErrors.notFound();
+    return pl;
+  }
+  private versionSummary = { id: true, status: true, sourceName: true, nodeCount: true, itemCount: true, skipped: true, createdAt: true, appliedAt: true } as const;
+
+  // ───── Người lập báo giá: loại báo giá nào có bảng giá (để hiện ô "Thêm model") ─────
+  async forTemplates(ctx: RequestCtx) {
+    this.user(ctx);
+    const rows = await this.prisma.priceList.findMany({ where: { templateId: { not: null } }, select: { code: true, name: true, templateId: true, versions: { where: { status: 'ACTIVE' }, select: { id: true } } }, orderBy: { code: 'asc' } });
+    return rows.map((r) => ({ code: r.code, name: r.name, templateId: r.templateId, hasActive: r.versions.length > 0 }));
+  }
+
+  // ───── Người lập báo giá: tìm model trong bảng giá đang dùng; chỉ trả GIÁ BÁN ─────
+  async search(ctx: RequestCtx, templateId: string, q: string) {
+    this.user(ctx);
+    const term = (q ?? '').trim();
+    const pl = await this.prisma.priceList.findUnique({ where: { templateId }, select: { id: true, code: true, name: true } });
+    if (!pl) throw priceListErrors.notFound();
+    if (term.length < SEARCH_MIN) return { priceList: { code: pl.code, name: pl.name }, items: [] };
+    const active = await this.prisma.priceListVersion.findFirst({ where: { priceListId: pl.id, status: 'ACTIVE' }, select: { id: true } });
+    if (!active) return { priceList: { code: pl.code, name: pl.name }, items: [] };
+    const compact = term.replace(/\s+/g, '');
+    const items = await this.prisma.priceItem.findMany({
+      where: { versionId: active.id, OR: [{ model: { contains: compact, mode: 'insensitive' } }, { description: { contains: term, mode: 'insensitive' } }] },
+      select: { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true },
+      orderBy: { seq: 'asc' }, take: SEARCH_LIMIT,
+    });
+    const nodes = await this.prisma.priceNode.findMany({ where: { versionId: active.id }, select: { id: true, parentId: true, seq: true, level: true, label: true, nodeKey: true } });
+    const paths = pathsOf(nodes);
+    const factors = await factorMap(this.prisma, pl.id);
+    return {
+      priceList: { code: pl.code, name: pl.name },
+      items: items.map((it) => {
+        const path = paths.get(it.nodeId) ?? [];
+        const p = priceOf(it, path, factors);
+        return {
+          key: it.itemKey, seq: it.seq, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit,
+          unitPriceVnd: money(p.sell), priceIssue: p.issue,
+          path: path.map((n) => ({ key: n.nodeKey, level: n.level, label: n.label, seq: n.seq })),
+        };
+      }),
+    };
+  }
+
+  // ───── Người lập báo giá: số hàng (thứ tự trong tệp) của các dòng bảng giá đang có trên báo giá — để chèn model mới đúng chỗ ─────
+  async positions(ctx: RequestCtx, templateId: string, keys: readonly string[]) {
+    this.user(ctx);
+    const pl = await this.prisma.priceList.findUnique({ where: { templateId }, select: { id: true } });
+    const active = pl ? await this.prisma.priceListVersion.findFirst({ where: { priceListId: pl.id, status: 'ACTIVE' }, select: { id: true } }) : null;
+    if (!active || keys.length === 0) return {};
+    const [nodes, items] = await Promise.all([
+      this.prisma.priceNode.findMany({ where: { versionId: active.id, nodeKey: { in: [...keys] } }, select: { nodeKey: true, seq: true } }),
+      this.prisma.priceItem.findMany({ where: { versionId: active.id, itemKey: { in: [...keys] } }, select: { itemKey: true, seq: true } }),
+    ]);
+    return Object.fromEntries([...nodes.map((n) => [n.nodeKey, n.seq]), ...items.map((i) => [i.itemKey, i.seq])]);
+  }
+
+  // ───── Quản trị (quote.cost) ─────
+  async overview(ctx: RequestCtx) {
+    this.admin(ctx);
+    const rows = await this.prisma.priceList.findMany({
+      select: { code: true, name: true, template: { select: { id: true, name: true } }, versions: { where: { status: { in: ['ACTIVE', 'DRAFT'] } }, select: this.versionSummary } },
+      orderBy: { code: 'asc' },
+    });
+    return rows.map((r) => ({
+      code: r.code, name: r.name, template: r.template,
+      active: r.versions.find((v) => v.status === 'ACTIVE') ?? null,
+      draft: r.versions.find((v) => v.status === 'DRAFT') ?? null,
+      readerEnabled: on(this.config, 'QUOTE_FILE_READER_ENABLED'),
+    }));
+  }
+
+  // Chi tiết một bản: cây dòng cha, model kèm giá nhập + hệ số + giá bán; bản nháp kèm so sánh với bản đang dùng.
+  async version(ctx: RequestCtx, code: string, versionId: string) {
+    this.admin(ctx);
+    const pl = await this.list(code);
+    const v = await this.prisma.priceListVersion.findFirst({ where: { id: versionId, priceListId: pl.id }, select: this.versionSummary });
+    if (!v) throw priceListErrors.versionNotFound();
+    const [nodes, items, factors] = await Promise.all([
+      this.prisma.priceNode.findMany({ where: { versionId: v.id }, select: { id: true, parentId: true, seq: true, level: true, label: true, nodeKey: true }, orderBy: { seq: 'asc' } }),
+      this.prisma.priceItem.findMany({ where: { versionId: v.id }, select: { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true }, orderBy: { seq: 'asc' } }),
+      factorMap(this.prisma, pl.id),
+    ]);
+    const paths = pathsOf(nodes);
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    let diff: { added: number; removed: number; changed: Array<{ key: string; model: string; oldCostVnd: string; newCostVnd: string }> } | null = null;
+    if (v.status === 'DRAFT') {
+      const act = await this.prisma.priceListVersion.findFirst({ where: { priceListId: pl.id, status: 'ACTIVE' }, select: { id: true } });
+      if (act) {
+        const old = await this.prisma.priceItem.findMany({ where: { versionId: act.id }, select: { itemKey: true, costVnd: true } });
+        const oldMap = new Map(old.map((o) => [o.itemKey, o.costVnd]));
+        const newKeys = new Set(items.map((i) => i.itemKey));
+        diff = {
+          added: items.filter((i) => !oldMap.has(i.itemKey)).length,
+          removed: old.filter((o) => !newKeys.has(o.itemKey)).length,
+          changed: items.filter((i) => oldMap.has(i.itemKey) && oldMap.get(i.itemKey) !== i.costVnd).map((i) => ({ key: i.itemKey, model: i.model, oldCostVnd: oldMap.get(i.itemKey)!.toString(), newCostVnd: i.costVnd.toString() })),
+        };
+      } else diff = { added: items.length, removed: 0, changed: [] };
+    }
+    return {
+      priceList: { code: pl.code, name: pl.name }, version: v, diff,
+      factorAll: factors.get(FACTOR_ALL) ?? null,
+      nodes: nodes.map((n) => ({ key: n.nodeKey, level: n.level, label: n.label, seq: n.seq, parentKey: n.parentId ? byId.get(n.parentId)?.nodeKey ?? null : null, factor: factors.get(factorKeyOfNode(n.nodeKey)) ?? null })),
+      items: items.map((it) => {
+        const p = priceOf(it, paths.get(it.nodeId) ?? [], factors);
+        return {
+          key: it.itemKey, nodeKey: byId.get(it.nodeId)?.nodeKey ?? null, seq: it.seq, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit,
+          costVnd: it.costVnd.toString(), ownFactor: factors.get(factorKeyOfItem(it.itemKey)) ?? null, factor: p.factor, unitPriceVnd: money(p.sell), priceIssue: p.issue,
+        };
+      }),
+    };
+  }
+
+  // Tải tệp => bản NHÁP mới (bản nháp cũ chuyển sang lưu trữ). Bảng giá đang dùng không đổi cho tới khi bấm Áp dụng.
+  async upload(ctx: RequestCtx, code: string, file: UploadedPriceFile | undefined, signal?: AbortSignal) {
+    this.admin(ctx);
+    if (!on(this.config, 'QUOTE_FILE_READER_ENABLED')) throw priceListErrors.readerOff();
+    const pl = await this.list(code);
+    if (!file || !Buffer.isBuffer(file.buffer)) throw priceListErrors.noFile();
+    const out = await this.reader.read(file.buffer, { signal });
+    if (!out.ok) throw priceListErrors.readFailed(out.code);
+    if (out.extract.kind !== 'xlsx') throw priceListErrors.notXlsx();
+    const r = parsePriceSheet(out.extract);
+    if (!r.ok) throw priceListErrors.parse(r.code);
+    const sourceName = (file.originalname ?? '').normalize('NFC').slice(0, SOURCE_NAME_MAX);
+    const nodeIds = r.nodes.map(() => randomUUID());
+    const created = await this.prisma.$transaction(async (tx) => {
+      await lockList(tx, pl.id);
+      await tx.priceListVersion.updateMany({ where: { priceListId: pl.id, status: 'DRAFT' }, data: { status: 'ARCHIVED' } });
+      const v = await tx.priceListVersion.create({
+        data: { priceListId: pl.id, status: 'DRAFT', sourceName, nodeCount: r.nodes.length, itemCount: r.items.length, skipped: r.skipped as unknown as Prisma.InputJsonValue, createdById: ctx.actor.employeeId },
+        select: { id: true },
+      });
+      // Node cha luôn đứng trước node con (thứ tự đọc) => chèn theo thứ tự là đủ cho khoá ngoại parent_id.
+      await tx.priceNode.createMany({ data: r.nodes.map((n, i) => ({ id: nodeIds[i], versionId: v.id, parentId: n.parentIndex === null ? null : nodeIds[n.parentIndex], seq: n.seq, level: n.level, label: n.label, nodeKey: n.key })) });
+      await tx.priceItem.createMany({ data: r.items.map((it) => ({ versionId: v.id, nodeId: nodeIds[it.nodeIndex], seq: it.seq, itemKey: it.key, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, costVnd: it.costVnd })) });
+      await this.audit.record(tx, {
+        action: 'price_list.upload', entityType: 'price_list_version', entityId: v.id, entityCode: pl.code, summary: 'Tải bảng giá ' + pl.code + ' (bản nháp)',
+        changes: { nodeCount: r.nodes.length, itemCount: r.items.length, skippedCount: r.skipped.length }, actorEmployeeId: ctx.actor.employeeId, requestId: ctx.requestId,
+      });
+      return v;
+    }, { timeout: 30000 });
+    return this.version(ctx, code, created.id);
+  }
+
+  async apply(ctx: RequestCtx, code: string, versionId: string) {
+    this.admin(ctx);
+    const pl = await this.list(code);
+    await this.prisma.$transaction(async (tx) => {
+      await lockList(tx, pl.id);
+      const v = await tx.priceListVersion.findFirst({ where: { id: versionId, priceListId: pl.id }, select: { id: true, status: true } });
+      if (!v) throw priceListErrors.versionNotFound();
+      if (v.status !== 'DRAFT') throw priceListErrors.notDraft();
+      await tx.priceListVersion.updateMany({ where: { priceListId: pl.id, status: 'ACTIVE' }, data: { status: 'ARCHIVED' } });
+      await tx.priceListVersion.update({ where: { id: v.id }, data: { status: 'ACTIVE', appliedAt: new Date(), appliedById: ctx.actor.employeeId } });
+      await this.audit.record(tx, { action: 'price_list.apply', entityType: 'price_list_version', entityId: v.id, entityCode: pl.code, summary: 'Áp dụng bảng giá ' + pl.code, actorEmployeeId: ctx.actor.employeeId, requestId: ctx.requestId });
+    });
+    return this.overview(ctx);
+  }
+
+  // Đặt / bỏ hệ số. factor null = bỏ hệ số riêng (về hệ số của cấp trên). Mỗi lần đổi ghi lịch sử (không ghi giá trị vào nhật ký chung).
+  async setFactor(ctx: RequestCtx, code: string, targetKey: string, factor: string | null) {
+    this.admin(ctx);
+    if (typeof targetKey !== 'string' || !isFactorTarget(targetKey)) throw priceListErrors.badTarget();
+    if (factor !== null && parseFactor(factor) === null) throw priceListErrors.badFactor();
+    const pl = await this.list(code);
+    const value = factor === null ? null : new Prisma.Decimal(factor);
+    await this.prisma.$transaction(async (tx) => {
+      await lockList(tx, pl.id);
+      const cur = await tx.priceFactor.findUnique({ where: { priceListId_targetKey: { priceListId: pl.id, targetKey } }, select: { id: true, factor: true } });
+      // App không có DELETE (B1.3_S1_APP_GRANTS_V5 mục 2g): bỏ hệ số = UPDATE factor = NULL; hàng đã bỏ mà đặt lại = UPDATE.
+      const old = cur?.factor ?? null;
+      if (old === null ? value === null : value !== null && old.equals(value)) return;
+      if (cur) await tx.priceFactor.update({ where: { id: cur.id }, data: { factor: value, updatedById: ctx.actor.employeeId, updatedAt: new Date() } });
+      else await tx.priceFactor.create({ data: { priceListId: pl.id, targetKey, factor: value, updatedById: ctx.actor.employeeId } });
+      await tx.priceFactorLog.create({ data: { priceListId: pl.id, targetKey, oldFactor: old, newFactor: value, changedById: ctx.actor.employeeId } });
+      await this.audit.record(tx, { action: 'price_list.factor', entityType: 'price_list', entityId: pl.id, entityCode: pl.code, summary: 'Đổi hệ số bảng giá ' + pl.code, changes: { target: targetKey === FACTOR_ALL ? 'ALL' : targetKey.slice(0, 1) }, actorEmployeeId: ctx.actor.employeeId, requestId: ctx.requestId });
+    });
+    return { ok: true };
+  }
+
+  async factorLog(ctx: RequestCtx, code: string) {
+    this.admin(ctx);
+    const pl = await this.list(code);
+    const rows = await this.prisma.priceFactorLog.findMany({ where: { priceListId: pl.id }, select: { targetKey: true, oldFactor: true, newFactor: true, changedAt: true, changedBy: { select: { code: true, fullName: true } } }, orderBy: { changedAt: 'desc' }, take: 200 });
+    return rows.map((r) => ({ targetKey: r.targetKey, oldFactor: dec(r.oldFactor), newFactor: dec(r.newFactor), changedAt: r.changedAt, changedBy: r.changedBy }));
+  }
+}

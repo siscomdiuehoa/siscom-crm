@@ -1,0 +1,58 @@
+import type { Actor, Permission, Scope } from '../../common/auth/actor';
+import { seesVersionCost } from './quotes.access';
+import { LineRow, toLine, toLineWithCost } from './quotes.mapper';
+import { applyPriced, parseLines } from './quotes.write.service';
+import type { QuoteLineDto } from './dto/write-quotes.dto';
+
+// Bảng giá (docs/PRICE_LIST_DESIGN.md mục 5) — dòng báo giá lấy từ bảng giá: máy chủ tự tính đơn giá + giá vốn; giá nhập chỉ quote.cost thấy.
+const A: Actor = { employeeId: 'emp-a', departmentId: 'd1' };
+const scopes = (m: Partial<Record<Permission, Scope>>) => (p: Permission): Scope | null => m[p] ?? null;
+const SALES = scopes({ 'quote.create': 'OWN', 'quote.update': 'OWN' });
+const ADMIN = scopes({ 'quote.create': 'ALL', 'quote.update': 'ALL', 'quote.cost': 'ALL' });
+const K = (c: string) => c.repeat(64);
+
+describe('Bảng giá — ai thấy giá vốn của phiên bản', () => {
+  it('phiên bản có dòng từ bảng giá: chỉ quote.cost thấy; người tạo phiên bản (Kinh doanh) KHÔNG thấy', () => {
+    expect(seesVersionCost(A, ADMIN, 'emp-x', true)).toBe(true);
+    expect(seesVersionCost(A, SALES, 'emp-a', true)).toBe(false);
+  });
+  it('phiên bản không có dòng từ bảng giá: giữ quy tắc cũ (quote.cost hoặc người tạo)', () => {
+    expect(seesVersionCost(A, SALES, 'emp-a', false)).toBe(true);
+    expect(seesVersionCost(A, SALES, 'emp-b', false)).toBe(false);
+  });
+});
+
+describe('Bảng giá — dạng trả về của dòng', () => {
+  const line: LineRow = { lineNo: 1, kind: 'ITEM', description: 'RX1', unit: 'Bộ', note: null, extra: {}, quantity: { toString: () => '1' }, unitPriceVnd: 2000n, vatPercent: 10, amountVnd: 2000n, costPriceVnd: 1000n, priceKey: K('a'), sectionLevel: null };
+  it('có priceKey và sectionLevel ở cả hai dạng; dạng không giá vốn vẫn không có khoá costPriceVnd', () => {
+    expect(toLine(line)).toMatchObject({ priceKey: K('a'), sectionLevel: null });
+    expect(Object.keys(toLine(line))).not.toContain('costPriceVnd');
+    expect(toLineWithCost({ ...line, kind: 'SECTION', priceKey: K('b'), sectionLevel: 2 })).toMatchObject({ priceKey: K('b'), sectionLevel: 2 });
+  });
+});
+
+describe('Bảng giá — đọc dòng khi lưu nháp', () => {
+  const cols = new Set<string>();
+  const dto = (o: Partial<QuoteLineDto>): QuoteLineDto => ({ kind: 'ITEM', description: 'x', ...o }) as QuoteLineDto;
+  it('dòng tiêu đề nhóm nhận sectionLevel 1..3 và priceKey của dòng cha', () => {
+    const r = parseLines([dto({ kind: 'SECTION', description: 'Hệ thống', sectionLevel: 1, priceKey: K('b') })], 'QUOTE', cols, null);
+    expect(r.errs).toEqual([]);
+    expect(r.rows[0]).toMatchObject({ kind: 'SECTION', sectionLevel: 1, priceKey: K('b') });
+  });
+  it('sectionLevel ngoài 1..3 hoặc ở dòng hàng => lỗi; priceKey sai mẫu => lỗi', () => {
+    expect(parseLines([dto({ kind: 'SECTION', sectionLevel: 4 as never })], 'QUOTE', cols, null).errs.map((e) => e.code)).toContain('INVALID_SECTION_LEVEL');
+    expect(parseLines([dto({ quantity: '1', unitPriceVnd: '5', sectionLevel: 1 })], 'QUOTE', cols, 10).errs.map((e) => e.code)).toContain('INVALID_SECTION_LEVEL');
+    expect(parseLines([dto({ quantity: '1', priceKey: 'abc' })], 'QUOTE', cols, 10).errs.map((e) => e.code)).toContain('INVALID_PRICE_KEY');
+  });
+  it('dòng hàng có priceKey: không bắt buộc gửi đơn giá; đơn giá / giá vốn gửi lên bị bỏ qua (máy chủ tính)', () => {
+    const r = parseLines([dto({ quantity: '2', priceKey: K('a'), unitPriceVnd: '1', costPriceVnd: '999' })], 'QUOTE', cols, 10);
+    expect(r.errs).toEqual([]);
+    expect(r.rows[0]).toMatchObject({ priceKey: K('a'), unitPriceVnd: null, costPriceVnd: null });
+  });
+  it('applyPriced ghi đơn giá + giá vốn do máy chủ tính vào đúng dòng', () => {
+    const r = parseLines([dto({ kind: 'SECTION', description: 'H' }), dto({ quantity: '2', priceKey: K('a') })], 'QUOTE', cols, 10);
+    applyPriced(r, [{ index: 1, unitPriceVnd: 5000n, costPriceVnd: 4000n }]);
+    expect(r.rows[1]).toMatchObject({ unitPriceVnd: 5000n, costPriceVnd: 4000n });
+    expect(r.ins[1]).toMatchObject({ kind: 'ITEM', price: 5000n, cost: 4000n });
+  });
+});
