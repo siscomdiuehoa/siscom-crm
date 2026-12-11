@@ -79,6 +79,8 @@ describe('QuoteFileService.read', () => {
     const r = await svc.read({ actor: ME }, FILE);
     expect(r.readId).toMatch(/^[0-9a-f-]{36}$/);
     expect(r.contacts).toEqual({ phones: ['0912345678'], emails: [] });
+    // Đoạn chữ chọn gửi được do máy chủ dựng (trang dùng đúng danh sách này — mã khớp cổng gửi AI).
+    expect(r.texts).toEqual([{ id: 'b0', text: 'Liên hệ 0912345678' }]);
     expect(JSON.stringify(r.file)).not.toContain('abc');
     const money = (r.file.blocks[1] as { rows: { cells: { text: string; raw?: unknown }[] }[] }).rows[1].cells[1];
     expect(money).toEqual({ col: 2, text: '1,500,000', currency: true });

@@ -1,6 +1,9 @@
 import { hasRestrictedKeyword, INTERNAL_DOCUMENT_SIGNS, isMoneyText, normalizeForMatch, type Cell, type Extract, type TableBlock } from '../../file-reader';
-import { sellerCellKeys, stripSellerLines, visibleTexts } from '../../quote-file';
+import { firstHeader, headText, sellerCellKeys, stripSellerLines, textChoices, visibleCells, visibleTexts } from '../../quote-file';
 import { classifyText, maskCustomerData } from '../guard/rules';
+
+// Đoạn chữ chọn gửi được: dựng ở module đọc tệp (trang nhận đúng danh sách này khi đọc tệp).
+export { textChoices, type TextChoice } from '../../quote-file';
 
 // Cổng kiểm Phần C (CUSTOMER_FILE_READER_DESIGN.md C.1) cho "AI đọc tệp trong trang Tạo báo giá" — Owner giữ nguyên cổng này
 // khi chốt "Theo đề xuất" 10/12/2026. Mặc định TỪ CHỐI; chỉ những gì sau đây mới rời máy chủ:
@@ -38,45 +41,6 @@ export function parseSelection(body: unknown): Selection | null {
   const texts = b.texts ?? [];
   if (!Array.isArray(texts) || texts.length > MAX_ITEMS || !texts.every((t) => typeof t === 'string' && ID.test(t))) return null;
   return { confirmRfq: b.confirmRfq, extraColumns: extra, texts: texts as string[] };
-}
-
-export interface TextChoice {
-  id: string;
-  text: string;
-}
-
-const firstHeader = (b: TableBlock): number => (b.headerRows.length ? Math.min(...b.headerRows) : 0);
-const visibleCells = (b: TableBlock, cells: Cell[]): Cell[] => {
-  const hidden = new Set(b.columns.filter((c) => c.hidden).map((c) => c.col));
-  return cells.filter((c) => !hidden.has(c.col) && !c.flags?.includes('MERGED_FROM_HIDDEN') && c.text.trim() !== '');
-};
-
-// Hàng phía trên dòng tiêu đề, bỏ ô thuộc khối bên báo giá ("Báo giá bởi:", "Quotation by"… — Owner chốt 11/12/2026: thông tin
-// người lập báo giá không phải của khách và không rời máy chủ).
-// Ô chép từ ô gộp (mergedFrom) bỏ qua: chữ của ô gộp chỉ lấy một lần.
-const headText = (b: TableBlock, r: TableBlock['rows'][number], seller: Set<string>): string =>
-  visibleCells(b, r.cells).filter((c) => !c.mergedFrom && !seller.has(`${r.n}:${c.col}`)).map((c) => c.text.trim()).join(' ');
-
-// Các đoạn chữ người dùng có thể chọn gửi: đoạn văn / tiêu đề (bỏ dòng có nhãn bên báo giá), và các hàng nằm TRÊN dòng tiêu đề của
-// bảng (tên công ty, dự án…).
-export function textChoices(ex: Extract): TextChoice[] {
-  const out: TextChoice[] = [];
-  for (const b of ex.blocks) {
-    if (b.type !== 'table') {
-      const t = stripSellerLines(b.text);
-      if (t.trim()) out.push({ id: b.id, text: t });
-      continue;
-    }
-    if (b.hidden) continue;
-    const top = firstHeader(b);
-    const seller = sellerCellKeys(b);
-    for (const r of b.rows) {
-      if (r.hidden || r.n >= top) continue;
-      const t = headText(b, r, seller);
-      if (t) out.push({ id: `${b.id}#${r.n}`, text: t });
-    }
-  }
-  return out;
 }
 
 export interface SendUnit {

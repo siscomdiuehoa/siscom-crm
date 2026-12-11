@@ -140,7 +140,15 @@ export function checkPickedFile(file) {
 const whereOf = (b) => (b.source && b.source.sheet ? 'Trang tính "' + b.source.sheet + '"' : b.source && b.source.page ? 'Trang ' + b.source.page : '');
 const topHeader = (b) => (Array.isArray(b.headerRows) && b.headerRows.length ? Math.min(...b.headerRows) : 0);
 // Đoạn chữ chọn gửi được (mặc định KHÔNG chọn): đoạn văn / tiêu đề, và hàng nằm trên dòng tiêu đề của bảng không ẩn. Mã khớp máy chủ.
-export function textChoicesFromView(view) {
+// `texts` = danh sách máy chủ dựng khi đọc tệp (đã bỏ phần bên báo giá, chữ chép của ô gộp): có thì dùng đúng danh sách đó;
+// bản máy chủ cũ không gửi thì tự dựng từ bản xem như trước.
+export function textChoicesFromView(view, texts) {
+  if (Array.isArray(texts)) {
+    const at = new Map(((view && view.blocks) || []).map((b) => [b.id, b]));
+    return texts
+      .filter((t) => t && typeof t.id === 'string' && typeof t.text === 'string')
+      .map((t) => { const b = at.get(t.id.split('#')[0]); return { id: t.id, text: t.text, where: b ? whereOf(b) : '' }; });
+  }
   const out = [];
   for (const b of (view && view.blocks) || []) {
     if (b.type !== 'table') { if (String(b.text || '').trim()) out.push({ id: b.id, text: b.text, where: whereOf(b) }); continue; }

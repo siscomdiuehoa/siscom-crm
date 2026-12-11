@@ -253,19 +253,24 @@ export function QuoteNewPage({ ui }) {
   const applySuggestion = (d) => {
     setAiFill({ head: (d && d.head) || {}, lines: (d && d.lines) || [] });
     const item = d && typeof d.itemName === 'string' ? d.itemName.trim().slice(0, 120) : '';
-    if (item && !String(f.itemName || '').trim()) { setF((x) => ({ ...x, itemName: item })); setAiItem(item); clear('itemName'); }
+    if (item && !String(f.itemName || '').trim()) {
+      setF((x) => ({ ...x, itemName: item })); setAiItem(item); clear('itemName');
+      setAiResult((prev) => ({ keys: [], lineCount: 0, ...(prev || {}), item: true }));   // khung báo "đã điền Hạng mục" và biết còn phần điền từ tệp
+    }
   };
   const onAiFilled = (r) => {
-    setAiResult((prev) => ({ keys: Array.from(new Set(((prev && prev.keys) || []).concat(r.keys))), lineCount: ((prev && prev.lineCount) || 0) + r.lineCount }));
+    setAiResult((prev) => ({ ...(prev || {}), keys: Array.from(new Set(((prev && prev.keys) || []).concat(r.keys))), lineCount: ((prev && prev.lineCount) || 0) + r.lineCount }));
     const co = aiFill && aiFill.head ? String(aiFill.head.clientCompany || '').trim() : '';
     if (r.keys.includes('clientCompany') && co && !cust && !newCust && mayNewCust && !locked) { setNewCust({ name: co }); setAiNewCust(true); clear('customerId'); }
   };
-  const undoAi = () => ui.confirm({ title: 'Hoàn tác phần điền từ tệp?', description: 'Các ô điền từ tệp trở về trống và các dòng hàng điền từ tệp bị bỏ (kể cả khi bạn đã sửa trong dòng đó). Ô bạn đã sửa tay và những gì bạn gõ ở chỗ khác được giữ.',
-    icon: 'undo-2', confirmLabel: 'Hoàn tác', cancelLabel: 'Giữ nguyên', onConfirm: () => {
-      setAiUndo((n) => n + 1); setAiResult(null);
-      if (aiItem && f.itemName === aiItem) setF((x) => ({ ...x, itemName: '' }));
-      setAiItem(null);
-    } });
+  // Hoàn tác phần điền từ tệp. undoAi(true): gỡ ngay, không hỏi — khung đọc tệp đã hỏi khi bấm "Đọc tệp khác" (lỗi 4, Owner chốt 11/12/2026).
+  const undoAiNow = () => {
+    setAiUndo((n) => n + 1); setAiResult(null);
+    if (aiItem) setF((x) => (x.itemName === aiItem ? { ...x, itemName: '' } : x));
+    setAiItem(null);
+  };
+  const undoAi = (now) => (now === true ? undoAiNow() : ui.confirm({ title: 'Hoàn tác phần điền từ tệp?', description: 'Các ô điền từ tệp trở về trống và các dòng hàng điền từ tệp bị bỏ (kể cả khi bạn đã sửa trong dòng đó). Ô bạn đã sửa tay và những gì bạn gõ ở chỗ khác được giữ.',
+    icon: 'undo-2', confirmLabel: 'Hoàn tác', cancelLabel: 'Giữ nguyên', onConfirm: undoAiNow }));
   // Biểu mẫu báo lại các ô đầu trang đã gỡ: ô Công ty do AI điền được gỡ thì tắt luôn chế độ khách mới mà nó đã bật.
   const onAiUndone = (keys) => { if (aiNewCust && keys.includes('clientCompany')) setNewCust(null); setAiNewCust(false); };
   const switchTemplate = (id) => ui.confirm({ title: 'Đổi Loại báo giá?', description: 'Bảng dòng hàng sẽ được dựng lại theo cột của loại mới — các dòng đã nhập hoặc AI đã điền sẽ mất. Sau đó bấm "Gửi cho AI" để AI điền lại.',

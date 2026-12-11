@@ -5,6 +5,7 @@ import { DomainException } from '../../common/errors/domain.exception';
 import type { Extract, ReadErrorCode, ReadOutcome } from '../file-reader';
 import { extractContacts, type FoundContacts } from './contacts';
 import { QuoteFileStore, READ_TTL_MS, ReadLimiter } from './quote-file.store';
+import { textChoices, type TextChoice } from './text-choices';
 import { toClientView, type FileView } from './quote-file.view';
 
 // Đọc tệp báo giá — phần 1 (Owner chốt 10/12/2026 "Theo đề xuất": AI đọc tệp trong trang Tạo báo giá, chỉ bản thử).
@@ -54,6 +55,8 @@ export interface ReadResult {
   expiresInSec: number;
   file: FileView;
   contacts: FoundContacts;
+  // Đoạn chữ chọn gửi AI được (mã khớp cổng gửi AI; đã bỏ phần bên báo giá).
+  texts: TextChoice[];
 }
 
 // Không có ConfigService (bộ kiểm tích hợp dựng AiModule riêng, không có ConfigModule): mọi công tắc coi là TẮT.
@@ -102,7 +105,7 @@ export class QuoteFileService {
     const ex = outcome.extract;
     const readId = this.store.put(me, ex);
     this.logger.log(`đọc tệp xong kind=${ex.kind} blocks=${ex.blocks.length} warnings=${ex.warnings.length} bytes=${file.size} req=${ctx.requestId ?? '-'}`);
-    return { readId, expiresInSec: READ_TTL_MS / 1000, file: toClientView(ex), contacts: extractContacts(ex) };
+    return { readId, expiresInSec: READ_TTL_MS / 1000, file: toClientView(ex), contacts: extractContacts(ex), texts: textChoices(ex) };
   }
 
   // Phần 2 (module AI, qua index.ts): lấy lại bản trích CỦA người gọi để qua cổng kiểm. Kiểm lại công tắc + quyền mỗi lần.

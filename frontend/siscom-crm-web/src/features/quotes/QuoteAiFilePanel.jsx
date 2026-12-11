@@ -88,8 +88,8 @@ function ReadFileView({ view }) {
 // Mặc định KHÔNG chọn đoạn chữ nào, KHÔNG chọn cột "chưa rõ" nào; phải xác nhận đây là tệp yêu cầu báo giá mới gửi được.
 const box = { display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border-subtle)', background: 'var(--surface-sunken)' };
 const check = { display: 'flex', gap: 8, alignItems: 'flex-start', font: 'var(--type-sm)', cursor: 'pointer' };
-function AiSection({ ctl, ui, readId, view, context, templateId, templates, disabled, onSuggest, onTemplate }) {
-  const choices = React.useMemo(() => textChoicesFromView(view), [view]);
+function AiSection({ ctl, ui, readId, view, texts: serverTexts, context, templateId, templates, disabled, onSuggest, onTemplate }) {
+  const choices = React.useMemo(() => textChoicesFromView(view, serverTexts), [view, serverTexts]);
   const cols = React.useMemo(() => unknownColumnsFromView(view), [view]);
   const [confirm, setConfirm] = React.useState(false);
   const [texts, setTexts] = React.useState(() => new Set());
@@ -227,9 +227,17 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
 
   const d = st.phase === 'done' ? st.data : null;
   const warns = d ? warningTexts(d.file) : [];
-  const filled = result && result.keys ? result.keys.map((k) => HEAD_LABEL[k] || k) : [];
+  const filled = (result && result.keys ? result.keys.map((k) => HEAD_LABEL[k] || k) : []).concat(result && result.item ? ['Hạng mục'] : []);
   const lineCount = result && result.lineCount ? result.lineCount : 0;
   const anyFilled = filled.length > 0 || lineCount > 0;
+  // "Đọc tệp khác" (lỗi 4, Owner chốt 11/12/2026): còn phần điền từ tệp trước thì hỏi gỡ hay giữ — không gỡ thì tệp mới chỉ điền chỗ
+  // còn trống và Hạng mục / ô / dòng hàng của tệp trước vẫn còn. Đóng hộp = giữ lại.
+  const another = () => {
+    const reset = () => { setShow(false); setSt({ phase: 'idle' }); };
+    if (!anyFilled || !onUndo) { reset(); return; }
+    ui.confirm({ title: 'Đọc tệp khác?', description: 'Gỡ phần đã điền từ tệp trước (viền xanh) để tệp mới điền vào? Ô bạn đã sửa tay được giữ; các dòng hàng điền từ tệp trước bị bỏ, kể cả khi bạn đã sửa trong dòng đó. Chọn "Giữ lại" nếu tệp mới chỉ bổ sung cho tệp trước — khi đó tệp mới chỉ điền vào chỗ còn trống.',
+      icon: 'file-up', confirmLabel: 'Gỡ phần cũ', cancelLabel: 'Giữ lại', onConfirm: () => { onUndo(true); reset(); }, onCancel: reset });
+  };
   const more = d ? [d.contacts.phones.length > 1 ? 'Số khác trong tệp: ' + d.contacts.phones.slice(1).join(', ') : '', d.contacts.emails.length > 1 ? 'Email khác: ' + d.contacts.emails.slice(1).join(', ') : ''].filter(Boolean) : [];
 
   return (
@@ -266,10 +274,10 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Button size="sm" variant="secondary" icon={show ? 'eye-off' : 'eye'} onClick={() => setShow((x) => !x)}>{show ? 'Ẩn tệp đã đọc' : 'Xem tệp đã đọc'}</Button>
             <Button size="sm" variant="ghost" icon="undo-2" disabled={disabled || !anyFilled} onClick={() => onUndo && onUndo()}>Hoàn tác</Button>
-            <Button size="sm" variant="ghost" icon="file-up" disabled={disabled} onClick={() => { setShow(false); setSt({ phase: 'idle' }); }}>Đọc tệp khác</Button>
+            <Button size="sm" variant="ghost" icon="file-up" disabled={disabled} onClick={another}>Đọc tệp khác</Button>
           </div>
           {show ? <ReadFileView view={d.file} /> : null}
-          {info.ai ? <AiSection key={d.readId} ctl={ctl} ui={ui} readId={d.readId} view={d.file} context={aiContext(templates, templateId, columns)} templateId={templateId} templates={templates} disabled={disabled} onSuggest={onSuggest} onTemplate={onTemplate} /> : null}
+          {info.ai ? <AiSection key={d.readId} ctl={ctl} ui={ui} readId={d.readId} view={d.file} texts={d.texts} context={aiContext(templates, templateId, columns)} templateId={templateId} templates={templates} disabled={disabled} onSuggest={onSuggest} onTemplate={onTemplate} /> : null}
         </>
       ) : null}
     </section>

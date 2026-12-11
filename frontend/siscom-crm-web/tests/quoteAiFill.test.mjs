@@ -107,6 +107,12 @@ describe('textChoicesFromView / unknownColumnsFromView', () => {
   it('đoạn văn và hàng trên tiêu đề bảng (không ẩn) là đoạn chọn được — khớp mã máy chủ dùng', () => {
     assert.deepEqual(textChoicesFromView(VIEW2), [{ id: 'p1', text: 'Kính gửi Quý công ty', where: '' }, { id: 't1#1', text: 'Công ty: Mẫu', where: 'Trang tính "Yêu cầu"' }]);
   });
+  it('có danh sách máy chủ dựng thì dùng đúng danh sách đó (đã bỏ khối bên báo giá); vị trí lấy theo bảng trong bản xem', () => {
+    assert.deepEqual(textChoicesFromView(VIEW2, [{ id: 't1#1', text: 'Công ty: Mẫu' }, { id: 'x', text: 'Đoạn lạ' }, { id: 7 }]), [
+      { id: 't1#1', text: 'Công ty: Mẫu', where: 'Trang tính "Yêu cầu"' },
+      { id: 'x', text: 'Đoạn lạ', where: '' },
+    ]);
+  });
   it('chỉ cột "chưa rõ" không ẩn của bảng không ẩn mới chọn gửi được; kèm giá trị mẫu dưới tiêu đề (hàng không ẩn)', () => {
     assert.deepEqual(unknownColumnsFromView(VIEW2), [{ blockId: 't1', col: 2, header: 'Mã riêng', where: 'Trang tính "Yêu cầu"', sample: ['MR-01'] }]);
   });
