@@ -3,7 +3,7 @@
 // đánh số tờ in kiểu Excel ("-" / I. / 1 / model không số). Mọi số liệu là giả.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { insertModel, removeLineAt, plNumbers, roman, plExtra, needsPositions, pickTyped, replaceTyped } from '../src/features/quotes/priceListModel.js';
+import { insertModel, removeLineAt, plNumbers, roman, plExtra, needsPositions, pickTyped, replaceTyped, accDefaults, accChoose, syncAccessories, accFromLines, accChoices, accRuleText } from '../src/features/quotes/priceListModel.js';
 import { toSaveBody, fromVersion, validateDraft } from '../src/features/quotes/quotesModel.js';
 
 const K = (c) => c.repeat(64);
@@ -152,5 +152,110 @@ describe('Bảng giá — lưu nháp', () => {
     const e = validateDraft({ vatMode: 'QUOTE', vatPercent: 10, lines: [{ kind: 'ITEM', description: 'RX5', quantity: '', unitPriceVnd: '', priceKey: K('a'), extra: {} }] });
     assert.equal(e['lines[0].unitPriceVnd'], undefined);
     assert.ok(e['lines[0].quantity']);
+  });
+});
+
+// Hàng đi kèm (Owner chốt 6 câu 11/12/2026): quy tắc đọc từ công thức cột Số lượng của tệp. Số liệu giả.
+const ACC = { key: K('5'), level: 2, label: 'Phụ kiện:', seq: 600 };
+const FX25 = { key: K('9'), seq: 51, model: 'FX25', description: 'FX25', unit: 'Bộ', unitPriceVnd: '310000', path: [SYS, IN, WALL] };
+const REM1 = { key: K('d'), seq: 602, model: 'REM1', description: 'Điều khiển dây REM1', unit: 'Cái', unitPriceVnd: '20000', path: [SYS, ACC] };
+const REM2 = { key: K('e'), seq: 603, model: 'REM2', description: 'Điều khiển dây REM2', unit: 'Cái', unitPriceVnd: '25000', path: [SYS, ACC] };
+const PAN = { key: K('f'), seq: 652, model: 'PAN', description: 'Mặt nạ PAN', unit: 'Cái', unitPriceVnd: '5000', path: [SYS, ACC] };
+const RULES = [
+  { group: 0, optional: true, on: true, sources: [FX20.key, FX25.key], target: REM1 },
+  { group: 0, optional: true, on: false, sources: [FX20.key, FX25.key], target: REM2 },
+  { group: 1, optional: false, on: true, sources: [FX20.key], target: PAN },
+];
+const withQty = (lines, model, q) => lines.map((l) => (l.kind === 'ITEM' && l.description === model ? { ...l, quantity: q } : l));
+const qtyOf = (lines, model) => (lines.find((l) => l.kind === 'ITEM' && l.description === model) || {}).quantity;
+// Vị trí (số hàng) của các dòng đang có — trang hỏi máy chủ (POST /price-lists/positions) trước khi chèn.
+const POS = Object.fromEntries([SYS, IN, WALL, FX20, FX25].map((x) => [x.key, x.seq]));
+const base = (q20, q25) => {
+  let r = insertModel([], FX20, COLS).lines;
+  if (q25 !== undefined) r = insertModel(r, FX25, COLS, POS).lines;
+  r = withQty(r, 'FX20', q20);
+  return q25 !== undefined ? withQty(r, 'FX25', q25) : r;
+};
+
+describe('Bảng giá — hàng đi kèm', () => {
+  it('mặc định: quy tắc có ô chọn theo tệp (REM1 bật, REM2 tắt); quy tắc không ô chọn luôn bật', () => {
+    assert.deepEqual(accDefaults(RULES), { [REM1.key]: true, [REM2.key]: false, [PAN.key]: true });
+  });
+  it('gõ SL dàn lạnh => thêm điều khiển + mặt nạ cùng dòng cha "Phụ kiện", SL = tổng SL dàn lạnh nguồn', () => {
+    const r = syncAccessories(base('2', '1'), RULES, accDefaults(RULES), COLS, POS);
+    assert.equal(qtyOf(r.lines, 'Điều khiển dây REM1'), '3');
+    assert.equal(qtyOf(r.lines, 'Mặt nạ PAN'), '2');
+    assert.equal(r.lines.some((l) => l.description === 'Điều khiển dây REM2'), false);
+    assert.deepEqual(shape(r.lines), ['S1:Hệ thống mini', 'S2:Dàn lạnh :', 'S3:Loại Treo tường, Model:', 'I:FX20', 'I:FX25', 'S2:Phụ kiện:', 'I:Điều khiển dây REM1', 'I:Mặt nạ PAN']);
+  });
+  it('không có gì đổi => trả đúng mảng cũ (hiệu ứng tự dừng)', () => {
+    const r = syncAccessories(base('2'), RULES, accDefaults(RULES), COLS, POS);
+    const again = syncAccessories(r.lines, RULES, accDefaults(RULES), COLS, r.pos);
+    assert.equal(again.lines, r.lines);
+    const empty = base('');
+    assert.equal(syncAccessories(empty, RULES, accDefaults(RULES), COLS, POS).lines, empty);
+  });
+  it('SL dàn lạnh đổi => SL hàng đi kèm đổi theo; về 0 => bỏ hàng đi kèm và dòng cha trống', () => {
+    const r = syncAccessories(base('2'), RULES, accDefaults(RULES), COLS, POS);
+    const r2 = syncAccessories(withQty(r.lines, 'FX20', '4'), RULES, accDefaults(RULES), COLS, r.pos);
+    assert.equal(qtyOf(r2.lines, 'Điều khiển dây REM1'), '4');
+    const r3 = syncAccessories(withQty(r2.lines, 'FX20', ''), RULES, accDefaults(RULES), COLS, r2.pos);
+    assert.deepEqual(shape(r3.lines), ['S1:Hệ thống mini', 'S2:Dàn lạnh :', 'S3:Loại Treo tường, Model:', 'I:FX20']);
+  });
+  it('bấm đổi trong nhóm: chọn REM2 => REM1 tắt và bị bỏ, REM2 được thêm', () => {
+    const sel = accChoose(RULES, accDefaults(RULES), REM2.key, true);
+    assert.deepEqual(sel, { [REM1.key]: false, [REM2.key]: true, [PAN.key]: true });
+    const r = syncAccessories(base('2'), RULES, sel, COLS, POS);
+    assert.equal(r.lines.some((l) => l.description === 'Điều khiển dây REM1'), false);
+    assert.equal(qtyOf(r.lines, 'Điều khiển dây REM2'), '2');
+    assert.deepEqual(accChoose(RULES, sel, REM2.key, false), { [REM1.key]: false, [REM2.key]: false, [PAN.key]: true });
+  });
+  it('SL gõ tay được giữ; xoá trống => tự tính lại; gõ 0 => bỏ dòng và tắt quy tắc', () => {
+    const r = syncAccessories(base('2'), RULES, accDefaults(RULES), COLS, POS);
+    const typed = r.lines.map((l) => (l.description === 'Điều khiển dây REM1' ? { ...l, quantity: '5', qtyManual: true } : l));
+    const r2 = syncAccessories(typed, RULES, r.sel, COLS, r.pos);
+    assert.equal(r2.lines, typed);
+    const cleared = typed.map((l) => (l.description === 'Điều khiển dây REM1' ? { ...l, quantity: '', qtyManual: false } : l));
+    assert.equal(qtyOf(syncAccessories(cleared, RULES, r.sel, COLS, r.pos).lines, 'Điều khiển dây REM1'), '2');
+    const zero = typed.map((l) => (l.description === 'Điều khiển dây REM1' ? { ...l, quantity: '0', qtyManual: true } : l));
+    const r4 = syncAccessories(zero, RULES, r.sel, COLS, r.pos);
+    assert.equal(r4.lines.some((l) => l.description === 'Điều khiển dây REM1'), false);
+    assert.equal(r4.sel[REM1.key], false);
+  });
+  it('dòng đi kèm không gửi cờ riêng của giao diện khi lưu', () => {
+    const r = syncAccessories(base('2'), RULES, accDefaults(RULES), COLS, POS);
+    const body = toSaveBody({ ...fromVersion({ lines: [] }), lines: r.lines });
+    for (const l of body.lines) { assert.equal('acc' in l, false); assert.equal('qtyManual' in l, false); }
+  });
+  it('mở lại bản nháp: hàng đi kèm có sẵn => bật đúng quy tắc trong nhóm; SL khác số tự tính => coi là gõ tay', () => {
+    let lines = syncAccessories(base('2'), RULES, accChoose(RULES, accDefaults(RULES), REM2.key, true), COLS, POS).lines;
+    lines = withQty(lines, 'Điều khiển dây REM2', '3').map(({ acc, ...l }) => l);
+    const r = accFromLines(RULES, lines);
+    assert.equal(r.sel[REM1.key], false);
+    assert.equal(r.sel[REM2.key], true);
+    assert.equal(r.lines.find((l) => l.description === 'Điều khiển dây REM2').qtyManual, true);
+    assert.equal(syncAccessories(r.lines, RULES, r.sel, COLS, POS).lines.some((l) => l.description === 'Điều khiển dây REM1'), false);
+  });
+  it('ô chọn hiện cho người lập: chỉ quy tắc có ô chọn mà báo giá đang có model nguồn; gom theo nhóm', () => {
+    assert.deepEqual(accChoices(RULES, base('')), []);
+    const g = accChoices(RULES, base('2'));
+    assert.equal(g.length, 1);
+    assert.deepEqual(g[0].map((r) => r.target.model), ['REM1', 'REM2']);
+  });
+  it('tắt hẳn một lựa chọn => bỏ dòng dù SL đã gõ tay', () => {
+    const r = syncAccessories(base('2'), RULES, accDefaults(RULES), COLS, POS);
+    const typed = r.lines.map((l) => (l.description === 'Điều khiển dây REM1' ? { ...l, quantity: '5', qtyManual: true } : l));
+    const off = syncAccessories(typed, RULES, accChoose(RULES, r.sel, REM1.key, false), COLS, r.pos);
+    assert.equal(off.lines.some((l) => l.description === 'Điều khiển dây REM1'), false);
+  });
+  it('trang Bảng giá: mô tả quy tắc cho Quản trị xem trước khi Áp dụng (dòng tệp, kiểu chọn, họ model nguồn, chỗ đã chỉnh)', () => {
+    const all = [
+      { group: 0, optional: true, on: true, fixes: [], target: { seq: 602, model: 'REM1' }, sourceModels: ['FX20', 'FX25', 'FXS50'] },
+      { group: 0, optional: true, on: false, fixes: [{ code: 'NAMED_MODELS', detail: 'FX20' }], target: { seq: 603, model: 'REM2' }, sourceModels: ['FX20'] },
+      { group: 1, optional: false, on: true, fixes: [{ code: 'CHECKBOX_OWN_ROW', detail: 'A735 → A734' }], target: { seq: 652, model: 'PAN' }, sourceModels: ['FX20'] },
+    ];
+    assert.equal(accRuleText(all[0], all), 'Hàng 602 · REM1 · có ô chọn, mặc định bật · chọn một với REM2 · SL = tổng 3 model: FX, FXS');
+    assert.equal(accRuleText(all[1], all), 'Hàng 603 · REM2 · có ô chọn, mặc định tắt · chọn một với REM1 · SL = tổng 1 model: FX · đã chỉnh theo chữ trong ô: chỉ các model ghi trong ô (FX20)');
+    assert.equal(accRuleText(all[2], all), 'Hàng 652 · PAN · luôn kèm · SL = tổng 1 model: FX · đã chỉnh theo chữ trong ô: ô chọn của chính hàng (A735 → A734)');
   });
 });

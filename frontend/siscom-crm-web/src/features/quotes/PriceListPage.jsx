@@ -3,6 +3,7 @@ import { Badge, Button, EmptyState, Input } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { QuotesSubnav } from './QuoteSetup.jsx';
 import { fmtVnd } from './quotesModel.js';
+import { accRuleText } from './priceListModel.js';
 
 // Bảng giá (#/quotes/price-lists — CHỈ người có quote.cost; docs/PRICE_LIST_DESIGN.md mục 3). Giá nhập và hệ số là Restricted:
 // trang này là nơi DUY NHẤT hiện chúng. Tải tệp Excel => bản NHÁP (bảng giá đang dùng chưa đổi) => xem chênh lệch, dòng bị bỏ qua => Áp dụng.
@@ -12,7 +13,7 @@ const note = { font: 'var(--type-caption)', color: 'var(--text-3)' };
 const th = { padding: '6px 6px', textAlign: 'left', font: 'var(--type-caption)', color: 'var(--text-3)', fontWeight: 600, whiteSpace: 'nowrap', borderBottom: '1px solid var(--border-subtle)' };
 const td = { padding: '4px 6px', verticalAlign: 'middle', borderBottom: '1px solid var(--border-subtle)', font: 'var(--type-sm)' };
 const num = { ...td, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
-const REASON = { NO_STT: 'Có chữ, không giá, không STT', NO_PARENT: 'Có giá nhưng chưa có dòng cha phía trên', BAD_COST: 'Ô giá nhập không phải số nguyên dương' };
+const REASON = { NO_STT: 'Có chữ, không giá, không STT', NO_PARENT: 'Có giá nhưng chưa có dòng cha phía trên', BAD_COST: 'Ô giá nhập không phải số nguyên dương', BAD_FORMULA: 'Công thức cột Số lượng không đọc được — hàng đi kèm này không tự thêm' };
 const SOURCE = { ITEM: 'riêng model', NODE: 'theo dòng cha', ALL: 'chung' };
 const dt = (s) => (s ? new Date(s).toLocaleString('vi-VN') : '');
 const normFactor = (s) => String(s || '').trim().replace(',', '.');
@@ -70,6 +71,7 @@ function VersionView({ ui, list, versionId, onChanged }) {
   const items = term.length >= 2 ? d.items.filter((it) => (it.model + ' ' + it.description).toLowerCase().includes(term)).slice(0, 100) : [];
   const noFactor = d.items.filter((it) => it.priceIssue === 'NO_FACTOR').length;
   const skipped = Array.isArray(v.skipped) ? v.skipped : [];
+  const accs = Array.isArray(d.accessories) ? d.accessories : [];   // hàng đi kèm (docs/PRICE_LIST_DESIGN.md mục 2.5): xem trước khi Áp dụng
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -83,6 +85,9 @@ function VersionView({ ui, list, versionId, onChanged }) {
       </div> : null}
       {skipped.length ? <details><summary style={{ font: 'var(--type-sm)', cursor: 'pointer' }}>{skipped.length + ' dòng của tệp bị bỏ qua'}</summary>
         <div style={{ ...note, marginTop: 6, display: 'flex', flexDirection: 'column', gap: 2 }}>{skipped.map((x, i) => <div key={i}>{'Hàng ' + x.row + ' — ' + (REASON[x.reason] || x.reason) + ': ' + x.text}</div>)}</div>
+      </details> : null}
+      {accs.length ? <details><summary style={{ font: 'var(--type-sm)', cursor: 'pointer' }}>{accs.length + ' hàng đi kèm đọc từ công thức cột Số lượng' + (accs.some((a) => (a.fixes || []).length) ? ' (có chỗ đã chỉnh theo chữ trong ô)' : '')}</summary>
+        <div style={{ ...note, marginTop: 6, display: 'flex', flexDirection: 'column', gap: 2 }}>{accs.map((a) => <div key={a.target.key}>{accRuleText(a, accs)}</div>)}</div>
       </details> : null}
 
       <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

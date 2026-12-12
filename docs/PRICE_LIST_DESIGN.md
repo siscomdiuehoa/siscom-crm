@@ -55,6 +55,21 @@ Lệnh ghi của một bảng giá xếp hàng bằng `pg_advisory_xact_lock` th
 Hệ số dùng là hệ số gần model nhất: riêng model → dòng cha gần nhất → hệ số chung. Không có hệ số thì model hiện
 "chưa đặt hệ số" và không thêm vào báo giá được. Đơn giá vượt 999.999.999.999 đ cũng bị từ chối.
 
+### 2.5 Hàng đi kèm (Owner chốt 6 câu ngày 11/12/2026)
+
+- Khi đọc tệp, CRM đọc thêm công thức của cột "Số lượng" (bộ đọc F-2 có tuỳ chọn `formulas`, mặc định tắt; chỉ bảng giá bật).
+  Hàng có công thức cộng số lượng của các model khác là **hàng đi kèm** của các model đó. Ba dạng được đọc:
+  `SUM(ô…)`, `SUMIF(cột mã, "điều kiện" hoặc ô, cột số lượng)` và `IF($A$n=TRUE, …, 0)` (ô chọn).
+  Công thức không đọc được thì hàng đó vẫn là model thường và bản nháp báo "BAD_FORMULA".
+- Chỗ công thức lệch với chữ trong ô thì theo chữ (câu 5) và bản nháp ghi rõ: ô chọn ở hàng khác thì dùng ô chọn của chính hàng;
+  ô ghi đúng mã model thì chỉ các model đó; ô ghi họ model thì bỏ các họ không ghi.
+- Quy tắc lưu ở cột `price_list_version.accessories` (JSON: khoá hàng đi kèm, khoá model nguồn, có ô chọn, mặc định bật, nhóm, chỗ đã chỉnh).
+  Trang "Bảng giá" hiện danh sách này trong bản nháp để Quản trị xem trước khi Áp dụng.
+- Người lập báo giá (`GET /price-lists/accessories?templateId=`) chỉ nhận khoá, mã model, mô tả, giá bán, VAT — không có giá nhập, hệ số.
+- Trong trang báo giá: SL hàng đi kèm = tổng SL các model nguồn đang có, tự cập nhật; SL gõ tay được giữ, xoá trống thì tự tính lại,
+  gõ 0 thì bỏ dòng. Tổng nguồn về 0 thì dòng tự bỏ. Quy tắc có ô chọn theo mặc định của tệp; các lựa chọn cùng nguồn
+  (BRC1E63 / BRC2E61) là một nhóm "chọn một". Xoá dòng đi kèm là tắt nó. Hàng đi kèm nằm cùng chỗ với dòng cha của nó như trong tệp.
+
 ## 3. Trang "Bảng giá" (`#/quotes/price-lists`, chỉ `quote.cost`)
 
 - Tải tệp Excel → bản nháp: số model, số dòng cha, hàng bị bỏ qua, chênh lệch so với bản đang dùng (model mới / bị bỏ / đổi giá nhập).

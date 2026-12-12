@@ -132,3 +132,98 @@ export function plNumbers(lines) {
     return String(t);
   });
 }
+
+// ───── Hàng đi kèm (docs/PRICE_LIST_DESIGN.md mục 2.5; Owner chốt 6 câu 11/12/2026) ─────
+// rules: GET /price-lists/accessories => [{ group, optional, on, sources: [khoá model], target: model như kết quả tìm }].
+// sel: { khoá hàng đi kèm: bật/tắt }. Quy tắc cùng `group` là các lựa chọn thay nhau (chọn một, hoặc không chọn).
+// Dòng đi kèm: SL = tổng SL các dòng model nguồn; cờ acc / qtyManual chỉ ở giao diện (toSaveBody không gửi).
+const qtyNum = (q) => {
+  let t = String(q == null ? '' : q).replace(/\s+/g, '');
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  const n = Number(t);
+  return t && Number.isFinite(n) && n > 0 ? n : 0;
+};
+const qtyText = (n) => String(Math.round(n * 1000) / 1000).replace('.', ',');
+const plItemAt = (lines, key) => lines.findIndex((l) => l.kind === 'ITEM' && l.priceKey === key);
+
+export function accDefaults(rules) {
+  const sel = {};
+  for (const r of rules || []) sel[r.target.key] = !r.optional || !!r.on;
+  return sel;
+}
+// Bật một lựa chọn => tắt các lựa chọn khác cùng nhóm; tắt => chỉ tắt nó.
+export function accChoose(rules, sel, key, on) {
+  const me = (rules || []).find((r) => r.target.key === key);
+  const out = { ...sel, [key]: !!on };
+  if (me && on) for (const r of rules) if (r.group === me.group && r.target.key !== key) out[r.target.key] = false;
+  return out;
+}
+const sumOf = (lines, keys) => { const set = new Set(keys); let n = 0; for (const l of lines) if (l.kind === 'ITEM' && l.priceKey && set.has(l.priceKey)) n += qtyNum(l.quantity); return n; };
+
+// Đưa bảng về đúng quy tắc: thêm / sửa SL / bỏ dòng đi kèm. Không có gì đổi => trả đúng mảng `lines` cũ.
+// SL gõ tay (qtyManual) được giữ; gõ 0 => bỏ dòng và tắt quy tắc; người lập tắt hẳn quy tắc => bỏ dòng dù SL gõ tay. Quy tắc tắt hoặc tổng nguồn = 0 => bỏ dòng đi kèm (dòng người lập tự thêm
+// bằng ô "Thêm model" mà quy tắc vẫn bật thì giữ).
+export function syncAccessories(lines, rules, sel, cols, pos) {
+  let out = lines || []; let s = sel || {}; const p = { ...(pos || {}) };
+  for (const r of rules || []) {
+    const key = r.target.key; const at = plItemAt(out, key); const want = !!s[key];
+    if (at >= 0 && out[at].qtyManual && want) {
+      if (String(out[at].quantity || '').trim() !== '' && qtyNum(out[at].quantity) === 0) { out = removeLineAt(out, at); s = { ...s, [key]: false }; }
+      continue;
+    }
+    const n = want ? sumOf(out, r.sources) : 0;
+    if (n > 0) {
+      const text = qtyText(n);
+      if (at >= 0) { if (out[at].quantity !== text) out = out.map((l, j) => (j === at ? { ...l, quantity: text } : l)); continue; }
+      const ins = insertModel(out, r.target, cols, p);
+      out = ins.lines.map((l, j) => (j === ins.index ? { ...l, quantity: text, acc: true } : l));
+      for (const x of r.target.path || []) p[x.key] = x.seq;
+      p[key] = r.target.seq;
+    } else if (at >= 0 && (out[at].acc || !want)) out = removeLineAt(out, at);
+  }
+  return { lines: out, sel: s, pos: p };
+}
+
+// Mở lại bản nháp đã có hàng đi kèm: dòng có sẵn => bật quy tắc đó (tắt các lựa chọn khác cùng nhóm); nguồn có SL mà không có dòng => coi như
+// người lập đã tắt. SL khác số tự tính => coi là gõ tay (giữ).
+export function accFromLines(rules, lines) {
+  let sel = accDefaults(rules); const cur = lines || [];
+  for (const r of rules || []) {
+    if (plItemAt(cur, r.target.key) >= 0) sel = accChoose(rules, sel, r.target.key, true);
+  }
+  for (const r of rules || []) {
+    const key = r.target.key;
+    if (plItemAt(cur, key) < 0 && sumOf(cur, r.sources) > 0 && !(rules.some((o) => o.group === r.group && o.target.key !== key && plItemAt(cur, o.target.key) >= 0))) sel = { ...sel, [key]: false };
+  }
+  const out = cur.map((l) => {
+    const r = l.kind === 'ITEM' && l.priceKey ? (rules || []).find((x) => x.target.key === l.priceKey) : null;
+    if (!r) return l;
+    return qtyText(sumOf(cur, r.sources)) === String(l.quantity || '').trim() ? { ...l, acc: true } : { ...l, qtyManual: true };
+  });
+  return { sel, lines: out };
+}
+
+// Ô chọn hiện dưới "Thêm model": quy tắc CÓ ô chọn trong tệp mà báo giá đang có model nguồn (hoặc đã có dòng đi kèm), gom theo nhóm (thứ tự tệp).
+// Quy tắc không ô chọn (luôn kèm) không cần ô chọn — dòng tự hiện / tự bỏ theo SL nguồn.
+export function accChoices(rules, lines) {
+  const cur = lines || []; const groups = new Map();
+  for (const r of rules || []) {
+    if (!r.optional) continue;
+    if (!groups.has(r.group)) groups.set(r.group, []);
+    groups.get(r.group).push(r);
+  }
+  return Array.from(groups.values()).filter((g) => g.some((r) => sumOf(cur, r.sources) > 0 || plItemAt(cur, r.target.key) >= 0));
+}
+
+// Trang Bảng giá (Quản trị): một dòng mô tả quy tắc của bản nháp / bản đang dùng (GET /price-lists/:code/versions/:id => accessories).
+// Họ model = phần chữ đầu của mã (FXSQ80PAVE9 => FXSQ) để danh sách vài trăm model vẫn đọc được.
+const FIX_TEXT = { CHECKBOX_OWN_ROW: 'ô chọn của chính hàng', NAMED_MODELS: 'chỉ các model ghi trong ô', NAMED_FAMILIES: 'bỏ họ model không ghi trong ô' };
+export function accRuleText(a, all) {
+  const fam = Array.from(new Set((a.sourceModels || []).map((m) => (/^[A-Za-z]+/.exec(m) || [m])[0].toUpperCase())));
+  const mates = (all || []).filter((b) => b !== a && b.optional && b.group === a.group).map((b) => b.target.model);
+  const parts = ['Hàng ' + a.target.seq, a.target.model, a.optional ? 'có ô chọn, mặc định ' + (a.on ? 'bật' : 'tắt') : 'luôn kèm'];
+  if (mates.length) parts.push('chọn một với ' + mates.join(', '));
+  parts.push('SL = tổng ' + (a.sourceModels || []).length + ' model: ' + fam.join(', '));
+  if ((a.fixes || []).length) parts.push('đã chỉnh theo chữ trong ô: ' + a.fixes.map((f) => (FIX_TEXT[f.code] || f.code) + ' (' + f.detail + ')').join('; '));
+  return parts.join(' · ');
+}

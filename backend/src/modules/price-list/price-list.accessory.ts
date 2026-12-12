@@ -1,6 +1,6 @@
 import type { Cell, Row } from '../file-reader';
 
-// Hàng đi kèm (Owner 11/12/2026, docs/PRICE_LIST_DESIGN.md mục 2.3): trong tệp giá, SL của hàng đi kèm (điều khiển, mặt nạ, bộ nối,
+// Hàng đi kèm (Owner 11/12/2026, docs/PRICE_LIST_DESIGN.md mục 2.5): trong tệp giá, SL của hàng đi kèm (điều khiển, mặt nạ, bộ nối,
 // phin lọc…) là CÔNG THỨC ở cột "Số lượng" tính từ SL các model khác. Ở đây đọc công thức đó thành quy tắc: hàng nào đi kèm, theo những
 // model nào, có ô chọn bật / tắt không. Chỉ đọc vài dạng cố định; dạng khác => không thành quy tắc (liệt kê để Quản trị xem).
 //   SUM(ref, ref, ...)                  ref = ô hoặc vùng của cột Số lượng ($ tuỳ ý)

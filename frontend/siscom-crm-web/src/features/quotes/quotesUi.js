@@ -89,6 +89,7 @@ export function createQuotesController(repo, describe, hooks = {}) {
     },
     priceTemplates() { return ctl.pl('GET', '/price-lists/templates'); },
     priceSearch(templateId, q) { return ctl.pl('GET', '/price-lists/search' + qs({ templateId, q })); },
+    priceAccessories(templateId) { return ctl.pl('GET', '/price-lists/accessories' + qs({ templateId })); },
     pricePositions(templateId, keys) { return ctl.pl('POST', '/price-lists/positions', { templateId, keys }); },
     priceLists() { return ctl.pl('GET', '/price-lists'); },
     priceVersion(code, id) { return ctl.pl('GET', '/price-lists/' + enc(code) + '/versions/' + enc(id)); },
