@@ -2,6 +2,7 @@
 // Tiền và số lượng luôn là CHUỖI (API trả chuỗi vì tổng có thể vượt số nguyên an toàn của JavaScript); mọi phép tính dùng BigInt, không Number.
 // Tạm tính ở đây CHỈ để người soạn thấy ngay; số chính thức luôn là số máy chủ trả về sau khi lưu (máy chủ bỏ qua mọi tổng của trình duyệt).
 
+import { plNumbers } from './priceListModel.js';
 import { SALE_KEYS, normParam, pricingOf, validatePricing, regroupable, oneCharEdit } from './quotePricing.js';
 
 const QTY_RE = /^([0-9]{1,6})(?:\.([0-9]{1,3}))?$/;
@@ -95,7 +96,7 @@ export function validateDraft(f) {
     if (!String(l.description || '').trim()) e[k + 'description'] = 'Nhập nội dung dòng.';
     if (l.kind !== 'ITEM') return;
     if (qtyOf(l.quantity) === null) e[k + 'quantity'] = 'Số lượng > 0, tối đa 3 chữ số thập phân.';
-    if (vndOf(l.unitPriceVnd) === null) e[k + 'unitPriceVnd'] = 'Đơn giá là số nguyên đồng, tối đa 12 chữ số.';
+    if (!l.priceKey && vndOf(l.unitPriceVnd) === null) e[k + 'unitPriceVnd'] = 'Đơn giá là số nguyên đồng, tối đa 12 chữ số.';   // dòng bảng giá: máy chủ tính
     if (String(l.costPriceVnd || '').trim() !== '' && vndOf(l.costPriceVnd) === null) e[k + 'costPriceVnd'] = 'Giá vốn là số nguyên đồng, tối đa 12 chữ số.';
     if (f.vatMode === 'LINE' && l.vatPercent !== 8 && l.vatPercent !== 10) e[k + 'vatPercent'] = 'Chọn VAT của dòng.';
   });
@@ -114,10 +115,12 @@ export function toSaveBody(f, version) {
   if (f.quoterName !== undefined) b.quoterName = String(f.quoterName).trim();
   for (const k of ['intro', 'terms', 'paymentInfo']) if (f[k] !== undefined) b[k] = String(f[k] == null ? '' : f[k]);
   b.lines = (f.lines || []).map((l) => {
-    if (l.kind !== 'ITEM') return { kind: 'SECTION', description: String(l.description || '').trim(), ...(txt(l.note) ? { note: txt(l.note) } : {}) };
-    const o = { kind: 'ITEM', description: String(l.description || '').trim(), unit: String(l.unit || '').trim(), quantity: normQty(l.quantity), unitPriceVnd: normVnd(l.unitPriceVnd) };
+    // Bảng giá: dòng tiêu đề / model lấy từ bảng giá mang priceKey (+ cấp tiêu đề); dòng model KHÔNG gửi đơn giá / giá vốn — máy chủ tính khi lưu.
+    const pl = l.priceKey ? { priceKey: l.priceKey } : {};
+    if (l.kind !== 'ITEM') return { kind: 'SECTION', description: String(l.description || '').trim(), ...(txt(l.note) ? { note: txt(l.note) } : {}), ...pl, ...(l.sectionLevel ? { sectionLevel: l.sectionLevel } : {}) };
+    const o = { kind: 'ITEM', description: String(l.description || '').trim(), unit: String(l.unit || '').trim(), quantity: normQty(l.quantity), ...(l.priceKey ? pl : { unitPriceVnd: normVnd(l.unitPriceVnd) }) };
     if (f.vatMode === 'LINE') o.vatPercent = l.vatPercent;
-    if (f.costVisible) o.costPriceVnd = String(l.costPriceVnd || '').trim() === '' ? null : normVnd(l.costPriceVnd);
+    if (f.costVisible && !l.priceKey) o.costPriceVnd = String(l.costPriceVnd || '').trim() === '' ? null : normVnd(l.costPriceVnd);
     if (txt(l.note)) o.note = txt(l.note);
     const extra = Object.fromEntries(Object.entries(l.extra || {}).filter(([, v]) => String(v == null ? '' : v).trim() !== '').map(([k, v]) => [k, String(v).trim()]));
     if (Object.keys(extra).length) o.extra = extra;
@@ -148,6 +151,7 @@ export function fromVersion(v) {
       kind: l.kind, description: l.description || '', unit: l.unit || '', note: l.note || '', extra: { ...(l.extra || {}) },
       quantity: l.quantity == null ? '' : fmtQty(l.quantity).replace(/\./g, ''), unitPriceVnd: l.unitPriceVnd == null ? '' : liveVnd(l.unitPriceVnd),
       vatPercent: l.vatPercent == null ? null : l.vatPercent, costPriceVnd: l.costPriceVnd == null ? '' : liveVnd(l.costPriceVnd),
+      priceKey: l.priceKey || null, sectionLevel: l.sectionLevel || null,
     })),
   };
 }
@@ -222,7 +226,9 @@ export function printLayout(v, quoteCode = '') {
   if (nonZero(v.base8Vnd)) vatRows.push({ percent: 8, value: v.vat8Vnd });
   if (nonZero(v.base10Vnd)) vatRows.push({ percent: 10, value: v.vat10Vnd });
   let n = 0;
-  const rows = (v.lines || []).map((line) => ({ line, no: line.kind === 'ITEM' ? ++n : null }));
+  // Bảng giá: báo giá có dòng tiêu đề lấy từ bảng giá => đánh số kiểu Excel ("-" / I. / 1 / model không số); loại khác giữ cách cũ.
+  const pl = plNumbers(v.lines || []);
+  const rows = (v.lines || []).map((line, i) => ({ line, no: pl ? (pl[i] || null) : line.kind === 'ITEM' ? ++n : null }));
   return {
     columns, landscape: columns.length > 3, vatColumn: v.vatMode === 'LINE' && vatRows.length === 2, vatRows, draft: v.status === 'DRAFT', rows,
     codeLabel: (v.codeSnapshot || quoteCode) + (v.versionNo > 1 ? ' (v' + v.versionNo + ')' : ''),
@@ -230,7 +236,7 @@ export function printLayout(v, quoteCode = '') {
 }
 
 // ───── Q8b: "Loại báo giá" (#/quotes/templates) và "Mặc định của tôi" (#/quotes/my-defaults) — mục 4.1, 9, 10, 23 ─────
-export const QUOTE_SUBPAGES = ['templates', 'my-defaults'];
+export const QUOTE_SUBPAGES = ['templates', 'my-defaults', 'price-lists'];
 export const MAX_TEMPLATE_COLUMNS = 10;
 export const TEMPLATE_VAT_MODES = [{ value: 'QUOTE', label: 'Một mức cho cả báo giá' }, { value: 'LINE', label: 'Theo từng dòng' }];
 export const TEMPLATE_VAT_RATES = [{ value: 10, label: '10 %' }, { value: 8, label: '8 %' }];
@@ -239,6 +245,7 @@ export function quotesSubnav(can) {
   const tabs = [{ id: 'list', label: 'Danh sách', path: '/quotes' }];
   if (can('quote.template')) tabs.push({ id: 'templates', label: 'Loại báo giá', path: '/quotes/templates' });
   if (can('quote.create')) tabs.push({ id: 'my-defaults', label: 'Mặc định của tôi', path: '/quotes/my-defaults' });
+  if (can('quote.cost')) tabs.push({ id: 'price-lists', label: 'Bảng giá', path: '/quotes/price-lists' });   // Bảng giá: giá nhập chỉ quote.cost
   return tabs.length > 1 ? tabs : [];
 }
 // Biểu mẫu sửa loại báo giá (t = loại máy chủ trả; null = loại mới). Số ngày giữ dạng chữ trong ô nhập.

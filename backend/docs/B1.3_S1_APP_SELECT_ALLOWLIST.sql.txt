@@ -29,7 +29,10 @@ INSERT INTO b3_al_allow (t) VALUES
  ('quote'), ('quote_line'), ('quote_template'), ('quote_user_default'), ('quote_user_template_default'), ('quote_version'), ('role'), ('role_permission'),
  -- AI R1-2 (20261209000000_ai_foundation; docs/SISCOM_AI_R1_DB_PLAN.md muc 5.4): 9 bang Agent - app doc + ghi theo V5 muc 2f. Khong chua mat khau / token /
  --   khoa nha cung cap (khoa API chi o bien moi truong). Dong co the chua ton tai (DB truoc R1-2 / da rollback): muc kiem duoi bo qua bang chua co.
- ('ai_agent'), ('ai_agent_version'), ('ai_approval'), ('ai_budget'), ('ai_conversation'), ('ai_message'), ('ai_model'), ('ai_run'), ('ai_tool_call');
+ ('ai_agent'), ('ai_agent_version'), ('ai_approval'), ('ai_budget'), ('ai_conversation'), ('ai_message'), ('ai_model'), ('ai_run'), ('ai_tool_call'),
+ -- Bang gia (20261211000000_price_list; docs/PRICE_LIST_DESIGN.md muc 2.3): 6 bang nghiep vu - app doc + ghi theo V5 muc 2g. Gia nhap / he so la
+ --   Restricted (QD-11) nhung app CAN doc de tinh don gia o may chu; che o tang ung dung (chi quote.cost). Khong chua mat khau / token / khoa.
+ ('price_factor'), ('price_factor_log'), ('price_item'), ('price_list'), ('price_list_version'), ('price_node');
 
 -- AL1: moi quan he (bang/view/matview/foreign/partition) trong public ma app SELECT duoc (ke ca theo cot) PHAI nam trong danh sach
 INSERT INTO b3_al_res SELECT count(*) = 0,

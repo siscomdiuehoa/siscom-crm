@@ -4,7 +4,7 @@ import { Actor, ACTOR_PROVIDER, ActorProvider, RequestCtx } from '../../common/a
 import { PrismaService } from '../../prisma/prisma.service';
 import { fullReadWhere, OppRef, ScopeOf } from '../opportunities/opportunities.access';
 import { loadCompanySeal } from './quotes.seal';
-import { allowsQuoteWrite, assertQuoteReadCode, mayHaveDefaults, mayManageTemplates, mayUseTemplates, quoteReadWhere, readsQuotesOf, seesCost } from './quotes.access';
+import { allowsQuoteWrite, assertQuoteReadCode, hasPriceListLines, mayHaveDefaults, mayManageTemplates, mayUseTemplates, quoteReadWhere, readsQuotesOf, seesVersionCost } from './quotes.access';
 import { quoteErrors } from './quotes.errors';
 import {
   oppRefOf, QUOTE_DETAIL_SELECT, QUOTE_LIST_SELECT, QuoteDetailRow, QuoteListRow, TEMPLATE_DEFAULT_SELECT, TEMPLATE_SELECT, TemplateDefaultRow, TemplateRow, toQuoteDetail, toQuoteListItem,
@@ -17,6 +17,8 @@ type Tx = Prisma.TransactionClient;
 const MAX_OFFSET_WINDOW = 100000;
 // Bố cục in hiện hành (mục 4.3): phiên bản mới ghi mã này; bố cục cũ không bao giờ bị sửa.
 export const CURRENT_PRINT_TEMPLATE = 'siscom-v1';
+// Bảng giá (docs/PRICE_LIST_DESIGN.md mục 6): loại báo giá có bảng giá => phiên bản in bằng bố cục `siscom-pl1` (số thứ tự kiểu Excel cho dòng tiêu đề).
+export const PRICE_LIST_PRINT_TEMPLATE = 'siscom-pl1';
 const cut = (s: string | null | undefined, max: number): string | null => { const t = (s ?? '').trim(); return t === '' ? null : t.slice(0, max); };
 const addDays = (ymd: string, days: number): string => new Date(new Date(ymd + 'T00:00:00.000Z').getTime() + days * 86_400_000).toISOString().slice(0, 10);
 
@@ -132,7 +134,7 @@ export class QuotesService {
     const ref = oppRefOf(row.opportunity);
     const today = await todayVn(tx);
     return {
-      ...toQuoteDetail(row, today, (v) => seesCost(actor, scopeOf, v.createdById)),
+      ...toQuoteDetail(row, today, (v) => seesVersionCost(actor, scopeOf, v.createdById, hasPriceListLines(v.lines))),
       can: {
         update: allowsQuoteWrite(actor, scopeOf, 'quote.update', ref), send: allowsQuoteWrite(actor, scopeOf, 'quote.send', ref), decide: allowsQuoteWrite(actor, scopeOf, 'quote.decide', ref),
         delete: allowsQuoteWrite(actor, scopeOf, 'quote.delete', ref), export: allowsQuoteWrite(actor, scopeOf, 'quote.export', ref),

@@ -77,6 +77,15 @@ export class QuoteLineDto {
   // Giá vốn một đơn vị [QB23]: không gửi / null = chưa nhập.
   @SkipIfNil() @IsString({ message: 'costPriceVnd phải là chuỗi chữ số' })
   costPriceVnd?: string | null;
+
+  // Bảng giá (docs/PRICE_LIST_DESIGN.md mục 5): khoá model (dòng hàng) hoặc khoá dòng cha (dòng tiêu đề) trong bảng giá; mẫu kiểm ở service.
+  // Dòng hàng có priceKey: máy chủ tự tính đơn giá + giá vốn, đơn giá / giá vốn gửi lên bị bỏ qua.
+  @SkipIfNil() @IsString({ message: 'priceKey phải là chuỗi' })
+  priceKey?: string | null;
+
+  // Cấp dòng tiêu đề lấy từ bảng giá: 1 hệ thống, 2 nhóm, 3 loại (dùng để đánh số khi in). Chỉ dòng SECTION; kiểm ở service.
+  @SkipIfNil() @IsInt({ message: 'sectionLevel phải là số nguyên' })
+  sectionLevel?: number | null;
 }
 
 // Nội dung một bản nháp (mọi trường của PUT /quotes/:id/versions/:no TRỪ version). BIZ-02: POST /quotes/quick dùng lại đúng lớp này cho `content`.

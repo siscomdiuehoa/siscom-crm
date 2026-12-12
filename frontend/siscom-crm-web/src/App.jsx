@@ -24,6 +24,7 @@ import { QuoteNewRoute } from './features/quotes/QuoteNewPage.jsx';
 import { activeLeaveGuard, clearLeaveGuard, createHashNavigator } from './app/leaveGuard.js';
 import { QuotePrintRoute } from './features/quotes/QuotePrint.jsx';
 import { MyQuoteDefaultsRoute, QuoteTemplatesRoute } from './features/quotes/QuoteSetup.jsx';
+import { PriceListsRoute } from './features/quotes/PriceListPage.jsx';
 import { parseQuotesRoute, quotesNav } from './features/quotes/quotesModel.js';
 import { canManageAccounts, accountsNav } from './features/accounts/accountsModel.js';
 import ApiModeUnsupported, { API_UNSUPPORTED_NOTE } from './features/apiMode/ApiModeUnsupported.jsx';
@@ -223,6 +224,8 @@ function SiscomCrmApp({ session = null, customerApi = undefined } = {}) {
     // Q8b: trang con — "Loại báo giá" cần quote.template; "Mặc định của tôi" cần quote.create. Không có quyền => "không có quyền", không gọi máy chủ.
     if (route.sub === 'templates') body = <QuoteTemplatesRoute ui={ui} allowed={!!(CUSTOMER_API.quotes && API_CAN('quote.template'))} />;
     else if (route.sub === 'my-defaults') body = <MyQuoteDefaultsRoute ui={ui} allowed={!!(CUSTOMER_API.quotes && API_CAN('quote.create'))} />;
+    // Bảng giá: giá nhập + hệ số — chỉ quote.cost.
+    else if (route.sub === 'price-lists') body = <PriceListsRoute ui={ui} allowed={!!(CUSTOMER_API.quotes && API_CAN('quote.cost'))} />;
     else if (route.create) body = <QuoteNewRoute ui={ui} allowed={allowed} />;
     else body = !route.id ? <QuotesListRoute ui={ui} allowed={allowed} /> : route.print ? <QuotePrintRoute ui={ui} id={route.id} no={route.print} allowed={allowed} /> : <QuoteRoute ui={ui} id={route.id} allowed={allowed} />;
   }

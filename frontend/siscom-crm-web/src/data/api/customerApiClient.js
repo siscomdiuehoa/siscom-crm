@@ -144,6 +144,12 @@ export function createCustomerApi(config, fetchImpl, options) {
       if (!/^\/quote-file\/(status|read|preview|suggest)$/.test(p)) throw new Error('Đường dẫn API đọc tệp không hợp lệ.');
       return await call(method, p, body, opts && opts.form ? { form: true } : undefined);
     },
+    // Bảng giá (docs/PRICE_LIST_DESIGN.md): MỘT cổng cho /price-lists…; tải tệp Excel dùng FormData.
+    async priceListRequest(method, path, body, opts) {
+      const p = String(path);
+      if (!/^\/price-lists(\/|\?|$)/.test(p) || /\.\.|\/\//.test(p)) throw new Error('Đường dẫn API bảng giá không hợp lệ.');
+      return await call(method, p, body, opts && opts.form ? { form: true } : undefined);
+    },
     qs,
   };
 }

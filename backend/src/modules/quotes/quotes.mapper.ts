@@ -25,6 +25,7 @@ export const VERSION_SUMMARY_SELECT = {
 
 const LINE_SELECT = {
   lineNo: true, kind: true, description: true, unit: true, note: true, extra: true, quantity: true, unitPriceVnd: true, vatPercent: true, amountVnd: true, costPriceVnd: true,
+  priceKey: true, sectionLevel: true,
 } as const;
 
 export const VERSION_DETAIL_SELECT = {
@@ -55,6 +56,7 @@ interface DecimalLike { toString(): string }
 export interface LineRow {
   lineNo: number; kind: string; description: string; unit: string; note: string | null; extra: unknown; quantity: DecimalLike | null;
   unitPriceVnd: bigint | null; vatPercent: number | null; amountVnd: bigint | null; costPriceVnd: bigint | null;
+  priceKey?: string | null; sectionLevel?: number | null;
 }
 export interface VersionDetailRow {
   id: string; versionNo: number; status: string; codeSnapshot: string; itemName: string; printTemplate: string; templateName: string; title: string; columns: unknown; pricing: unknown; vatMode: string;
@@ -119,6 +121,8 @@ function lineBase(l: LineRow) {
   return {
     lineNo: l.lineNo, kind: l.kind, description: l.description, unit: l.unit, note: l.note, extra: l.extra,
     quantity: l.quantity === null ? null : l.quantity.toString(), unitPriceVnd: money(l.unitPriceVnd), vatPercent: l.vatPercent, amountVnd: money(l.amountVnd),
+    // Bảng giá: khoá model / dòng cha trong bảng giá (null = dòng nhập tay) + cấp dòng tiêu đề (1 hệ thống, 2 nhóm, 3 loại).
+    priceKey: l.priceKey ?? null, sectionLevel: l.sectionLevel ?? null,
   };
 }
 // Dạng KHÔNG có giá vốn — không có khoá costPriceVnd.

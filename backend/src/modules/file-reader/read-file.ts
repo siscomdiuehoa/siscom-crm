@@ -8,14 +8,16 @@ import type { ExtractBody } from './xlsx/xlsx-reader';
 
 // Điểm vào của bộ đọc: thuần mã, không gọi mạng, không đụng cơ sở dữ liệu (Phần A mục 4, phần A).
 // Trong sản phẩm, hàm này chỉ chạy bên trong tiến trình con (mục C.2.1). Không gọi thẳng từ mã phục vụ yêu cầu.
-export async function readFileBuffer(buf: Buffer): Promise<ExtractBody> {
+// opts.formulas: trả kèm nội dung công thức của ô Excel (mặc định tắt; đường đọc tệp của khách không bật).
+export interface ReadOptions { formulas?: boolean }
+export async function readFileBuffer(buf: Buffer, opts: ReadOptions = {}): Promise<ExtractBody> {
   if (buf.length === 0) throw new ReadError('FILE_EMPTY');
   if (buf.length > LIMITS.maxFileBytes) throw new ReadError('FILE_TOO_LARGE');
   switch (detectContainer(buf)) {
     case 'zip': {
       const zip = await openSafeZip(buf);
       try {
-        if (zip.has('xl/workbook.xml')) return await readXlsx(zip);
+        if (zip.has('xl/workbook.xml')) return await readXlsx(zip, { formulas: opts.formulas === true });
         if (zip.has('word/document.xml')) return await readDocx(zip);
         throw new ReadError('UNSUPPORTED_TYPE');
       } finally {

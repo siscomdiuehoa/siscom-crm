@@ -115,6 +115,17 @@ INSERT INTO s1_result SELECT 'B1ai app tren 9 bang ai_* dung ma tran muc 5.4 (SE
          AND NOT has_any_column_privilege('siscom_auth', 'public.' || m.t, 'UPDATE') END), false)
   FROM (VALUES ('ai_model', true), ('ai_agent', true), ('ai_budget', true), ('ai_agent_version', false), ('ai_message', false), ('ai_tool_call', false),
                ('ai_conversation', true), ('ai_run', true), ('ai_approval', true)) AS m(t, upd);
+-- Bang gia (V5 muc 2g; docs/PRICE_LIST_DESIGN.md muc 2.3): 6 bang price_* co the chua ton tai => bang chua co bo qua (CASE). SELECT moi bang; INSERT 5 bang
+--   (tru price_list); UPDATE chi price_list_version + price_factor; KHONG DELETE / TRUNCATE; siscom_auth KHONG quyen nao.
+INSERT INTO s1_result SELECT 'B1pl app tren 6 bang price_* dung ma tran muc 2g (price_list chi doc; INSERT 5 bang; UPDATE chi price_list_version, price_factor; KHONG DELETE/TRUNCATE; siscom_auth khong quyen) - V5 muc 2g',
+  coalesce(bool_and(CASE WHEN to_regclass('public.' || m.t) IS NULL THEN true
+    ELSE has_table_privilege('siscom_app', 'public.' || m.t, 'SELECT') AND has_any_column_privilege('siscom_app', 'public.' || m.t, 'INSERT') = m.ins
+         AND has_any_column_privilege('siscom_app', 'public.' || m.t, 'UPDATE') = m.upd
+         AND NOT has_table_privilege('siscom_app', 'public.' || m.t, 'DELETE') AND NOT has_table_privilege('siscom_app', 'public.' || m.t, 'TRUNCATE')
+         AND NOT has_any_column_privilege('siscom_auth', 'public.' || m.t, 'SELECT') AND NOT has_any_column_privilege('siscom_auth', 'public.' || m.t, 'INSERT')
+         AND NOT has_any_column_privilege('siscom_auth', 'public.' || m.t, 'UPDATE') END), false)
+  FROM (VALUES ('price_list', false, false), ('price_list_version', true, true), ('price_node', true, false), ('price_item', true, false),
+               ('price_factor', true, true), ('price_factor_log', true, false)) AS m(t, ins, upd);
 INSERT INTO s1_result SELECT 'B1e app KHONG co quyen nao (ke ca SELECT theo cot) tren auth_session va employee_credential (P3c, S3)',
   bool_and(NOT has_any_column_privilege('siscom_app', 'public.' || t, 'SELECT') AND NOT has_any_column_privilege('siscom_app', 'public.' || t, 'INSERT')
        AND NOT has_any_column_privilege('siscom_app', 'public.' || t, 'UPDATE') AND NOT has_table_privilege('siscom_app', 'public.' || t, 'DELETE'))
