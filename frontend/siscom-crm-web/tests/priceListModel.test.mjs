@@ -3,7 +3,7 @@
 // đánh số tờ in kiểu Excel ("-" / I. / 1 / model không số). Mọi số liệu là giả.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { insertModel, removeLineAt, plNumbers, roman, plExtra, needsPositions, pickTyped, replaceTyped, accDefaults, accChoose, syncAccessories, accFromLines, accChoices, accRuleText } from '../src/features/quotes/priceListModel.js';
+import { insertModel, removeLineAt, plNumbers, roman, plExtra, needsPositions, pickTyped, replaceTyped, accDefaults, accChoose, syncAccessories, accFromLines, accChoices, accRuleText, outdoorSystems, pickVariant, variantCandidates, swapLine, lineModel } from '../src/features/quotes/priceListModel.js';
 import { toSaveBody, fromVersion, validateDraft } from '../src/features/quotes/quotesModel.js';
 
 const K = (c) => c.repeat(64);
@@ -225,7 +225,7 @@ describe('Bảng giá — hàng đi kèm', () => {
   it('dòng đi kèm không gửi cờ riêng của giao diện khi lưu', () => {
     const r = syncAccessories(base('2'), RULES, accDefaults(RULES), COLS, POS);
     const body = toSaveBody({ ...fromVersion({ lines: [] }), lines: r.lines });
-    for (const l of body.lines) { assert.equal('acc' in l, false); assert.equal('qtyManual' in l, false); }
+    for (const l of body.lines) { assert.equal('acc' in l, false); assert.equal('qtyManual' in l, false); assert.equal('model' in l, false); }
   });
   it('mở lại bản nháp: hàng đi kèm có sẵn => bật đúng quy tắc trong nhóm; SL khác số tự tính => coi là gõ tay', () => {
     let lines = syncAccessories(base('2'), RULES, accChoose(RULES, accDefaults(RULES), REM2.key, true), COLS, POS).lines;
@@ -257,5 +257,59 @@ describe('Bảng giá — hàng đi kèm', () => {
     assert.equal(accRuleText(all[0], all), 'Hàng 602 · REM1 · có ô chọn, mặc định bật · chọn một với REM2 · SL = tổng 3 model: FX, FXS');
     assert.equal(accRuleText(all[1], all), 'Hàng 603 · REM2 · có ô chọn, mặc định tắt · chọn một với REM1 · SL = tổng 1 model: FX · đã chỉnh theo chữ trong ô: chỉ các model ghi trong ô (FX20)');
     assert.equal(accRuleText(all[2], all), 'Hàng 652 · PAN · luôn kèm · SL = tổng 1 model: FX · đã chỉnh theo chữ trong ô: ô chọn của chính hàng (A735 → A734)');
+  });
+});
+
+// Dàn lạnh trùng mã ở 2 hệ (Owner 12/12/2026): bản của hệ "mini VRV-S" chỉ dùng khi báo giá có dàn nóng VRV-S; chưa có dàn nóng => bản hệ VRV
+// (hệ sau trong tệp). Dàn nóng luôn ở trên dàn lạnh của cùng hệ — theo thứ tự tệp. Số liệu giả.
+const SYS2 = { key: K('6'), level: 1, label: 'Hệ thống VRV', seq: 204 };
+const OUT2 = { key: K('7'), level: 2, label: 'Dàn nóng VRV 6A, Model:', seq: 206 };
+const IN2 = { key: K('8'), level: 2, label: 'Dàn lạnh hệ VRV:', seq: 411 };
+const WALL2 = { key: K('0'), level: 3, label: 'Loại Treo tường, Model:', seq: 412 };
+const RXV = { key: K('h'), seq: 207, model: 'RXV8', description: 'RXV8', unit: 'Bộ', unitPriceVnd: '2000000', path: [SYS2, OUT2] };
+const FX20V = { key: K('g'), seq: 413, model: 'FX20', description: 'FX20', unit: 'Bộ', unitPriceVnd: '400000', path: [SYS2, IN2, WALL2] };
+const P2 = Object.fromEntries([SYS, OUT, IN, WALL, FX20, RX5, SYS2, OUT2, IN2, WALL2, RXV, FX20V].map((x) => [x.key, x.seq]));
+const add = (lines, it, q = '1') => { const r = insertModel(lines, it, COLS, P2); return r.lines.map((l, j) => (j === r.index ? { ...l, quantity: q } : l)); };
+
+describe('Bảng giá — dàn lạnh trùng mã ở hệ VRV-S và hệ VRV', () => {
+  it('outdoorSystems: hệ có dòng model dưới nhóm "Dàn nóng"', () => {
+    assert.deepEqual([...outdoorSystems(add([], FX20))], []);
+    assert.deepEqual([...outdoorSystems(add([], RX5))], [SYS.key]);
+    assert.deepEqual([...outdoorSystems(add(add([], RX5), RXV))].sort(), [SYS.key, SYS2.key].sort());
+  });
+  it('pickVariant: chưa có dàn nóng => bản của hệ sau (VRV); có dàn nóng VRV-S => bản VRV-S; có dàn nóng VRV => bản VRV; có cả hai => null', () => {
+    assert.equal(pickVariant([FX20, FX20V], []), FX20V);
+    assert.equal(pickVariant([FX20, FX20V], add([], RX5)), FX20);
+    assert.equal(pickVariant([FX20V, FX20], add([], RXV)), FX20V);
+    assert.equal(pickVariant([FX20, FX20V], add(add([], RX5), RXV)), null);
+    assert.equal(pickVariant([FX20], add([], RXV)), FX20);
+  });
+  it('pickTyped: gõ mã có ở 2 hệ => chọn theo dàn nóng đang có', () => {
+    assert.equal(pickTyped([FX20, FX20V], 'fx20', []), FX20V);
+    assert.equal(pickTyped([FX20, FX20V], 'FX20', add([], RX5)), FX20);
+  });
+  it('dàn nóng ở trên cùng: gõ dàn lạnh trước rồi thêm dàn nóng VRV => dàn nóng nằm trên dàn lạnh', () => {
+    const lines = add(add([], FX20V, '2'), RXV);
+    assert.deepEqual(shape(lines), ['S1:Hệ thống VRV', 'S2:Dàn nóng VRV 6A, Model:', 'I:RXV8', 'S2:Dàn lạnh hệ VRV:', 'S3:Loại Treo tường, Model:', 'I:FX20']);
+  });
+  it('variantCandidates: dòng dàn lạnh thuộc hệ chưa có dàn nóng (cần xem lại bản); dòng dưới "Dàn nóng" không tính', () => {
+    const lines = add(add([], FX20, '2'), RXV);   // dàn lạnh bản VRV-S nhưng dàn nóng là VRV
+    const idx = variantCandidates(lines);
+    assert.deepEqual(idx.map((i) => lines[i].priceKey), [FX20.key]);
+    assert.deepEqual(variantCandidates(add(add([], RX5), FX20)), []);
+  });
+  it('swapLine: đổi dòng sang bản kia, giữ SL / ghi chú; dòng cha của bản cũ không còn hàng thì bỏ', () => {
+    const lines = add(add([], FX20, '2'), RXV).map((l) => (l.priceKey === FX20.key ? { ...l, note: 'tầng 2' } : l));
+    const i = lines.findIndex((l) => l.priceKey === FX20.key);
+    const out = swapLine(lines, i, FX20V, COLS, P2);
+    assert.deepEqual(shape(out), ['S1:Hệ thống VRV', 'S2:Dàn nóng VRV 6A, Model:', 'I:RXV8', 'S2:Dàn lạnh hệ VRV:', 'S3:Loại Treo tường, Model:', 'I:FX20']);
+    const l = out.find((x) => x.priceKey === FX20V.key);
+    assert.equal(l.quantity, '2'); assert.equal(l.note, 'tầng 2');
+  });
+  it('lineModel: mã model của dòng (trường model, chữ sau "Model:", hoặc cả ô nếu là một từ)', () => {
+    assert.equal(lineModel(add([], FX20V).find((l) => l.kind === 'ITEM')), 'FX20');
+    assert.equal(lineModel({ description: 'Điều khiển dây Model: BRC1E63' }), 'BRC1E63');
+    assert.equal(lineModel({ description: 'FXAQ25BVM' }), 'FXAQ25BVM');
+    assert.equal(lineModel({ description: 'Vật tư phụ' }), null);
   });
 });

@@ -91,6 +91,14 @@ Hệ số dùng là hệ số gần model nhất: riêng model → dòng cha g�
 - Đơn giá và giá vốn của dòng model chỉ đọc. Xoá model cuối cùng của một dòng cha thì bỏ luôn dòng cha đó.
   Dòng gõ tay không giữ dòng cha của bảng giá lại (nó được đánh số như một "loại" ngang hàng, mục 6).
 
+### 4.1 Dàn lạnh có ở hai hệ (Owner 12/12/2026)
+
+- Nhiều mã dàn lạnh có ở cả hệ "mini VRV-S" và hệ "VRV", giá khác nhau. Bản của một hệ chỉ dùng khi báo giá có dàn nóng của hệ đó
+  (dàn nóng = model dưới dòng cha cấp 2 có nhãn bắt đầu "Dàn nóng"). Chưa có dàn nóng nào thì dùng bản của hệ đứng sau trong tệp (hệ VRV).
+  Báo giá có dàn nóng của cả hai hệ: gõ mã thì CRM báo để người lập chọn trong ô "Thêm model".
+- Thêm hoặc bỏ dàn nóng thì dàn lạnh đang có tự đổi sang bản đúng hệ (giữ SL, ghi chú). Mở lại báo giá đã lưu thì không tự đổi.
+- Thứ tự dòng luôn theo tệp: trong mỗi hệ, dàn nóng đứng trên dàn lạnh.
+
 ## 5. Lưu báo giá và quyền giá vốn
 
 - Khi lưu, dòng có `priceKey` bị bỏ qua đơn giá và giá vốn trình duyệt gửi; máy chủ tra bảng giá đang dùng của loại báo giá rồi điền

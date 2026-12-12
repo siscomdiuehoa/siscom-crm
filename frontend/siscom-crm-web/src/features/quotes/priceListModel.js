@@ -33,7 +33,7 @@ const sectionLine = (node) => ({ kind: 'SECTION', description: oneLine(node.labe
 const modelLine = (item, cols) => ({
   kind: 'ITEM', description: oneLine(item.description || item.model), unit: item.unit || 'Bộ', note: '', extra: plExtra(cols, item),
   quantity: '', unitPriceVnd: item.unitPriceVnd ? liveVnd(item.unitPriceVnd) : '', vatPercent: item.vatPercent === 8 || item.vatPercent === 10 ? item.vatPercent : null,
-  costPriceVnd: '', priceKey: item.key, sectionLevel: null,
+  costPriceVnd: '', priceKey: item.key, sectionLevel: null, model: item.model,
 });
 
 // Khoá bảng giá đang có trong bảng mà chưa biết vị trí (để hỏi máy chủ trước khi chèn).
@@ -77,10 +77,68 @@ export function insertModel(lines, item, cols, pos) {
 // Chữ người lập gõ trong ô Nội dung => model của kết quả tìm: trùng đúng mã (bỏ khoảng trắng, không phân biệt hoa thường) trước;
 // chỉ một kết quả => chính nó; nhiều kết quả mà không trùng mã nào => null (người lập chọn trong ô "Thêm model").
 const codeOf = (s) => String(s == null ? '' : s).replace(/\s+/g, '').toUpperCase();
-export function pickTyped(items, text) {
+// Mã có ở nhiều hệ (dàn lạnh VRV-S / VRV — Owner 12/12/2026) => chọn theo dàn nóng đang có trên báo giá (pickVariant; `lines` tuỳ chọn).
+export function pickTyped(items, text, lines = []) {
   const t = codeOf(text); const list = Array.isArray(items) ? items : [];
   if (!t) return null;
-  return list.find((it) => codeOf(it.model) === t) || (list.length === 1 ? list[0] : null);
+  const same = list.filter((it) => codeOf(it.model) === t);
+  if (same.length > 1) return pickVariant(same, lines);
+  return same[0] || (list.length === 1 ? list[0] : null);
+}
+export const sameCode = (a, b) => !!codeOf(a) && codeOf(a) === codeOf(b);
+
+// ───── Dàn lạnh trùng mã ở hai hệ (Owner 12/12/2026) ─────
+// Tệp có hệ "mini VRV-S" và hệ "VRV" cùng nhiều mã dàn lạnh nhưng giá khác nhau. Bản của một hệ chỉ dùng khi báo giá có dàn nóng của hệ đó;
+// chưa có dàn nóng nào => bản của hệ SAU trong tệp (hệ VRV). Dàn nóng = model dưới dòng cha cấp 2 có nhãn bắt đầu "Dàn nóng".
+const isOutdoorLabel = (s) => /^dan nong\b/.test(fold(oneLine(s)));
+export const isOutdoorItem = (item) => (item && item.path || []).some((n) => n.level === 2 && isOutdoorLabel(n.label));
+// Mỗi dòng: { sys: khoá dòng cha cấp 1, outdoor } với dòng model của bảng giá; null với dòng khác.
+function places(lines) {
+  let sys = null; let od = false;
+  return (lines || []).map((l) => {
+    if (l.kind === 'SECTION' && isPl(l)) { if (l.sectionLevel === 1) { sys = l.priceKey; od = false; } else if (l.sectionLevel === 2) od = isOutdoorLabel(l.description); return null; }
+    return l.kind === 'ITEM' && isPl(l) ? { sys, outdoor: od } : null;
+  });
+}
+export function outdoorSystems(lines) {
+  const out = new Set();
+  for (const p of places(lines)) if (p && p.outdoor && p.sys) out.add(p.sys);
+  return out;
+}
+// cands: các model cùng mã (kết quả tìm). Đúng một hệ có dàn nóng => bản của hệ đó; không hệ nào => bản đứng sau cùng trong tệp; nhiều => null.
+export function pickVariant(cands, lines) {
+  const list = Array.isArray(cands) ? cands : [];
+  if (list.length <= 1) return list[0] || null;
+  const has = outdoorSystems(lines);
+  const hit = list.filter((it) => has.has(((it.path || [])[0] || {}).key));
+  if (hit.length === 1) return hit[0];
+  if (hit.length > 1) return null;
+  return list.reduce((a, b) => (b.seq > a.seq ? b : a));
+}
+// Chỉ số các dòng dàn lạnh (không dưới "Dàn nóng") thuộc hệ chưa có dàn nóng — cần xem lại có bản của hệ khác hợp hơn không.
+export function variantCandidates(lines) {
+  const has = outdoorSystems(lines); const out = [];
+  places(lines).forEach((p, i) => { if (p && !p.outdoor && !has.has(p.sys)) out.push(i); });
+  return out;
+}
+// Đổi dòng i sang bản `item` (chèn đúng chỗ của bản mới), giữ SL / ghi chú / SL gõ tay; bản mới đã có trên báo giá => cộng SL vào dòng đó.
+export function swapLine(lines, i, item, cols, pos) {
+  const old = (lines || [])[i];
+  if (!old) return lines;
+  const r = insertModel(removeLineAt(lines, i), item, cols, pos);
+  return r.lines.map((l, j) => {
+    if (j !== r.index) return l;
+    if (!r.added) return { ...l, quantity: qtyText(qtyNum(l.quantity) + qtyNum(old.quantity)) };
+    return { ...l, quantity: old.quantity, note: old.note || '', ...(old.qtyManual ? { qtyManual: true } : {}) };
+  });
+}
+// Mã model của một dòng bảng giá: trường model (dòng thêm trong phiên này), chữ sau "Model:", hoặc cả ô nếu chỉ là một từ.
+export function lineModel(l) {
+  if (l && l.model) return l.model;
+  const d = oneLine(l && l.description);
+  const m = /Model:\s*(\S+)/i.exec(d);
+  if (m) return m[1];
+  return d && !/\s/.test(d) ? d : null;
 }
 // Hàng i (dòng gõ tay vừa gõ mã) => bỏ hàng đó rồi chèn model + dòng cha như insertModel; SL đã gõ ở hàng đó được giữ.
 export function replaceTyped(lines, i, item, cols, pos) {

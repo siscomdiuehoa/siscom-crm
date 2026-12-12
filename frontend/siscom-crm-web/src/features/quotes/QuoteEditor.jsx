@@ -7,7 +7,7 @@ import { applyAiFill, undoAiFill } from './quoteAiFill.js';
 import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liveRate, vnDec, editQty } from './quotePricing.js';
 import { colMinCh, insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
-import { accChoices, accChoose, accFromLines, insertModel, needsPositions, pickTyped, plNumbers, removeLineAt, replaceTyped, syncAccessories } from './priceListModel.js';
+import { accChoices, accChoose, accFromLines, insertModel, isOutdoorItem, lineModel, needsPositions, outdoorSystems, pickTyped, pickVariant, plNumbers, removeLineAt, replaceTyped, sameCode, swapLine, syncAccessories, variantCandidates } from './priceListModel.js';
 import { PriceModelPicker } from './PriceModelPicker.jsx';
 
 // Báo giá Q7: màn hình SOẠN bản nháp (docs/QUOTES_DESIGN.md mục 8 điểm 2, mục 10). Hai khối đầu trang; bảng dòng hàng nhập trực tiếp với các cột
@@ -114,7 +114,18 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   const posAsk = React.useRef(false);
   const focusQty = (i) => setTimeout(() => { const el = document.querySelector('input[data-r="' + i + '"][data-k="quantity"]'); if (el) { el.focus(); if (typeof el.select === 'function') el.select(); } }, 0);
   // fromRow (tuỳ chọn): hàng người lập vừa gõ mã model rồi Enter — hàng đó được thay bằng model + dòng cha (replaceTyped).
-  const addModel = async (item, fromRow = null) => {
+  // Các bản cùng mã model (dàn lạnh có ở hệ VRV-S và hệ VRV — Owner 12/12/2026). Lỗi mạng => null (giữ bản đã chọn).
+  const variantsOf = async (model) => {
+    const r = await ctl.priceSearch(priceTemplateId, model);
+    return r.ok ? ((r.data && r.data.items) || []).filter((it) => sameCode(it.model, model)) : null;
+  };
+  const addModel = async (item0, fromRow = null) => {
+    let item = item0;
+    if (fromRow === null && !isOutdoorItem(item0)) {   // chọn trong "Thêm model": dàn lạnh trùng mã => bản của hệ đang có dàn nóng
+      const vs = await variantsOf(item0.model);
+      const pick = vs && vs.length > 1 ? pickVariant(vs, fRef.current.lines) : null;
+      if (pick && pick.key !== item0.key) { item = pick; ui.toast({ tone: 'info', title: item.model + ': dùng giá ' + ((item.path || [])[0] || {}).label, message: 'Dàn lạnh này có ở hai hệ; CRM lấy bản của hệ đang có dàn nóng (chưa có dàn nóng thì lấy hệ VRV).' }); }
+    }
     const miss = needsPositions(fRef.current.lines, posRef.current);
     if (miss.length) { const r = await ctl.pricePositions(priceTemplateId, miss.slice(0, 500)); if (r.ok) posRef.current = { ...posRef.current, ...r.data }; }
     const cur = fRef.current.lines;
@@ -139,8 +150,8 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
       const r = await ctl.priceSearch(priceTemplateId, text);
       if (!r.ok) { ui.toast({ tone: 'danger', title: 'Không tìm được model', message: (r.error && r.error.message) || 'Thử lại sau.' }); return true; }
       const items = (r.data && r.data.items) || [];
-      const it = pickTyped(items, text);
-      if (!it) { ui.toast({ tone: 'info', title: items.length ? 'Có ' + items.length + ' model khớp "' + text + '"' : 'Không thấy model "' + text + '" trong bảng giá', message: items.length ? 'Gõ đủ mã model, hoặc chọn trong ô "Thêm model".' : 'Dòng giữ nguyên như đã gõ (dòng gõ tay).' }); return true; }
+      const it = pickTyped(items, text, fRef.current.lines);
+      if (!it) { ui.toast({ tone: 'info', title: items.length ? 'Có ' + items.length + ' model khớp "' + text + '"' : 'Không thấy model "' + text + '" trong bảng giá', message: items.length ? 'Gõ đủ mã model (mã có ở cả hai hệ mà báo giá đã có dàn nóng của cả hai hệ: chọn trong ô "Thêm model").' : 'Dòng giữ nguyên như đã gõ (dòng gõ tay).' }); return true; }
       const cur = fRef.current.lines[i];
       if (!cur || String(cur.description || '').trim() !== text) return true;   // người lập đã sửa hàng trong lúc chờ
       await addModel(it, i);
@@ -167,6 +178,39 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     if (r.sel !== acc.sel) setAcc((a) => ({ ...a, sel: r.sel }));
     if (r.lines !== f.lines) setF((x) => (x.lines === f.lines ? { ...x, lines: r.lines } : x));
   }, [f.lines, acc, posTick, busy]);
+  // Thêm / bỏ dàn nóng => dàn lạnh trùng mã đang có đổi sang bản của hệ có dàn nóng (bỏ hết dàn nóng => về bản hệ VRV). Không chạy khi mở báo giá.
+  const odSig = Array.from(outdoorSystems(f.lines)).sort().join(',');
+  const odPrev = React.useRef(odSig);
+  const swapBusy = React.useRef(false);
+  React.useEffect(() => {
+    if (odPrev.current === odSig) return;
+    odPrev.current = odSig;
+    if (!plInfo || swapBusy.current) return;
+    swapBusy.current = true;
+    (async () => {
+      let n = 0;
+      const keys = variantCandidates(fRef.current.lines).map((i) => fRef.current.lines[i].priceKey);
+      for (const key of keys) {
+        const at = (ls) => ls.findIndex((l) => l.kind === 'ITEM' && l.priceKey === key);
+        const cur = fRef.current.lines; const i = at(cur); const m = i >= 0 ? lineModel(cur[i]) : null;
+        if (!m) continue;
+        const vs = await variantsOf(m);
+        const pick = vs && vs.length > 1 ? pickVariant(vs, fRef.current.lines) : null;
+        if (!pick || pick.key === key) continue;
+        const miss = needsPositions(fRef.current.lines, posRef.current);
+        if (miss.length) { const r = await ctl.pricePositions(priceTemplateId, miss.slice(0, 500)); if (r.ok) posRef.current = { ...posRef.current, ...r.data }; }
+        const now = fRef.current.lines; const j = at(now);
+        if (j < 0) continue;
+        const out = swapLine(now, j, pick, cols, posRef.current);
+        for (const x of pick.path || []) posRef.current[x.key] = x.seq;
+        posRef.current[pick.key] = pick.seq;
+        fRef.current = { ...fRef.current, lines: out };
+        setF((x) => (x.lines === now ? { ...x, lines: out } : x));
+        n += 1;
+      }
+      if (n) { setErrs({}); setSavedAt(null); ui.toast({ tone: 'info', title: 'Đã đổi ' + n + ' dàn lạnh sang giá của hệ có dàn nóng', message: 'Dàn lạnh có ở hai hệ (VRV-S / VRV) lấy giá theo dàn nóng trên báo giá.' }); }
+    })().finally(() => { swapBusy.current = false; });
+  }, [odSig]);
   const plNo = plNumbers(f.lines);
   const lineMode = f.vatMode === 'LINE';
   // Tự tính giá (mục 28): cấu hình = bản chép của phiên bản / loại báo giá + ba tham số người lập đang sửa. Mỗi khi dòng hàng hoặc tham số đổi,
