@@ -6,7 +6,8 @@ Mọi số liệu trong tài liệu, bài kiểm và dữ liệu mẫu là số 
 ## 1. Mục tiêu và phạm vi
 
 - Người lập báo giá gõ mã model; CRM tự chèn các dòng cha (hệ thống → nhóm → loại) phía trên, theo đúng thứ tự trong tệp giá.
-- Đơn giá do máy chủ tính từ giá nhập và hệ số. Trình duyệt không bao giờ nhận giá nhập hay hệ số, trừ người có quyền `quote.cost`.
+- Đơn giá do máy chủ tính từ giá nhập và hệ số. Trình duyệt không bao giờ nhận hệ số, trừ người có quyền `quote.cost`. Giá nhập:
+  Owner chốt 12/12/2026 cho Kinh doanh và Kế toán thấy để cân đối giá bán (mục 5). Giá nhập và hệ số không bao giờ gửi cho AI (QĐ-11).
 - Bảng giá cập nhật bằng cách tải tệp Excel lên. CRM tạo bản nháp, Quản trị xem chênh lệch rồi bấm **Áp dụng**.
 - Tờ in đánh số giống Excel: `-` cho hệ thống, `I.` `II.` cho nhóm, `1` `2` cho loại; dòng model không có số.
 
@@ -65,7 +66,7 @@ Hệ số dùng là hệ số gần model nhất: riêng model → dòng cha g�
   ô ghi đúng mã model thì chỉ các model đó; ô ghi họ model thì bỏ các họ không ghi.
 - Quy tắc lưu ở cột `price_list_version.accessories` (JSON: khoá hàng đi kèm, khoá model nguồn, có ô chọn, mặc định bật, nhóm, chỗ đã chỉnh).
   Trang "Bảng giá" hiện danh sách này trong bản nháp để Quản trị xem trước khi Áp dụng.
-- Người lập báo giá (`GET /price-lists/accessories?templateId=`) chỉ nhận khoá, mã model, mô tả, giá bán, VAT — không có giá nhập, hệ số.
+- Người lập báo giá (`GET /price-lists/accessories?templateId=`) chỉ nhận khoá, mã model, mô tả, giá bán, giá nhập, VAT — không có hệ số.
 - Trong trang báo giá: SL hàng đi kèm = tổng SL các model nguồn đang có, tự cập nhật; SL gõ tay được giữ, xoá trống thì tự tính lại,
   gõ 0 thì bỏ dòng. Tổng nguồn về 0 thì dòng tự bỏ. Quy tắc có ô chọn theo mặc định của tệp; các lựa chọn cùng nguồn
   (BRC1E63 / BRC2E61) là một nhóm "chọn một". Xoá dòng đi kèm là tắt nó. Hàng đi kèm nằm cùng chỗ với dòng cha của nó như trong tệp.
@@ -80,7 +81,7 @@ Hệ số dùng là hệ số gần model nhất: riêng model → dòng cha g�
 ## 4. Ô "Thêm model" trong trang báo giá
 
 - Hiện khi loại báo giá đang chọn có bảng giá đang dùng.
-- Tìm từ 2 ký tự, tối đa 20 kết quả; mỗi kết quả có model, dòng cha gần nhất, kW, giá bán. API tìm không trả giá nhập hay hệ số.
+- Tìm từ 2 ký tự, tối đa 20 kết quả; mỗi kết quả có model, dòng cha gần nhất, kW, giá bán. API tìm trả giá bán và giá nhập (Owner 12/12/2026), không trả hệ số. Dòng chèn vào có sẵn giá vốn = giá nhập để người lập xem lãi gộp ngay khi soạn.
 - Chọn model: chèn các dòng cha còn thiếu và dòng model, đúng thứ tự theo số hàng trong tệp, đặt trước các dòng gõ tay ở cuối;
   điền kW / xuất xứ vào cột riêng của loại báo giá (tìm theo tên cột); con trỏ nhảy tới ô số lượng.
   Model đã có thì không thêm lần nữa. Thứ tự của các dòng đã có lấy qua `POST /price-lists/positions`.
@@ -105,8 +106,11 @@ Hệ số dùng là hệ số gần model nhất: riêng model → dòng cha g�
   đơn giá và giá vốn (= giá nhập). Loại báo giá tính VAT theo từng dòng: model có mức VAT trong bảng giá thì máy chủ dùng mức đó
   (bỏ qua mức gửi lên); VAT cho cả báo giá thì mức của model bị bỏ qua. Lỗi: `PRICE_LIST_MISSING`, `PRICE_ITEM_NOT_FOUND`, `PRICE_NO_FACTOR`, `AMOUNT_OUT_OF_RANGE`.
 - Bản nháp lưu lại sau khi áp dụng bảng giá mới sẽ nhận giá mới; bản đã gửi không đổi.
-- Phiên bản có dòng từ bảng giá: chỉ người có `quote.cost` thấy giá vốn và lãi gộp. Người lập báo giá không thấy giá vốn của chính
-  báo giá đó (nếu thấy, giá vốn sẽ lộ ra giá nhập). Giá vốn của dòng gõ tay trong phiên bản đó cũng bị ẩn với họ.
+- Phiên bản có dòng từ bảng giá: **Owner chốt 12/12/2026 — Kinh doanh và Kế toán thấy giá vốn để cân đối giá bán.** Mọi người đã đọc
+  được phiên bản (`quote.read` + phạm vi cơ hội, xét trước: Quản trị CRM, Kinh doanh phụ trách cơ hội, Kế toán) thấy giá vốn từng dòng
+  và lãi gộp tạm tính của cả phiên bản, kể cả giá vốn dòng gõ tay trong phiên bản đó. Kỹ thuật viên không có `quote.read` nên không thấy.
+  Hệ số vẫn chỉ `quote.cost` (trang Bảng giá). Bản in / PDF gửi khách không có cột giá vốn. Phiên bản không có dòng từ bảng giá: giữ
+  quy tắc QB23 (người tạo phiên bản hoặc `quote.cost`). **Lưu ý:** cấp `quote.read` cho vai trò mới thì vai trò đó cũng thấy giá nhập.
 
 ## 6. Số thứ tự và bản in
 

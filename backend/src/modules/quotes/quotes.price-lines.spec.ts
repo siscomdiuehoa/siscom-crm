@@ -4,7 +4,7 @@ import { LineRow, toLine, toLineWithCost } from './quotes.mapper';
 import { applyPriced, parseLines } from './quotes.write.service';
 import type { QuoteLineDto } from './dto/write-quotes.dto';
 
-// Bảng giá (docs/PRICE_LIST_DESIGN.md mục 5) — dòng báo giá lấy từ bảng giá: máy chủ tự tính đơn giá + giá vốn; giá nhập chỉ quote.cost thấy.
+// Bảng giá (docs/PRICE_LIST_DESIGN.md mục 5) — dòng báo giá lấy từ bảng giá: máy chủ tự tính đơn giá + giá vốn; người đọc được phiên bản thấy giá vốn (Owner 12/12/2026), hệ số chỉ quote.cost.
 const A: Actor = { employeeId: 'emp-a', departmentId: 'd1' };
 const scopes = (m: Partial<Record<Permission, Scope>>) => (p: Permission): Scope | null => m[p] ?? null;
 const SALES = scopes({ 'quote.create': 'OWN', 'quote.update': 'OWN' });
@@ -12,13 +12,18 @@ const ADMIN = scopes({ 'quote.create': 'ALL', 'quote.update': 'ALL', 'quote.cost
 const K = (c: string) => c.repeat(64);
 
 describe('Bảng giá — ai thấy giá vốn của phiên bản', () => {
-  it('phiên bản có dòng từ bảng giá: chỉ quote.cost thấy; người tạo phiên bản (Kinh doanh) KHÔNG thấy', () => {
+  // Owner 12/12/2026: Kinh doanh và Kế toán thấy giá vốn (giá nhập) của báo giá có dòng từ bảng giá để cân đối giá bán.
+  const ACCOUNTANT = scopes({ 'quote.read': 'ALL', 'quote.export': 'ALL' });
+  it('phiên bản có dòng từ bảng giá: mọi người đã đọc được phiên bản đều thấy (Quản trị CRM, Kinh doanh, Kế toán)', () => {
     expect(seesVersionCost(A, ADMIN, 'emp-x', true)).toBe(true);
-    expect(seesVersionCost(A, SALES, 'emp-a', true)).toBe(false);
+    expect(seesVersionCost(A, SALES, 'emp-a', true)).toBe(true);
+    expect(seesVersionCost(A, SALES, 'emp-b', true)).toBe(true);
+    expect(seesVersionCost(A, ACCOUNTANT, 'emp-x', true)).toBe(true);
   });
   it('phiên bản không có dòng từ bảng giá: giữ quy tắc cũ (quote.cost hoặc người tạo)', () => {
     expect(seesVersionCost(A, SALES, 'emp-a', false)).toBe(true);
     expect(seesVersionCost(A, SALES, 'emp-b', false)).toBe(false);
+    expect(seesVersionCost(A, ACCOUNTANT, 'emp-x', false)).toBe(false);
   });
 });
 

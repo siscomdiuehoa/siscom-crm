@@ -313,3 +313,19 @@ describe('Bảng giá — dàn lạnh trùng mã ở hệ VRV-S và hệ VRV', (
     assert.equal(lineModel({ description: 'Vật tư phụ' }), null);
   });
 });
+
+describe('Giá vốn từ bảng giá (Owner 12/12/2026)', () => {
+  it('dòng chèn từ bảng giá mang giá vốn máy chủ trả, có dấu chấm hàng nghìn', () => {
+    const l = insertModel([], { ...RX5, costVnd: '750000' }, COLS).lines.find((x) => x.priceKey === RX5.key);
+    assert.equal(l.costPriceVnd, '750.000');
+  });
+  it('máy chủ không trả giá vốn thì để trống', () => {
+    const l = insertModel([], RX5, COLS).lines.find((x) => x.priceKey === RX5.key);
+    assert.equal(l.costPriceVnd, '');
+  });
+  it('giá vốn dòng bảng giá không gửi lên khi lưu (máy chủ tự lấy lại)', () => {
+    const lines = insertModel([], { ...RX5, costVnd: '750000' }, COLS).lines;
+    const b = toSaveBody({ ...fromVersion({ versionNo: 1, status: 'DRAFT', vatMode: 'QUOTE', costVisible: true, columns: [], lines: [] }), lines });
+    for (const l of b.lines) assert.equal('costPriceVnd' in l, false);
+  });
+});

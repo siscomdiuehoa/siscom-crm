@@ -1,5 +1,5 @@
 // Bảng giá (docs/PRICE_LIST_DESIGN.md mục 2.4, 3) — HÀM THUẦN tính giá bán từ giá nhập và hệ số. Chỉ máy chủ gọi; giá nhập và hệ số
-// không bao giờ rời máy chủ tới người không có quote.cost, không bao giờ tới AI (QĐ-11).
+// không bao giờ tới AI (QĐ-11). Hệ số chỉ quote.cost; giá nhập: thêm người lập / đọc báo giá (Owner 12/12/2026, PRICE_LIST_DESIGN mục 5).
 //   Giá bán = ROUNDUP(giá nhập × hệ số, -3) — giống công thức tệp Excel của Owner (làm tròn LÊN hàng nghìn). Tính bằng BigInt.
 //   Hệ số: chuỗi thập phân > 0, tối đa 5 chữ số nguyên + 4 chữ số thập phân (cột numeric(9,4)).
 //   Khoá hệ số: 'ALL' (chung) | 'N:<khoá dòng cha>' | 'I:<khoá model>'. Gần model nhất thắng.

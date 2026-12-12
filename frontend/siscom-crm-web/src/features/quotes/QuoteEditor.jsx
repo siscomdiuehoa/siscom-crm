@@ -13,7 +13,8 @@ import { PriceModelPicker } from './PriceModelPicker.jsx';
 // Báo giá Q7: màn hình SOẠN bản nháp (docs/QUOTES_DESIGN.md mục 8 điểm 2, mục 10). Hai khối đầu trang; bảng dòng hàng nhập trực tiếp với các cột
 // riêng của loại (dòng hàng / dòng tiêu đề nhóm, đổi thứ tự, xoá; VAT chung hoặc theo từng dòng); các dòng tổng TẠM TÍNH bằng BigInt (số chính thức
 // là số máy chủ trả về sau khi lưu); câu chào, điều khoản, thông tin tài khoản. Điện thoại: mỗi dòng một thẻ.
-// Giá vốn và lãi gộp chỉ hiện khi máy chủ báo costVisible (người tạo phiên bản / Quản trị CRM — mục 7.3).
+// Giá vốn và lãi gộp chỉ hiện khi máy chủ báo costVisible (người tạo phiên bản / Quản trị CRM — mục 7.3; báo giá có dòng từ bảng giá:
+// mọi người đọc được phiên bản — Owner 12/12/2026, docs/PRICE_LIST_DESIGN.md mục 5).
 const VAT_OPTIONS = [{ value: '8', label: 'VAT 8 %' }, { value: '10', label: 'VAT 10 %' }];
 const cellStyle = { padding: '4px', verticalAlign: 'top' };
 const thStyle = { padding: '6px 4px', textAlign: 'left', font: 'var(--type-caption)', color: 'var(--text-3)', fontWeight: 600, whiteSpace: 'nowrap' };
@@ -453,7 +454,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
           {totalRow('Tổng giá trị sau VAT', t.total, true)}
           <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{t.ok ? 'Tạm tính — máy chủ tính lại khi lưu.' : 'Tạm tính chưa đủ: còn dòng chưa nhập đúng số lượng / đơn giá / VAT.'}</div>
           {mg ? <div style={{ marginTop: 6, padding: '8px 10px', borderRadius: 10, background: 'var(--surface-sunken)', font: 'var(--type-sm)' }}>
-            <div style={{ fontWeight: 600 }}>Lãi gộp tạm tính (chỉ bạn và Quản trị CRM thấy)</div>
+            <div style={{ fontWeight: 600 }}>{f.lines.some((l) => l.kind === 'ITEM' && l.priceKey) ? 'Lãi gộp tạm tính (Kinh doanh, Kế toán và Quản trị CRM thấy; không in cho khách)' : 'Lãi gộp tạm tính (chỉ bạn và Quản trị CRM thấy)'}</div>
             <div>{mg.costedLines === 0 ? 'Chưa nhập giá vốn dòng nào — nhập ô "Giá vốn / đv" để xem lãi gộp.' : fmtVnd(mg.grossProfitVnd) + ' đ trên ' + mg.costedLines + ' / ' + mg.itemLines + ' dòng đã nhập giá vốn (doanh thu ' + fmtVnd(mg.costedAmountVnd) + ', giá vốn ' + fmtVnd(mg.costVnd) + ')'}</div>
           </div> : null}
         </div>

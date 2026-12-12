@@ -11,8 +11,9 @@ import { parsePriceSheet } from './price-list.parse';
 import { readStoredAccessories, storedAccessories } from './price-list.accessory';
 import { FACTOR_ALL, factorKeyOfItem, factorKeyOfNode, isFactorTarget, parseFactor, resolveFactor, sellPrice } from './price-list.price';
 
-// Bảng giá (docs/PRICE_LIST_DESIGN.md). QĐ-11: giá nhập (price_item.cost_vnd) và hệ số (price_factor*) là Restricted —
-// chỉ trả cho người có quote.cost; đường tìm model của người lập báo giá (quote.create) chỉ trả GIÁ BÁN do máy chủ tính.
+// Bảng giá (docs/PRICE_LIST_DESIGN.md). QĐ-11: giá nhập (price_item.cost_vnd) và hệ số (price_factor*) là Restricted, không bao giờ tới AI.
+// Hệ số chỉ trả cho người có quote.cost. Giá nhập: Owner 12/12/2026 cho người lập báo giá (quote.create) thấy để cân đối giá bán —
+// đường tìm model trả GIÁ BÁN do máy chủ tính kèm giá nhập (costVnd), không trả hệ số.
 // Không có đường nào đưa bảng giá tới AI. Nhật ký chỉ ghi mã, số đếm — không ghi số tiền hay hệ số.
 
 type Tx = Prisma.TransactionClient;
@@ -73,13 +74,13 @@ function priceOf(item: ItemRow, path: readonly NodeRow[], factors: ReadonlyMap<s
 
 const ITEM_SELECT = { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true, vatPercent: true } as const;
 const NODE_SELECT = { id: true, parentId: true, seq: true, level: true, label: true, nodeKey: true } as const;
-// Model cho người lập báo giá: CHỈ giá bán (không giá nhập / hệ số — QĐ-11) + đường dẫn dòng cha để chèn đúng chỗ.
+// Model cho người lập báo giá: giá bán + giá nhập (Owner 12/12/2026; không hệ số — QĐ-11) + đường dẫn dòng cha để chèn đúng chỗ.
 function userItem(it: ItemRow, paths: ReadonlyMap<string, NodeRow[]>, factors: ReadonlyMap<string, string>) {
   const path = paths.get(it.nodeId) ?? [];
   const p = priceOf(it, path, factors);
   return {
     key: it.itemKey, seq: it.seq, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, vatPercent: vatOf(it.vatPercent),
-    unitPriceVnd: money(p.sell), priceIssue: p.issue,
+    unitPriceVnd: money(p.sell), priceIssue: p.issue, costVnd: it.costVnd.toString(),   // giá vốn: Owner 12/12/2026 cho người lập báo giá thấy; hệ số thì không
     path: path.map((n) => ({ key: n.nodeKey, level: n.level, label: n.label, seq: n.seq })),
   };
 }
@@ -149,7 +150,7 @@ export class PriceListService {
     return rows.map((r) => ({ code: r.code, name: r.name, templateId: r.templateId, hasActive: r.versions.length > 0 }));
   }
 
-  // ───── Người lập báo giá: tìm model trong bảng giá đang dùng; chỉ trả GIÁ BÁN ─────
+  // ───── Người lập báo giá: tìm model trong bảng giá đang dùng; trả GIÁ BÁN và GIÁ VỐN (Owner 12/12/2026), không trả hệ số ─────
   async search(ctx: RequestCtx, templateId: string, q: string) {
     this.user(ctx);
     const term = (q ?? '').trim();

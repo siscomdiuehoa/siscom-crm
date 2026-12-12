@@ -33,7 +33,7 @@ const sectionLine = (node) => ({ kind: 'SECTION', description: oneLine(node.labe
 const modelLine = (item, cols) => ({
   kind: 'ITEM', description: oneLine(item.description || item.model), unit: item.unit || 'Bộ', note: '', extra: plExtra(cols, item),
   quantity: '', unitPriceVnd: item.unitPriceVnd ? liveVnd(item.unitPriceVnd) : '', vatPercent: item.vatPercent === 8 || item.vatPercent === 10 ? item.vatPercent : null,
-  costPriceVnd: '', priceKey: item.key, sectionLevel: null, model: item.model,
+  costPriceVnd: item.costVnd ? liveVnd(item.costVnd) : '', priceKey: item.key, sectionLevel: null, model: item.model,   // giá vốn chỉ để xem; máy chủ lấy lại khi lưu
 });
 
 // Khoá bảng giá đang có trong bảng mà chưa biết vị trí (để hỏi máy chủ trước khi chèn).
