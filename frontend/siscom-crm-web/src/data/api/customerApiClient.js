@@ -136,6 +136,11 @@ export function createCustomerApi(config, fetchImpl, options) {
       if (!/^\/(quotes(\/|\?|$)|opportunities\/[0-9a-fA-F-]{36}\/quotes(\/|\?|$))/.test(p) || /\.\.|\/\//.test(p)) throw new Error('Đường dẫn API báo giá không hợp lệ.');
       return await call(method, p, body);
     },
+    // Q9 / Q10: tải PDF / Excel của MỘT phiên bản (GET, máy chủ kiểm quote.export + phạm vi, ghi nhật ký). Trả { blob, disposition }.
+    async quoteExport(id, no, format) {
+      if (!/^[0-9a-fA-F-]{36}$/.test(String(id)) || !/^[1-9]\d{0,2}$/.test(String(no)) || (format !== 'pdf' && format !== 'xlsx')) throw new Error('Yêu cầu tải tệp báo giá không hợp lệ.');
+      return await call('GET', '/quotes/' + id + '/versions/' + no + '/export?format=' + format, null, { raw: true });
+    },
     // BIZ-02 PR B: lưu MỘT lần (khách mới? + cơ hội mới? + báo giá + nội dung) — docs/QUOTES_DESIGN.md mục 34. Trả { data, replayed }.
     async quoteQuick(body) { return await call('POST', '/quotes/quick', body, { envelope: true }); },
     // Đọc tệp của khách trong trang "Tạo báo giá": MỘT cổng cho đúng bốn đường /quote-file/status | read | preview | suggest.

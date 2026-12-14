@@ -235,6 +235,19 @@ export function printLayout(v, quoteCode = '') {
   };
 }
 
+// ───── Q9 / Q10: tải PDF / Excel của một phiên bản đã lưu (docs/QUOTES_DESIGN.md mục 35) ─────
+// Máy chủ dựng tệp (không giá vốn), ghi nhật ký, đặt tên tệp theo mẫu đã chốt. Giao diện chỉ nhận tệp và lưu xuống máy.
+export const EXPORT_FORMATS = [
+  { format: 'pdf', label: 'Xuất PDF', icon: 'file-text' },
+  { format: 'xlsx', label: 'Xuất Excel', icon: 'file-spreadsheet' },
+];
+// Tên tệp từ Content-Disposition của máy chủ; chỉ nhận tên an toàn (A–Z a–z 0–9 _ - . và đuôi .pdf / .xlsx), không thì dùng tên dự phòng.
+export function exportFileName(disposition, fallback) {
+  const m = /filename="([A-Za-z0-9_.-]{1,140})"/.exec(String(disposition || ''));
+  const n = m ? m[1] : '';
+  return n && !n.includes('..') && /\.(pdf|xlsx)$/.test(n) ? n : fallback;
+}
+
 // ───── Q8b: "Loại báo giá" (#/quotes/templates) và "Mặc định của tôi" (#/quotes/my-defaults) — mục 4.1, 9, 10, 23 ─────
 export const QUOTE_SUBPAGES = ['templates', 'my-defaults', 'price-lists'];
 export const MAX_TEMPLATE_COLUMNS = 10;

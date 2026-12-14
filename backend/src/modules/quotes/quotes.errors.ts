@@ -36,6 +36,8 @@ export const quoteErrors = {
   // ───── Q6: loại báo giá ─────
   templateCodeExists: () => new DomainException(409, 'TEMPLATE_CODE_EXISTS', 'Mã loại báo giá đã được dùng.'),
   templateLimit: () => new DomainException(422, 'TEMPLATE_LIMIT', 'Đã đủ 200 loại báo giá.'),
+  // ───── Q9 / Q10: tải PDF / Excel ─────
+  exportRateLimited: () => new DomainException(429, 'QUOTE_EXPORT_RATE_LIMITED', 'Bạn đã tải quá nhiều tệp báo giá trong một giờ. Vui lòng thử lại sau.'),
   templateLastActive: () => new DomainException(422, 'TEMPLATE_LAST_ACTIVE', 'Đây là loại báo giá cuối cùng đang dùng — ngừng dùng thì không ai lập được báo giá mới.'),
 };
 

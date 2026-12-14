@@ -1,0 +1,108 @@
+import { fakeVrv, item, PNG, unzip } from './quote-export.fixture-spec';
+import type { ExportLine, ExportVersion } from './quote-export.layout';
+import { buildQuoteXlsx, FORMULA_OK } from './quote-export.xlsx';
+
+// Q10 (docs/QUOTES_DESIGN.md mục 35): đọc lại tệp .xlsx do chính bộ ghi tạo (tự giải nén + đọc XML), tính lại công thức bằng bộ tính nhỏ CHỈ ở test
+// (ROUND / SUM / SUMIF / + / *), kiểm chống chèn công thức, không giá vốn, ghi trùng byte. Dữ liệu GIẢ.
+
+
+interface XCell { ref: string; t: 'inlineStr' | 'n' | 'f' | 'b'; text?: string; v?: string; f?: string }
+function cells(sheet: string): Map<string, XCell> {
+  const m = new Map<string, XCell>();
+  const un = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+  for (const x of sheet.matchAll(/<c r="([A-Z]+\d+)" s="\d+"(?: t="inlineStr")?(\/>|>(.*?)<\/c>)/g)) {
+    const ref = x[1]; const inner = x[3] ?? '';
+    const t = /<is>/.test(inner) ? 'inlineStr' : /<f>/.test(inner) ? 'f' : /<v>/.test(inner) ? 'n' : 'b';
+    m.set(ref, { ref, t, text: un(/<t[^>]*>(.*?)<\/t>/.exec(inner)?.[1] ?? ''), v: /<v>(.*?)<\/v>/.exec(inner)?.[1], f: un(/<f>(.*?)<\/f>/.exec(inner)?.[1] ?? '') });
+  }
+  return m;
+}
+// Bộ tính tối thiểu đúng 5 phép trong FORMULA_OK. Làm tròn 0,5 lên như ROUND của Excel với số dương.
+function evaluate(m: Map<string, XCell>): Map<string, bigint> {
+  const val = new Map<string, number>();
+  const get = (ref: string): number => {
+    if (val.has(ref)) return val.get(ref)!;
+    const c = m.get(ref); if (!c || c.t === 'b' || c.t === 'inlineStr') return 0;
+    const n = c.t === 'f' ? calc(c.f!) : Number(c.v); val.set(ref, n); return n;
+  };
+  const range = (a: string, b: string) => { const [, ca, ra] = /([A-Z]+)(\d+)/.exec(a)!; const rb = /([A-Z]+)(\d+)/.exec(b)![2]; const refs: string[] = []; for (let r = +ra; r <= +rb; r++) refs.push(ca + r); return refs; };
+  const round = (x: number) => Math.floor(x + 0.5);
+  function calc(f: string): number {
+    let k: RegExpExecArray | null;
+    if ((k = /^ROUND\(([A-Z]+\d+)\*([A-Z]+\d+),0\)$/.exec(f))) return round(get(k[1]) * get(k[2]));
+    if ((k = /^SUM\(([A-Z]+\d+):([A-Z]+\d+)\)$/.exec(f))) return range(k[1], k[2]).reduce((s, x) => s + get(x), 0);
+    if ((k = /^ROUND\(([A-Z]+\d+)\*(\d+)\/100,0\)$/.exec(f))) return round((get(k[1]) * +k[2]) / 100);
+    if ((k = /^ROUND\(SUMIF\(([A-Z]+\d+):([A-Z]+\d+),(\d+),([A-Z]+\d+):([A-Z]+\d+)\)\*(\d+)\/100,0\)$/.exec(f))) {
+      const crit = range(k[1], k[2]); const sum = range(k[4], k[5]); const want = +k[3]; const pct = +k[6];
+      return round((crit.reduce((s, x, i) => s + (get(x) === want ? get(sum[i]) : 0), 0) * pct) / 100);
+    }
+    if (/^[A-Z]+\d+(\+[A-Z]+\d+)*$/.test(f)) return f.split('+').reduce((s, x) => s + get(x), 0);
+    throw new Error('công thức lạ trong test: ' + f);
+  }
+  const out = new Map<string, bigint>();
+  for (const c of m.values()) if (c.t === 'f') out.set(c.ref, BigInt(get(c.ref)));
+  return out;
+}
+
+describe('Q10 — tệp Excel báo giá (bộ ghi tự viết)', () => {
+  const v = fakeVrv();
+  const files = unzip(buildQuoteXlsx(v, 'BG-0099', PNG));
+  const sheet = files.get('xl/worksheets/sheet1.xml')!;
+  const m = cells(sheet);
+
+  it('đúng bộ phần của gói .xlsx: không macro, không liên kết ngoài, không thông tin người tạo', () => {
+    expect([...files.keys()].sort()).toEqual([
+      '[Content_Types].xml', '_rels/.rels', 'xl/_rels/workbook.xml.rels', 'xl/drawings/_rels/drawing1.xml.rels', 'xl/drawings/drawing1.xml',
+      'xl/media/image1.png', 'xl/styles.xml', 'xl/workbook.xml', 'xl/worksheets/_rels/sheet1.xml.rels', 'xl/worksheets/sheet1.xml',
+    ]);
+    expect([...files.values()].join('')).not.toMatch(/vbaProject|externalLink|connections|TargetMode="External"|dc:creator/);
+  });
+
+  it('mọi công thức nằm trong danh sách cho phép, và tính lại khớp đúng từng đồng với tổng CRM', () => {
+    const fs = [...m.values()].filter((c) => c.t === 'f');
+    expect(fs.length).toBe(4 + 4);   // 4 dòng có tiền + tổng trước VAT + 2 mức VAT + tổng sau VAT
+    const ev = evaluate(m);
+    for (const c of fs) { expect(c.f).toMatch(FORMULA_OK); expect(ev.get(c.ref)).toBe(BigInt(c.v!)); }
+    expect(fs.map((c) => c.v)).toEqual(expect.arrayContaining([v.subtotalVnd, v.vat8Vnd, v.vat10Vnd, v.totalVnd]));
+    expect(fs.some((c) => /SUMIF\(.*,8,/.test(c.f!))).toBe(true);
+    expect(fs.some((c) => /SUMIF\(.*,10,/.test(c.f!))).toBe(true);
+  });
+
+  it('nội dung người dùng nhập bắt đầu bằng = + @ là ô CHỮ, không thành công thức', () => {
+    const texts = [...m.values()].filter((c) => c.t === 'inlineStr').map((c) => c.text);
+    expect(texts).toEqual(expect.arrayContaining(['=1+1', '@SUM(A1)', '+HYPERLINK("http://x")']));
+    expect([...m.values()].filter((c) => c.t === 'f').map((c) => c.f).join(' ')).not.toMatch(/HYPERLINK|1\+1|SUM\(A1\)/);
+  });
+
+  it('số thứ tự kiểu bảng giá ở ô TT ("-", I., II., 1), dòng model để trống; cột riêng và cột VAT % có mặt', () => {
+    const colA = [...m.values()].filter((c) => /^A\d+$/.test(c.ref) && c.t === 'inlineStr').map((c) => c.text);
+    expect(colA).toEqual(expect.arrayContaining(['TT', '-', 'I.', 'II.', '1']));
+    const texts = [...m.values()].filter((c) => c.t === 'inlineStr').map((c) => c.text);
+    expect(texts).toEqual(expect.arrayContaining(['Công suất (kW)', 'Xuất xứ', 'VAT %', '14.0', 'Thái Lan']));
+  });
+
+  it('bản nháp có dòng "BẢN NHÁP"; bản đã gửi không có', () => {
+    expect(sheet).not.toContain('BẢN NHÁP');
+    expect(unzip(buildQuoteXlsx(fakeVrv('DRAFT'), 'BG-0099', PNG)).get('xl/worksheets/sheet1.xml')).toContain('BẢN NHÁP — CHƯA GỬI KHÁCH');
+  });
+
+  it('ghi hai lần cùng dữ liệu ra cùng từng byte', () => {
+    expect(buildQuoteXlsx(fakeVrv(), 'BG-0099', PNG).equals(buildQuoteXlsx(fakeVrv(), 'BG-0099', PNG))).toBe(true);
+  });
+
+  it('trường lạ trên dòng (ví dụ giá vốn lọt vào) không bao giờ được ghi ra', () => {
+    const leak = fakeVrv(); (leak.lines[2] as ExportLine & { costPriceVnd: string }).costPriceVnd = '987654321';
+    expect([...unzip(buildQuoteXlsx(leak, 'BG-0099', PNG)).values()].join('')).not.toContain('987654321');
+  });
+
+  it('báo giá một mức VAT: không có cột VAT %, VAT = ROUND(tổng*mức/100,0), tính lại khớp', () => {
+    const one: ExportVersion = { ...fakeVrv(), vatMode: 'QUOTE', printTemplate: 'siscom-v1', columns: [], lines: [item(1, { description: 'Hàng thử', quantity: '3', unitPriceVnd: '1000', amountVnd: '3000' })],
+      subtotalVnd: '3000', base10Vnd: '3000', base8Vnd: '0', vat10Vnd: '300', vat8Vnd: '0', totalVnd: '3300' };
+    const mm = cells(unzip(buildQuoteXlsx(one, 'BG-0099', PNG)).get('xl/worksheets/sheet1.xml')!);
+    expect([...mm.values()].some((c) => c.text === 'VAT %')).toBe(false);
+    const ev = evaluate(mm); const fs = [...mm.values()].filter((c) => c.t === 'f');
+    expect(fs.map((c) => c.f)).toEqual(expect.arrayContaining([expect.stringMatching(/^ROUND\([A-Z]+\d+\*10\/100,0\)$/)]));
+    for (const c of fs) expect(ev.get(c.ref)).toBe(BigInt(c.v!));
+    expect(fs.map((c) => c.v)).toContain('3300');
+  });
+});

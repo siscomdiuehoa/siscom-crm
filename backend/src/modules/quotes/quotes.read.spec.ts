@@ -178,11 +178,11 @@ describe('Báo giá — "hết hiệu lực" tính lúc đọc', () => {
 describe('Báo giá Q4 — route và ràng buộc tĩnh', () => {
   const dir = __dirname;
   const src = readFileSync(join(dir, 'quotes.controller.ts'), 'utf8');
-  it('tập route cố định: 6 route GET (Q4) + 6 route ghi (Q5a) + 4 route gửi / kết quả / đang theo đuổi (Q5b) + 3 route loại báo giá / mặc định (Q6) + 2 route mặc định theo loại (mục 29); chưa có xuất tệp', () => {
+  it('tập route cố định: 6 route GET (Q4) + 6 route ghi (Q5a) + 4 route gửi / kết quả / đang theo đuổi (Q5b) + 3 route loại báo giá / mặc định (Q6) + 2 route mặc định theo loại (mục 29) + 1 route tải PDF / Excel (Q9 / Q10, mục 35)', () => {
     expect([...src.matchAll(/@(Get|Post|Put|Patch|Delete)\(([^)]*)\)/g)].map((m) => m[1] + ' ' + m[2])).toEqual([
       'Get ', "Get 'defaults'", 'Post ', 'Get ', "Get 'templates'", "Get 'my-defaults'", "Get 'company-seal'",
       "Post 'templates'", "Patch 'templates/:templateId'", "Put 'my-defaults'",
-      "Get 'my-template-defaults/:templateId'", "Put 'my-template-defaults/:templateId'", "Get ':id'",
+      "Get 'my-template-defaults/:templateId'", "Put 'my-template-defaults/:templateId'", "Get ':id'", "Get ':id/versions/:no/export'",
       "Patch ':id'", "Delete ':id'", "Post ':id/versions'", "Put ':id/versions/:no'", "Delete ':id/versions/:no'",
       "Post ':id/primary'", "Post ':id/versions/:no/send'", "Post ':id/versions/:no/accept'", "Post ':id/versions/:no/reject'",
     ]);

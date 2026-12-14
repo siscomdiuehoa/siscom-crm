@@ -3,6 +3,7 @@ import { Badge, Button, EmptyState } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { QuoteEditor } from './QuoteEditor.jsx';
+import { QuoteExportButtons } from './QuoteExportButtons.jsx';
 import { fmtQty, fmtVnd, STATE_META } from './quotesModel.js';
 import { plNumbers } from './priceListModel.js';
 import { pricingInfo, pricingOf, vnDec } from './quotePricing.js';
@@ -126,7 +127,10 @@ export function QuoteView({ ui, id }) {
           </div>
         ) : null}
         {!editing && q.can && q.can.update && latest.status !== 'DRAFT' && !accepted ? <div><Button size="sm" icon="copy-plus" loading={!!s.busy} onClick={newVersion}>Tạo bản mới</Button></div> : null}
-        <div><Button size="sm" variant="secondary" icon="printer" onClick={() => ui.navigate('/quotes/' + q.id + '/print/' + shown.versionNo)}>Xem bản in</Button></div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Button size="sm" variant="secondary" icon="printer" onClick={() => ui.navigate('/quotes/' + q.id + '/print/' + shown.versionNo)}>Xem bản in</Button>
+          <QuoteExportButtons ui={ui} ctl={ctl} q={q} no={shown.versionNo} unsavedNote={editing} />
+        </div>
         {latest.status === 'DRAFT' && !(q.can && q.can.update) ? <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Bạn chỉ xem được bản nháp này.</div> : null}
       </section>
       {editing ? <QuoteEditor ui={ui} q={q} v={latest} priceTemplateId={q.template ? q.template.id : null} onSaved={(data) => setSt({ status: 'ready', q: data, error: null })} /> : <VersionRead v={shown} mobile={ui.mobile} />}

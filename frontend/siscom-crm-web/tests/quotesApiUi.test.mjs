@@ -4,6 +4,7 @@
 import { describe, it, before, after } from 'node:test';
 import './quotesListPrintUi.test.mjs'; // Q8a: chạy kèm trong CI (không đổi danh sách tệp của CI)
 import './quoteQuickCreate.test.mjs'; // "Tạo báo giá" một bước (mục 27): chạy kèm trong CI
+import './quoteExport.test.mjs'; // Q9 / Q10 xuất PDF / Excel (mục 35): chạy kèm trong CI
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import React from 'react';
@@ -303,5 +304,32 @@ describe('Báo giá Q7 — giao diện', () => {
     assert.equal(findAll(m.container, (e) => e.tagName === 'TABLE').length, 0);
     assert.equal(findAll(m.container, (e) => e.attributes['data-line-card'] === '1').length, 1);
     await m.unmount();
+  });
+  // Q9 / Q10: nút "Xuất PDF" / "Xuất Excel" ở trang báo giá — chỉ khi máy chủ báo can.export; bấm => GET …/export?format=…, lưu tệp theo tên máy chủ đặt.
+  it('Xuất Excel / Xuất PDF: có quyền => hiện 2 nút, bấm tải đúng phiên bản; không có quyền => không có nút', async () => {
+    const sent = DETAIL([version(1, 'SENT')]);
+    const base = server({ detail: sent });
+    const saved = [];
+    const origUrl = globalThis.URL.createObjectURL; const origRevoke = globalThis.URL.revokeObjectURL;
+    globalThis.URL.createObjectURL = (b) => { saved.push(b); return 'blob:x'; }; globalThis.URL.revokeObjectURL = () => {};
+    const origCreate = doc().createElement; const clicked = [];
+    doc().createElement = function (tag) { const e = origCreate.call(this, tag); if (String(tag).toLowerCase() === 'a' && typeof e.click !== 'function') e.click = () => clicked.push(e.download); return e; };
+    const f = async (url, init = {}) => {
+      if (/\/export\?format=/.test(url)) { base.calls.push({ p: new URL(url).pathname.replace('/api/v1', '') + new URL(url).search, method: 'GET' }); return { ok: true, status: 200, blob: async () => ({ kind: 'tệp' }), headers: { get: (n) => (n === 'Content-Disposition' ? 'attachment; filename="20261120_BG-0002_CongTyA_HangMuc.xlsx"' : null) } }; }
+      return base(url, init);
+    };
+    try {
+      const m = await mount(f, viewEl);
+      assert.ok(buttonByText(m.container, /^Xuất PDF$/), 'có nút Xuất PDF');
+      await press(m.container, /^Xuất Excel$/);
+      assert.ok(base.calls.some((c) => c.p === '/quotes/' + Q2 + '/versions/1/export?format=xlsx'), 'gọi đúng đường tải');
+      assert.equal(saved.length, 1);
+      assert.deepEqual(clicked, ['20261120_BG-0002_CongTyA_HangMuc.xlsx']);
+      assert.match(m.toasts.map((t) => t.message).join(' '), /20261120_BG-0002_CongTyA_HangMuc\.xlsx/);
+      await m.unmount();
+      const no = await mount(server({ detail: DETAIL([version(1, 'SENT')], { can: { update: false, send: false, decide: false, delete: false, export: false } }) }), viewEl);
+      assert.equal(buttonByText(no.container, /^Xuất (PDF|Excel)$/), undefined);
+      await no.unmount();
+    } finally { globalThis.URL.createObjectURL = origUrl; globalThis.URL.revokeObjectURL = origRevoke; doc().createElement = origCreate; }
   });
 });

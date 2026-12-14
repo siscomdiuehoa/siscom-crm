@@ -1,9 +1,11 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Put, Query, Res, StreamableFile, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
 import type { RequestCtx } from '../../common/auth/actor';
 import { CurrentCtx } from '../../common/auth/actor.decorator';
 import { ActorGuard } from '../../common/auth/actor.guard';
 import { QueryQuoteDefaultsDto, QueryQuotesDto, QueryTemplatesDto } from './dto/query-quotes.dto';
 import { CreateQuoteDto, CreateTemplateDto, DeleteQuoteDto, MyDefaultsDto, MyTemplateDefaultsDto, QuoteVersionRefDto, RejectQuoteDto, SaveQuoteDraftDto, SendQuoteDto, UpdateQuoteDto, UpdateTemplateDto } from './dto/write-quotes.dto';
+import { QuotesExportService } from './quotes.export.service';
 import { QuotesService } from './quotes.service';
 import { QuotesSetupService } from './quotes.setup.service';
 import { QuotesWriteService } from './quotes.write.service';
@@ -37,7 +39,7 @@ export class OpportunityQuotesController {
 @Controller('quotes')
 @UseGuards(ActorGuard)
 export class QuotesController {
-  constructor(private readonly service: QuotesService, private readonly writes: QuotesWriteService, private readonly setup: QuotesSetupService) {}
+  constructor(private readonly service: QuotesService, private readonly writes: QuotesWriteService, private readonly setup: QuotesSetupService, private readonly exports: QuotesExportService) {}
 
   @Get()
   async list(@CurrentCtx() ctx: RequestCtx, @Query() q: QueryQuotesDto) {
@@ -91,6 +93,18 @@ export class QuotesController {
   @Get(':id')
   async detail(@CurrentCtx() ctx: RequestCtx, @Param('id', new ParseUUIDPipe()) id: string) {
     return { data: await this.service.detail(ctx, id) };
+  }
+
+  // Q9 / Q10 (mục 35): tải PDF / Excel của MỘT phiên bản đã lưu. Tên tệp chỉ gồm A–Z a–z 0–9 _ - . (suggestedFileName) nên đặt thẳng vào tiêu đề.
+  // Cache-Control: no-store do middleware của module đặt cho mọi phản hồi.
+  @Get(':id/versions/:no/export')
+  async exportVersion(
+    @CurrentCtx() ctx: RequestCtx, @Param('id', new ParseUUIDPipe()) id: string, @Param('no', new ParseIntPipe()) no: number, @Query('format') format: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const f = await this.exports.export(ctx, id, no, String(format ?? ''));
+    res.set({ 'Content-Type': f.contentType, 'Content-Disposition': 'attachment; filename="' + f.fileName + '"', 'X-Content-Type-Options': 'nosniff', 'Content-Length': String(f.buffer.length) });
+    return new StreamableFile(f.buffer);
   }
 
   // ───── Q5a: ghi ─────

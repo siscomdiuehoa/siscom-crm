@@ -4,6 +4,7 @@ import { AuditModule } from '../../common/audit/audit.module';
 import { AuthModule } from '../../common/auth/auth.module';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { OpportunityQuotesController, QuotesController } from './quotes.controller';
+import { QuotesExportService } from './quotes.export.service';
 import { QuotesService } from './quotes.service';
 import { QuotesSetupService } from './quotes.setup.service';
 import { QuotesWriteService } from './quotes.write.service';
@@ -21,7 +22,7 @@ export function quoteNoStore(_req: Request, res: Response, next: NextFunction): 
 @Module({
   imports: [AuthModule, AuditModule, PrismaModule],
   controllers: [OpportunityQuotesController, QuotesController],
-  providers: [QuotesService, QuotesWriteService, QuotesSetupService],
+  providers: [QuotesService, QuotesWriteService, QuotesSetupService, QuotesExportService],
   // BIZ-02: QuickQuoteModule (POST /quotes/quick) gọi lại lõi ghi / đọc trong giao dịch của nó.
   exports: [QuotesService, QuotesWriteService],
 })

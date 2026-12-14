@@ -3,6 +3,7 @@ import { Badge, Button, EmptyState } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { STATE_META, printLayout } from './quotesModel.js';
 import { QuoteNoAccess } from './QuotesPage.jsx';
+import { QuoteExportButtons } from './QuoteExportButtons.jsx';
 import { SISCOM_V1_CSS, SiscomV1Sheet } from './print/siscom-v1.jsx';
 import { SISCOM_PL1_CSS, SiscomPl1Sheet } from './print/siscom-pl1.jsx';
 
@@ -68,6 +69,7 @@ export function QuotePrint({ ui, id, no = 'latest' }) {
         <span style={{ font: 'var(--type-mono)', color: 'var(--text-3)' }}>{q.code + ' v' + v.versionNo}</span>
         <Badge size="sm" tone={meta.tone}>{meta.label}</Badge>
         <span style={{ flex: 1 }} />
+        <QuoteExportButtons ui={ui} ctl={ctl} q={q} no={v.versionNo} />
         <Button size="sm" icon="printer" onClick={doPrint}>In / Lưu PDF</Button>
       </div>
       <div role="note" style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>
