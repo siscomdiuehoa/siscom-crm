@@ -85,7 +85,8 @@ export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Bu
     defaultStyle: { font: 'Body', fontSize: FS, lineHeight: 1.25 },
     footer: (p: number, n: number) => ({ text: 'Trang ' + p + ' / ' + n, alignment: 'center', fontSize: px(10), margin: [0, 10, 0, 0] }),
     content: [
-      { columnGap: px(18), margin: [0, 0, 0, px(12)], columns: [
+      // Owner 14/12/2026: tách khối tên công ty xa phần thông tin khách hơn (12px -> 28px).
+      { columnGap: px(18), margin: [0, 0, 0, px(28)], columns: [
         { image: dataUrl(logo), fit: [200, px(58)], width: 'auto', margin: [0, px(14), 0, 0] },
         { width: '*', stack: [
           { text: COMPANY.name, bold: true, fontSize: px(13) },

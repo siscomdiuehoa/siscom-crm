@@ -24,6 +24,15 @@ describe('Q9 — định nghĩa PDF báo giá', () => {
     expect(json(def)).not.toContain('BẢN NHÁP');
     expect(json(def.content)).not.toContain(seal);
   });
+  // Owner 14/12/2026: "header này nó đang sát với thông tin bên dưới quá, cho nó tách ra xa chút".
+  it('khoảng trống dưới khối tên công ty ≥ 18pt (trước 9pt), khối thông tin khách giữ nguyên', () => {
+    const def = quotePdfDefinition(fakeVrv('SENT'), 'BG-0099', logo, seal);
+    const blocks = def.content as Array<{ columns?: unknown[]; margin?: number[] }>;
+    const header = blocks.find((b) => Array.isArray(b.columns) && json(b).includes('Website'))!;
+    const info = blocks.find((b) => Array.isArray(b.columns) && json(b).includes('Khách hàng / Client'))!;
+    expect(header.margin![3]).toBeGreaterThanOrEqual(18);
+    expect(info.margin![3]).toBe(9);
+  });
   // Owner 14/12/2026: "text ở ô công suất cho nó ra giữa ô" — cột riêng (Công suất, Xuất xứ...) căn giữa.
   it('cột riêng của dòng hàng (Công suất, Xuất xứ) căn giữa ô', () => {
     const def = quotePdfDefinition(fakeVrv('SENT'), 'BG-0099', logo, seal);
