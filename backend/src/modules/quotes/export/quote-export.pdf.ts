@@ -32,7 +32,8 @@ const mm = (n: number) => (n * 72) / 25.4;
 const FS = px(11);
 const GREEN = '#1a9c3e';
 const PAD = px(6);
-const cellLayout = { hLineWidth: () => 0.75, vLineWidth: () => 0.75, hLineColor: () => '#000', vLineColor: () => '#000', paddingLeft: () => PAD, paddingRight: () => PAD, paddingTop: () => PAD * 0.7, paddingBottom: () => PAD * 0.7 };
+const PAD_X = px(4);   // lề trái / phải trong ô: pdfmake cộng lề NGOÀI độ rộng cột, lề lớn ăn mất cột Nội dung
+const cellLayout = { hLineWidth: () => 0.75, vLineWidth: () => 0.75, hLineColor: () => '#000', vLineColor: () => '#000', paddingLeft: () => PAD_X, paddingRight: () => PAD_X, paddingTop: () => PAD * 0.7, paddingBottom: () => PAD * 0.7 };
 const noTop = { ...cellLayout, hLineWidth: (i: number) => (i === 0 ? 0 : 0.75) };
 const info = (rows: Array<[string, string | null]>) => ({
   width: '*', table: { widths: ['46%', '*'], body: rows.map(([k, val]) => [{ text: k + ':', bold: true }, { text: val ?? '' }]) },
@@ -44,7 +45,11 @@ const dataUrl = (png: Buffer) => 'data:image/png;base64,' + png.toString('base64
 export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Buffer, seal: string | null) {
   const L = exportLayout(v, quoteCode); const c = v.client; const q = v.quoter; const cols = L.columns;
   const nCols = 7 + cols.length + (L.vatColumn ? 1 : 0);
-  const widths: Array<number | string> = [px(28), '*', ...cols.map(() => 46), 30, 38, 58, ...(L.vatColumn ? [30] : []), 66, 52];
+  // Owner 14/12/2026: tên / model thiết bị trên MỘT hàng như bản Excel. Cột số vừa đủ (đơn giá tới hàng tỷ, thành tiền tới chục tỷ không xuống hàng);
+  // phần còn lại của khổ giấy dồn cho cột Nội dung ('*': pdfmake tự trừ lề trang, lề trong ô, đường kẻ).
+  const fixedAfter = [22, 24, 54, ...(L.vatColumn ? [20] : []), 60, 36];
+  const fixed = [16, ...cols.map(() => 36), ...fixedAfter];
+  const widths: Array<number | string> = [fixed[0], '*', ...fixed.slice(1)];
   const th = (t: string) => ({ text: t, bold: true, alignment: 'center', fillColor: '#f0f0f0' });
   const head = [th('TT'), th('Nội dung công việc'), ...cols.map((x) => th(x.label + (x.unit ? ' (' + x.unit + ')' : ''))), th('ĐVT'), th('SL'), th('Đơn giá'), ...(L.vatColumn ? [th('VAT %')] : []), th('Thành tiền'), th('Ghi chú')];
   const body: object[][] = [head];

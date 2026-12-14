@@ -39,6 +39,28 @@ describe('Q9 — định nghĩa PDF báo giá', () => {
     const [body] = tableBodies(quotePdfDefinition(v, 'BG-0099', logo, null));
     expect(body.slice(1).map((r) => r[0].text)).toEqual(['', '1', '2']);
   });
+  // Owner 14/12/2026: "bố trí thiết bị, model thiết bị thành 1 hàng như ở bản excel, đừng có nhảy xuống hàng".
+  // pdfmake KHÔNG tính lề trong ô vào độ rộng cột => phải trừ lề trước rồi mới chia; cột Nội dung phải chiếm phần lớn.
+  it('cột "Nội dung công việc" đủ rộng cho tên / model một hàng; cả bảng vẫn vừa khổ A4 (dọc và ngang)', () => {
+    const mmPt = (n: number) => (n * 72) / 25.4;
+    const check = (def: ReturnType<typeof quotePdfDefinition>, pageW: number) => {
+      const node = (def.content as Array<{ table?: { widths?: unknown[]; body: Cell[][] }; layout?: { paddingLeft: () => number; paddingRight: () => number } }>).find((n) => n.table && n.table.widths && n.table.body[0]?.[1]?.text === 'Nội dung công việc')!;
+      const w = node.table!.widths as Array<number | string>; const padX = node.layout!.paddingLeft() + node.layout!.paddingRight();
+      // cột Nội dung là '*' (pdfmake lấp đúng phần còn lại, không tràn lề); mọi cột khác cố định
+      expect(w[1]).toBe('*');
+      const others = w.filter((x, i) => i !== 1) as number[];
+      expect(others.every((x) => typeof x === 'number')).toBe(true);
+      const room = pageW - 2 * mmPt(12) - w.length * padX - (w.length + 1) * 0.75;
+      const desc = room - others.reduce((a, b) => a + b, 0);
+      expect(desc / room).toBeGreaterThanOrEqual(0.33);   // bản Excel: cột B ~ 1/3 bề ngang
+      return desc;
+    };
+    expect(check(quotePdfDefinition(fakeVrv(), 'BG-0099', logo, null), 595.28)).toBeGreaterThanOrEqual(150);
+    const wide = { ...fakeVrv(), columns: [1, 2, 3, 4].map((i) => ({ key: 'c' + i, label: 'Cột ' + i, unit: null })) };
+    const d = quotePdfDefinition(wide as never, 'BG-0099', logo, null);
+    expect((d as { pageOrientation?: string }).pageOrientation).toBe('landscape');
+    expect(check(d, 841.89)).toBeGreaterThanOrEqual(200);
+  });
   it('trên 3 cột riêng => A4 ngang; tổng in đủ trước VAT, VAT 8 %, VAT 10 %, sau VAT', () => {
     const v = fakeVrv(); const four = { ...v, columns: [{ key: 'a', label: 'A' }, { key: 'b', label: 'B' }, { key: 'c', label: 'C' }, { key: 'd', label: 'D' }] };
     expect(quotePdfDefinition(four, 'BG-0099', logo, null).pageOrientation).toBe('landscape');
