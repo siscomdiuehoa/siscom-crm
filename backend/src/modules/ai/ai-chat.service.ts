@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { ACTOR_PROVIDER, ActorProvider, Permission, RequestCtx } from '../../common/auth/actor';
 import { DomainException } from '../../common/errors/domain.exception';
@@ -9,6 +9,7 @@ import { AI_HISTORY_MESSAGE_WINDOW } from './execution/limits';
 import { AGENT_CODES, AGENT_USE_PERMISSION, AgentCode, SourceAccessPort } from './execution/ports';
 import { ToolRegistry } from './execution/tool';
 import { APPROVED_EXTERNAL } from './guard/approved-external-prompts';
+import type { ApprovedExternal } from './execution/egress';
 import { RuleInputGuard } from './guard/input-guard';
 import { ActorPermissionGate } from './guard/permission-gate';
 import { INPUT_GUARD_RULES_VERSION, classifyText } from './guard/rules';
@@ -17,6 +18,8 @@ import { PrismaAgentConfigStore, PrismaConversationStore } from './store/config-
 import { PrismaRunStore } from './store/run-store';
 
 export const AI_PROVIDER_REGISTRY = Symbol('AI_PROVIDER_REGISTRY');
+// T1: bộ câu được gửi ra nhà cung cấp bên ngoài (module dựng bằng egressApprovedFromConfig). Không cấp = bộ đã duyệt hiện hành.
+export const AI_EGRESS_APPROVED = Symbol('AI_EGRESS_APPROVED');
 
 // Lớp chặn phụ TRONG TIẾN TRÌNH cho các yêu cầu BỊ TỪ CHỐI (không tạo dòng ai_run nên Q3 không đếm được): tối đa 30 lần bị
 // từ chối mỗi phút cho mỗi nhân viên, mỗi tiến trình. Đây KHÔNG phải Q3 (trần Q3 đếm trong CSDL, xem execution/limits.ts):
@@ -119,7 +122,15 @@ export class AiChatService {
   private readonly tools = new ToolRegistry();
   readonly rejections = new RejectionLimiter();
 
-  constructor(private readonly prisma: PrismaService, @Inject(ACTOR_PROVIDER) actors: ActorProvider, @Inject(AI_PROVIDER_REGISTRY) private readonly providers: AiProviderRegistry) {
+  private readonly egressApproved: ApprovedExternal;
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(ACTOR_PROVIDER) actors: ActorProvider,
+    @Inject(AI_PROVIDER_REGISTRY) private readonly providers: AiProviderRegistry,
+    @Optional() @Inject(AI_EGRESS_APPROVED) egressApproved?: ApprovedExternal,
+  ) {
+    this.egressApproved = egressApproved ?? APPROVED_EXTERNAL;
     this.gate = new ActorPermissionGate(actors);
     this.runs = new PrismaRunStore(prisma);
     this.agents = new PrismaAgentConfigStore(prisma);
@@ -192,7 +203,7 @@ export class AiChatService {
     if (this.rejections.blocked(ctx.actor.employeeId, at)) throw fail(429, 'TOO_MANY_REJECTED', 'Bạn đã gửi quá nhiều câu hỏi bị từ chối. Hãy thử lại sau.');
 
     const result: AgentRunResult = await runAgentTurn(
-      { agents: this.agents, conversations: this.conversations, access: this.access, permissions: this.gate, inputGuard: this.inputGuard, runs: this.runs, tools: this.tools, providers: this.providers, workerId: this.workerId, egressApproved: APPROVED_EXTERNAL },
+      { agents: this.agents, conversations: this.conversations, access: this.access, permissions: this.gate, inputGuard: this.inputGuard, runs: this.runs, tools: this.tools, providers: this.providers, workerId: this.workerId, egressApproved: this.egressApproved },
       { actor: ctx.actor, agentCode: conv.agentCode, conversationId: conv.id, text, requestId: typeof ctx.requestId === 'string' ? ctx.requestId.slice(0, 64) : null },
     );
 

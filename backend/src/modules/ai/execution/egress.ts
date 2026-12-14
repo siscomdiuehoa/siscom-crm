@@ -20,6 +20,11 @@ export interface ApprovedExternal {
   prompts: readonly ApprovedExternalPrompt[];
   // Lời dẫn hệ thống (ai_agent_version.system_prompt) được phép gửi, cũng kèm lớp khai báo (bảng không có cột lớp).
   systemPrompts: readonly ApprovedExternalPrompt[];
+  // T1 (Owner chốt Q4 ngày 10/12/2026): CHỈ bản thử cục bộ. Đặt thì câu của người dùng NGOÀI bộ đã duyệt được coi là lớp này
+  // (phải thuộc AI_EGRESS_ALLOWED_CLASSES, không thì vô tác dụng). Mọi chốt chặn khác giữ nguyên: lời dẫn phải đã duyệt, lớp
+  // InputGuard nhận diện phải được phép, lịch sử phải chắc do nhà cung cấp bên ngoài sinh ra, không có công cụ. Chỉ
+  // buildApprovedExternal (guard/approved-external-prompts.ts) đặt trường này, và không bao giờ ở production.
+  freeTextClass?: DataClass;
 }
 
 export type EgressOrigin = 'history' | 'input' | 'produced';
@@ -44,7 +49,9 @@ export function normalizePromptText(text: string): string {
 export function approvedPromptClass(text: string, approved: ApprovedExternal): DataClass | null {
   const key = normalizePromptText(text);
   const hit = approved.prompts.find((p) => normalizePromptText(p.text) === key);
-  return hit && AI_EGRESS_ALLOWED_CLASSES.includes(hit.dataClass) ? hit.dataClass : null;
+  if (hit) return AI_EGRESS_ALLOWED_CLASSES.includes(hit.dataClass) ? hit.dataClass : null;
+  const free = approved.freeTextClass;
+  return free !== undefined && AI_EGRESS_ALLOWED_CLASSES.includes(free) ? free : null;
 }
 
 export function isSystemPromptApproved(system: string, approved: ApprovedExternal): boolean {

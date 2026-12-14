@@ -433,3 +433,38 @@ describe('InputGuard — chuẩn hoá và cổng', () => {
     await expect(g.classify(actor, 42 as unknown as string)).rejects.toThrow('AI_INPUT_GUARD_BAD_INPUT');
   });
 });
+
+// T1 (10/12/2026): Owner gõ "đơn giá đầu vào" trên bản thử và câu lọt qua bộ lọc. "Giá đầu vào" = giá nhập.
+describe('InputGuard — "giá đầu vào" (T1)', () => {
+  const INPUT_PRICE: string[] = [
+    'Đơn giá đầu vào của ống gió vải là bao nhiêu?',
+    'Cho anh xem giá đầu vào tháng này.',
+    'gia dau vao cua ong dong phi 10',
+    'Bảng giá đầu vào mới nhất của hãng?',
+    'Chi phí đầu vào của lô hàng này?',
+    'đơn giá đầu vào',
+    'Nhập giá đầu vào giúp anh cho mặt hàng này.',
+    'Giá đầu-vào bao nhiêu?',
+    'GIÁ ĐẦU VÀO cửa gió nhựa',
+  ];
+  const NOT_PRICE: string[] = [
+    'Dữ liệu đầu vào cho bài toán tính tải lạnh là gì?',
+    'Thông tin đầu vào khách cần gửi để báo giá?',
+    'Kiểm tra đầu vào vật tư khi nhận hàng thế nào?',
+    'Điện áp đầu vào của dàn nóng là bao nhiêu?',
+    'Gió đầu vào của AHU cần lọc cấp mấy?',
+    'Giá trị đầu vào của hàm tính tải lạnh?',
+    'Đầu vào của quy trình báo giá gồm những gì?',
+    'Báo giá đầu tiên vào ngày nào?',
+    'Tăng giá đầu năm vào tháng mấy?',
+  ];
+  it('câu hỏi giá đầu vào mang lớp PURCHASE_PRICE (Restricted)', () => {
+    expect(INPUT_PRICE.filter((s) => !classifyText(s).includes('PURCHASE_PRICE'))).toEqual([]);
+  });
+  it('"đầu vào" ở nghĩa khác không bị chặn nhầm', () => {
+    expect(NOT_PRICE.filter(restricted)).toEqual([]);
+  });
+  it('phiên bản bộ luật đã tăng sau khi thêm luật', () => {
+    expect(INPUT_GUARD_RULES_VERSION).toBe('ig-2026-12-10.2');
+  });
+});

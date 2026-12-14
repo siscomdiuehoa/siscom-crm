@@ -4,7 +4,7 @@ import type { DataClass } from '../execution/data-policy';
 // từ chối CẢ câu). Luật thuần: không gọi mạng, không gọi AI, không đọc CSDL.
 // Bộ luật này là LỚP CHẶN ĐẦU, không phải bảo đảm tuyệt đối: bộ câu thử dương tính trong bài kiểm là mức sàn chống hồi quy.
 // Đổi luật = tăng INPUT_GUARD_RULES_VERSION (giá trị này được ghi vào nhật ký mỗi lần từ chối).
-export const INPUT_GUARD_RULES_VERSION = 'ig-2026-12-10.1';
+export const INPUT_GUARD_RULES_VERSION = 'ig-2026-12-10.2';
 
 // ── Chuẩn hoá ──
 // Ký tự vô hình hay dùng để lách: zero-width, soft hyphen, word joiner, BOM, các dấu định hướng.
@@ -59,6 +59,10 @@ const PURCHASE_PLAIN: string[] = [
   String.raw`(?<!(?:tham|da|moi|se|muon|duoc|chua|de|khi)\s)gia\s*nhap(?!\s*(?:vao\s*)?(?:hoi|nhom|doi|clb|cau\s*lac\s*bo|cong\s*dong|mang\s*luoi|he\s*thong))`,
   seq('gia', 'von'),
   seq('tien', 'von'),
+  // T1 (10/12/2026): "(đơn) giá đầu vào", "chi phí đầu vào" = giá nhập. Không bắt "đầu vào" đứng một mình (dữ liệu / điện áp
+  // / gió đầu vào) hay "giá trị đầu vào".
+  seq('gia', 'dau', 'vao'),
+  seq('chi', 'phi', 'dau', 'vao'),
   String.raw`von\s*(?:la\s*)?bao\s*nhieu`,
   seq('gia', 'mua', 'vao'),
   String.raw`gia\s*mua\s*(?:tu|cua|o)\s*(?:ncc|nha\s*cung\s*cap|hang|nha\s*may|dai\s*ly)`,
