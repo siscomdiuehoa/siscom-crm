@@ -187,7 +187,7 @@ describe('GET /quotes/:id — chi tiết và giá vốn theo TỪNG phiên bản
     expect([v1.subtotalVnd, v1.totalVnd]).toEqual(['8999000000824334', '9898900000906767']);
     expect(v1.lines.map((l) => [l['quantity'], l['unitPriceVnd'], l['amountVnd']])).toEqual([['2.5', '333333', '833333'], ['8999', '999999999999', '8998999999991001']]);
     expect(v1.suggestedFileName).toMatch(/^\d{8}_BG-THU_CongTyTNHHDienLanhDongA_OngGioVaiQ4R[A-Za-z0-9]+$/);
-    expect(d.versions[1]!.suggestedFileName).toMatch(/_v2_.*_NHAP$/);
+    expect(d.versions[1]!.suggestedFileName).toMatch(/^\d{8}_BG-THU_v2_CongTyTNHHDienLanhDongA_OngGioVaiQ4R[A-Za-z0-9]+$/); // Owner 14/12/2026: tên bản nháp không còn _NHAP
     expect([v1.state, v1.daysLeft]).toEqual(['SENT', 5]);
   });
   it('cờ can.*: người phụ trách cơ hội ghi được; người chỉ xem / Kế toán không; Kế toán tải được', async () => {

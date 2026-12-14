@@ -17,7 +17,7 @@ describe('Q9 — định nghĩa PDF báo giá', () => {
     expect((def as Record<string, unknown>).watermark).toBeUndefined();
     expect(json(def.content)).toContain(seal);
   });
-  // Owner 14/12/2026: "bản PDF bỏ chữ bản nháp" — bản nháp chỉ còn _NHAP ở tên tệp và không con dấu.
+  // Owner 14/12/2026: "bản PDF bỏ chữ bản nháp" — bản nháp chỉ khác ở chỗ không con dấu (tên tệp cũng bỏ _NHAP).
   it('bản nháp: KHÔNG chữ chìm "BẢN NHÁP", KHÔNG con dấu dù có ảnh dấu', () => {
     const def = quotePdfDefinition(fakeVrv('DRAFT'), 'BG-0099', logo, seal);
     expect((def as Record<string, unknown>).watermark).toBeUndefined();
