@@ -31,7 +31,7 @@ const version = (no, status, extra = {}) => ({
   client: { name: 'Chị B', contact: null, company: 'Công ty A', phone: null, email: null, address: null }, projectName: null, quoter: { name: 'Tôi', title: null, phone: null, email: null },
   intro: 'Kính gửi', terms: 'Điều khoản', paymentInfo: '', subtotalVnd: '0', base8Vnd: '0', base10Vnd: '0', vat8Vnd: '0', vat10Vnd: '0', totalVnd: '0', note: null, rejectReason: null,
   createdBy: { id: 'e-me', code: 'NV-1', fullName: 'Tôi' }, createdAt: '2026-11-25T01:00:00.000Z', updatedAt: '2026-11-25T01:00:00.000Z', sentBy: null, sentAt: null, decidedBy: null, decidedAt: null,
-  suggestedFileName: '20261120_BG-0002_CongTyA_HangMuc_NHAP', costVisible: true, lines: [], margin: { itemLines: 0, costedLines: 0, costedAmountVnd: '0', costVnd: '0', grossProfitVnd: '0' }, ...extra,
+  suggestedFileName: '20261120_BG-0002_CongTyA_HangMuc', costVisible: true, lines: [], margin: { itemLines: 0, costedLines: 0, costedAmountVnd: '0', costVnd: '0', grossProfitVnd: '0' }, ...extra,
 });
 const DETAIL = (versions, extra = {}) => ({ ...head(Q2, 'BG-0002'), versions, can: { update: true, send: true, decide: true, delete: true, export: true }, ...extra });
 

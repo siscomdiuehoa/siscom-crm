@@ -37,7 +37,7 @@ export function QuotePrint({ ui, id, no = 'latest' }) {
   React.useEffect(() => { load(); return () => { seq.current++; }; }, [load]);
   const q = st.q; const vs = q ? q.versions || [] : [];
   const v = no === 'latest' ? vs[vs.length - 1] : vs.find((x) => String(x.versionNo) === no);
-  // Tên tệp gợi ý của máy chủ (mục 4.4; nháp có _NHAP) làm tiêu đề trang: trình duyệt dùng nó làm tên khi "Lưu thành PDF". Rời trang => trả lại tiêu đề cũ.
+  // Tên tệp gợi ý của máy chủ (mục 4.4) làm tiêu đề trang: trình duyệt dùng nó làm tên khi "Lưu thành PDF". Rời trang => trả lại tiêu đề cũ.
   const fileName = v ? v.suggestedFileName : null;
   React.useEffect(() => {
     if (!fileName || typeof document === 'undefined') return undefined;

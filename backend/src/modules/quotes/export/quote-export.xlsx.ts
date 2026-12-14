@@ -113,7 +113,7 @@ export function buildQuoteXlsx(v: ExportVersion, quoteCode: string, logo: Buffer
   const cTien = cDvt + (lineVat ? 4 : 3); const cNote = cTien + 1; const last = cNote;
   const widths = [6, 38, ...cols.map(() => 12), 7, 9, 14, ...(lineVat ? [7] : []), 16, 16];
   const sh = new Sheet(); let r = 1;
-  // Owner 14/12/2026: bỏ dòng "BẢN NHÁP" ở đầu tệp Excel (bản nháp chỉ còn _NHAP ở tên tệp).
+  // Owner 14/12/2026: bỏ dòng "BẢN NHÁP" ở đầu tệp Excel (tên tệp cũng không còn _NHAP).
   const top = r;   // logo neo tại hàng này, cột A–B
   sh.text(2, r, COMPANY.name, S.co); sh.merge(2, r, last, r); r++;
   sh.text(2, r, 'Địa chỉ: ' + COMPANY.address, S.bold); sh.merge(2, r, last, r); r++;

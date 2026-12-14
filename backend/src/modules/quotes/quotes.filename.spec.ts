@@ -27,9 +27,10 @@ describe('Báo giá — tên tệp gợi ý (E7)', () => {
     expect(suggestedFileName(base)).toBe('20261124_BG-0012_CongTyTNHHDienLanhDongA_OngGioVai');
     expect(suggestedFileName({ ...base, versionNo: 2 })).toBe('20261124_BG-0012_v2_CongTyTNHHDienLanhDongA_OngGioVai');
   });
-  it('bản nháp thêm _NHAP; bản đã gửi không có', () => {
-    expect(suggestedFileName({ ...base, draft: true })).toBe('20261124_BG-0012_CongTyTNHHDienLanhDongA_OngGioVai_NHAP');
-    expect(suggestedFileName(base)).not.toMatch(/NHAP/);
+  // Owner 14/12/2026: "tên file lưu để gửi đi bỏ chữ nháp ở phía đuôi" — nháp và đã gửi cùng một tên.
+  it('bản nháp KHÔNG thêm _NHAP: cùng tên với bản đã gửi', () => {
+    expect(suggestedFileName({ ...base, draft: true })).toBe('20261124_BG-0012_CongTyTNHHDienLanhDongA_OngGioVai');
+    expect(suggestedFileName({ ...base, draft: true })).toBe(suggestedFileName(base));
   });
   it('tên khách / hạng mục rỗng => KhongTen', () => {
     expect(suggestedFileName({ ...base, clientName: null, itemName: '   ' })).toBe('20261124_BG-0012_KhongTen_KhongTen');
@@ -38,7 +39,7 @@ describe('Báo giá — tên tệp gợi ý (E7)', () => {
     const n = suggestedFileName({ ...base, code: 'BG-123456789', versionNo: 999, clientName: 'Ấ'.repeat(300), itemName: 'Ơ'.repeat(300), draft: true });
     expect(n.length).toBeLessThanOrEqual(120);
     expect(n).toMatch(/^[A-Za-z0-9_-]+$/);
-    expect(n.endsWith('_NHAP')).toBe(true);
+    expect(n).not.toMatch(/NHAP/);
     expect(n.startsWith('20261124_BG-123456789_v999_')).toBe(true);
   });
   it('mọi đầu vào chỉ ra ký tự an toàn (không dấu chấm, không khoảng trắng, không dấu gạch chéo)', () => {

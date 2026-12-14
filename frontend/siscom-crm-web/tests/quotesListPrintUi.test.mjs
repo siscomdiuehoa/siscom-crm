@@ -29,7 +29,7 @@ const version = (no, status, extra = {}) => ({
   quoter: { name: 'Nguyễn Văn Soạn', title: 'Kỹ sư bán hàng', phone: '0900000002', email: 'soan@example.test' },
   intro: 'Kính gửi Quý khách', terms: 'Giá chưa gồm vận chuyển\nThanh toán 50 %', paymentInfo: 'STK 000111 — Ngân hàng Z',
   subtotalVnd: '4090000', base8Vnd: '0', base10Vnd: '4090000', vat8Vnd: '0', vat10Vnd: '409000', totalVnd: '4499000', note: 'ghi chú nội bộ', rejectReason: null,
-  suggestedFileName: '20261120_BG-0001_CongTyA_OngGioXuongB' + (status === 'DRAFT' ? '_NHAP' : ''), costVisible: false,
+  suggestedFileName: '20261120_BG-0001_CongTyA_OngGioXuongB', costVisible: false,
   lines: [line(1, 'SECTION', { description: 'THIẾT BỊ THÔNG GIÓ' }), line(2, 'ITEM', { description: 'Ống gió D400', extra: { dk: '400' }, note: 'Màu xám' })], ...extra,
 });
 const DETAIL = (versions) => ({ ...row(1, null), id: QID, code: 'BG-0001', versions, can: { update: true, send: true, decide: true, delete: true, export: true } });
@@ -237,11 +237,11 @@ describe('Báo giá Q8a — trang danh sách và bản in', () => {
     assert.equal(s.style.background, '#fff'); assert.equal(s.style.color, '#000');
     await m.unmount();
   });
-  it('E6: bản nháp có chữ chìm "BẢN NHÁP"; tên tệp gợi ý (kèm _NHAP) thành tiêu đề trang để lưu PDF đúng tên, rời trang thì trả lại tiêu đề cũ', async () => {
+  it('E6: bản nháp có chữ chìm "BẢN NHÁP"; tên tệp gợi ý (nháp cùng tên, không _NHAP — Owner 14/12/2026) thành tiêu đề trang để lưu PDF đúng tên, rời trang thì trả lại tiêu đề cũ', async () => {
     doc().title = 'SISCOM CRM';
     const f = server({ detail: DETAIL([version(1, 'DRAFT')]) }); const m = await mount(f, printEl());
     assert.ok(text(sheet(m.container)).includes('BẢN NHÁP'));
-    assert.equal(doc().title, '20261120_BG-0001_CongTyA_OngGioXuongB_NHAP');
+    assert.equal(doc().title, '20261120_BG-0001_CongTyA_OngGioXuongB');
     await m.unmount();
     assert.equal(doc().title, 'SISCOM CRM');
     const f2 = server(); const m2 = await mount(f2, printEl());

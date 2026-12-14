@@ -119,7 +119,7 @@ describe('Báo giá — giá vốn [QB23]', () => {
   });
   it('tên tệp gợi ý lấy từ chính phiên bản: mã, số phiên bản, công ty khách, hạng mục', () => {
     expect(toVersionDetail(version, 'BG-0012', '2026-11-24', false).suggestedFileName).toBe('20261120_BG-0012_v2_CongTyThu_OngGioVai');
-    expect(toVersionDetail({ ...version, status: 'DRAFT', quoteDate: null, versionNo: 1 }, 'BG-0012', '2026-11-24', false).suggestedFileName).toBe('20261124_BG-0012_CongTyThu_OngGioVai_NHAP');
+    expect(toVersionDetail({ ...version, status: 'DRAFT', quoteDate: null, versionNo: 1 }, 'BG-0012', '2026-11-24', false).suggestedFileName).toBe('20261124_BG-0012_CongTyThu_OngGioVai');
   });
   it('danh sách: không có khoá giá vốn, không có dòng hàng', () => {
     const row = { id: 'q', code: 'BG-0012', itemName: 'x', isPrimary: true, version: 3, createdAt: new Date(), updatedAt: new Date(), template: { id: 't', code: 'chung', name: 'Chung' },

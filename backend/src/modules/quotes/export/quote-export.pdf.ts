@@ -3,7 +3,7 @@ import { ASSET_DIR, COMPANY, dmy, ExportVersion, exportLayout, extraOf, fmtQty, 
 
 // Q9 — Tải PDF (docs/QUOTES_DESIGN.md mục 35). Dựng trên MÁY CHỦ bằng pdfmake@0.3.16 (Owner duyệt 08/12/2026, ghim cứng) + phông Arimo (OFL-1.1, nhúng vào tệp),
 // theo bố cục in siscom-v1 / siscom-pl1 (Owner chốt mẫu 08/12/2026). Không đọc URL nào (setUrlAccessPolicy chặn hết): ảnh logo / con dấu là data URL.
-// Ngày tạo cố định theo ngày báo giá => tải lại cùng phiên bản ra cùng tệp. Bản nháp: không con dấu (Owner 14/12/2026 bỏ chữ chìm "BẢN NHÁP"; còn _NHAP ở tên tệp). Cột riêng căn giữa. Không có giá vốn.
+// Ngày tạo cố định theo ngày báo giá => tải lại cùng phiên bản ra cùng tệp. Bản nháp: không con dấu (Owner 14/12/2026 bỏ chữ chìm "BẢN NHÁP" và hậu tố _NHAP ở tên tệp). Cột riêng căn giữa. Không có giá vốn.
 
 interface PdfDoc { getBuffer(): Promise<Uint8Array> }
 // pdfmake chỉ được đọc đúng hai tệp phông Arimo trên đĩa (so đường dẫn đã chuẩn hoá — không lọt bằng ../). Mọi tệp khác bị từ chối.

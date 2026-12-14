@@ -69,9 +69,9 @@ describe('Q10 qua service — Kinh doanh tải Excel báo giá của cơ hội m
     expect(audits[0]).toMatchObject({ action: 'quote.export', entityType: 'quote', entityCode: 'BG-0042', changes: { format: 'xlsx', versionNo: 1, status: 'SENT' }, actorEmployeeId: ME.employeeId });
     expect(JSON.stringify(audits[0])).not.toMatch(/2200|2000|Khách thử|Công ty thử/);
   });
-  it('bản nháp: tên tệp có _NHAP', async () => {
+  it('bản nháp: tên tệp KHÔNG có _NHAP (Owner 14/12/2026)', async () => {
     const { svc } = setup(SALES, quote(ME.employeeId, [version({ status: 'DRAFT' })]));
-    expect((await svc.export(ctx, quote().id, 1, 'xlsx')).fileName).toBe('20261214_BG-0042_CongTyThu_HangMucThu_NHAP.xlsx');
+    expect((await svc.export(ctx, quote().id, 1, 'xlsx')).fileName).toBe('20261214_BG-0042_CongTyThu_HangMucThu.xlsx');
   });
 });
 
