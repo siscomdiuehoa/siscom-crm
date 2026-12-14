@@ -34,7 +34,7 @@ echo "DB tam dong thoi: $name (da migrate)"
 s9_rollback() {
   # Bao gia Q2 (moi nhat): bang quote tro toi opportunity => go TRUOC T-07 (bang rong, chi co dong nap san => rollback chay sach; migrate deploy sau do ap lai).
   # Bang gia (moi hon Bao gia Q2): price_list tro toi quote_template => go TRUOC Q2 (Owner cho phep sua CI 14/12/2026).
-  psql -X -q -v ON_ERROR_STOP=1 -d "$name" -f "$docs/PRICE_LIST_ROLLBACK.sql.txt" >/dev/null || { echo "FAIL rollback Bang gia truoc khi dien tap rollback S2"; exit 1; }
+  bash "$(dirname "${BASH_SOURCE[0]}")/unapply-after-q2.sh" "$name" "$docs"
   psql -X -q -v ON_ERROR_STOP=1 -d "$name" -f "$docs/QUOTES_Q2_ROLLBACK.sql.txt" >/dev/null || { echo "FAIL rollback Bao gia Q2 truoc khi dien tap rollback S2"; exit 1; }
   psql -X -q -v ON_ERROR_STOP=1 -d "$name" -f "$docs/SALES_T07_SEARCH_FOLD_ROLLBACK.sql.txt" >/dev/null || { echo "FAIL rollback Sales T-07 truoc khi dien tap rollback S2"; exit 1; }
   psql -X -q -v ON_ERROR_STOP=1 -d "$name" -f "$docs/SALES_S9_DOCUMENT_ROLLBACK.sql.txt" >/dev/null || { echo "FAIL rollback Sales S9b truoc khi dien tap rollback S2"; exit 1; }

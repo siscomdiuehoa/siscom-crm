@@ -31,7 +31,7 @@ GRANT SET ON PARAMETER app.actor_employee_id, app.priv_request_id TO $owner;
 SQL
 deploy() { ( cd "$backend" && DATABASE_URL="$url" MIGRATE_DATABASE_URL= npx prisma migrate deploy >/dev/null ); }
 q() { psql -X -q -tA -v ON_ERROR_STOP=1 -d "$url" -c "$1"; }
-rollback() { psql -X -q -v ON_ERROR_STOP=1 -d "$url" -f "$docs/QUOTES_Q2_ROLLBACK.sql.txt"; }
+rollback() { bash "$(dirname "${BASH_SOURCE[0]}")/unapply-after-q2.sh" "$url" "$docs" && psql -X -q -v ON_ERROR_STOP=1 -d "$url" -f "$docs/QUOTES_Q2_ROLLBACK.sql.txt"; }   # Bang gia (moi hon) go truoc
 applied="to_regclass('public.quote_line') IS NOT NULL AND (SELECT count(*) = 1 FROM public.quote_template WHERE code = 'chung') AND public.fn_auth_perm_class('quote.read') = 'BIZ' AND public.fn_next_quote_code() = 'BG-0001'"
 deploy
 echo "DB tam dong thoi Q2: $name (da migrate)"
