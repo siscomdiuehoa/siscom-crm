@@ -85,6 +85,8 @@ export function createCustomerApi(config, fetchImpl, options) {
       throw e;
     }
     if (raw) return { blob, rows: Number(header(res, 'X-Export-Rows')), skipped: Number(header(res, 'X-Export-Skipped') || 0), exportId: header(res, 'X-Export-Id'), disposition: header(res, 'Content-Disposition') };
+    // opts.envelope (BIZ-02 PR B): cần cả cờ ngoài `data` — POST /quotes/quick trả { data, replayed } (200 replayed = lần gửi lại của một lần đã lưu).
+    if (opts && opts.envelope) return json && typeof json === 'object' ? { data: json.data, replayed: json.replayed === true } : null;
     return json ? json.data : null;
   }
   function header(res, name) { try { return res.headers && typeof res.headers.get === 'function' ? res.headers.get(name) : null; } catch (e) { return null; } }
@@ -132,6 +134,8 @@ export function createCustomerApi(config, fetchImpl, options) {
       if (!/^\/(quotes(\/|\?|$)|opportunities\/[0-9a-fA-F-]{36}\/quotes(\/|\?|$))/.test(p) || /\.\.|\/\//.test(p)) throw new Error('Đường dẫn API báo giá không hợp lệ.');
       return await call(method, p, body);
     },
+    // BIZ-02 PR B: lưu MỘT lần (khách mới? + cơ hội mới? + báo giá + nội dung) — docs/QUOTES_DESIGN.md mục 34. Trả { data, replayed }.
+    async quoteQuick(body) { return await call('POST', '/quotes/quick', body, { envelope: true }); },
     qs,
   };
 }

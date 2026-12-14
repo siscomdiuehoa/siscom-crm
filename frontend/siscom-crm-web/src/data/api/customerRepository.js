@@ -251,6 +251,11 @@ export function createCustomerRepository({ env, fetchImpl, local, auth, session 
       sent = false;
       try { return await api.quoteRequest(method, path, body); } catch (err) { throw classify(err); }
     },
+    // BIZ-02 PR B: lưu MỘT lần (POST /quotes/quick). Trả { data, replayed }. Không thử lại ngầm — trang quyết định (Q3).
+    async quoteQuick(body) {
+      sent = false;
+      try { return await api.quoteQuick(body); } catch (err) { throw classify(err); }
+    },
     qs: api.qs,
   };
 }

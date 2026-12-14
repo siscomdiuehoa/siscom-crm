@@ -1,5 +1,6 @@
 import React from 'react';
 import { Button, EmptyState, Icon, Input, Radio, Select } from '../../ds/index.js';
+import { setLeaveGuard } from '../../app/leaveGuard.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { CustomerPicker } from '../opportunities/OpportunitiesPage.jsx';
@@ -8,17 +9,28 @@ import { scopeOfUi } from '../opportunities/OpportunityActions.jsx';
 import { QuoteEditor } from './QuoteEditor.jsx';
 import { quoteCan } from './QuotesTab.jsx';
 import { SHEET_ROWS } from './quoteSheet.js';
-import { EMPTY_QUICK, NEW_OPPORTUNITY, clientPrefill, draftFromTemplate, eligibleOpportunities, getUnfinishedSave, mergeProgress, runQuickSave, setUnfinishedSave, takeCustomerPreset } from './quoteQuickCreate.js';
+import { validateDraft } from './quotesModel.js';
+import { EMPTY_QUICK, NEW_OPPORTUNITY, QUICK_GUARDED, abandonUnverified, afterQuickSend, buildQuickBody, clientPrefill, draftFromTemplate, eligibleOpportunities,
+  initialQuickState, newClientQuoteId, quickFieldErrors, startQuickSend, takeCustomerPreset, validateQuick } from './quoteQuickCreate.js';
 
-// Báo giá — trang "Tạo báo giá" (#/quotes/new; docs/QUOTES_DESIGN.md mục 27): MỘT trang để lập báo giá từ đầu — chọn khách, loại báo giá, hạng mục,
-// rồi nhập ngay thông tin khách, dòng hàng, điều khoản và lưu một lần. Không có hộp thoại. Báo giá vẫn luôn thuộc một cơ hội: khách đang có cơ hội mở
-// mà người dùng lập báo giá được => gắn vào đó (đổi được); chưa có => cơ hội mới được tạo ngầm khi lưu (tiêu đề = hạng mục).
-// Chỉ dùng API đã có; chưa lưu thì chưa có gì trên máy chủ; không lưu gì vào bộ nhớ trình duyệt.
+// Báo giá — trang "Tạo báo giá" (#/quotes/new; docs/QUOTES_DESIGN.md mục 27 + mục 34): MỘT trang để lập báo giá từ đầu — chọn khách, loại báo giá,
+// hạng mục, rồi nhập ngay thông tin khách, dòng hàng, điều khoản. Báo giá vẫn luôn thuộc một cơ hội: khách đang có cơ hội mở mà người dùng lập báo
+// giá được => gắn vào đó (đổi được); chưa có => cơ hội mới (tiêu đề = hạng mục).
+// BIZ-02 PR B: bấm "Lưu báo giá" = MỘT lệnh POST /quotes/quick (khách mới + người liên hệ chính + cơ hội mới + báo giá + nội dung trong một giao dịch
+// của máy chủ). Khoá chống ghi lặp (clientQuoteId) do trang sinh và chỉ nằm trong bộ nhớ của trang (Q4) — không ghi bộ nhớ trình duyệt, nên tải
+// lại trang là mất khoá (giới hạn đã ghi ở mục 34). Mất phản hồi => tự gửi lại MỘT lần đúng bản chụp (Q3), sau đó nút "Thử lại".
 export const mayQuickCreate = (ui) => { const s = scopeOfUi(ui)('quote.create'); return s === 'ALL' || s === 'OWN'; };
+// Q3: chờ chừng này rồi mới tự gửi lại (cùng bản chụp, cùng khoá) — một lần duy nhất cho mỗi khoá.
+export const QUICK_AUTO_RETRY_MS = 1000;
 const card = (ui) => ({ padding: ui.mobile ? 14 : 20, display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 });
-
 const NOTE_KEYS = ['intro', 'terms', 'paymentInfo', 'note'];
 const trimmed = (x) => String(x == null ? '' : x).trim();
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+const warnRow = { font: 'var(--type-sm)', color: 'var(--warning-text)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' };
+// Hộp hỏi khi rời trang lúc lần lưu đang gửi / chưa rõ / chưa xác minh (chốt ở App: cả ui.navigate lẫn đổi địa chỉ — nút Back, gõ địa chỉ).
+const LEAVE = { title: 'Rời trang khi báo giá chưa lưu xong?', description: 'Báo giá đang được gửi hoặc chưa rõ đã lưu hay chưa. Rời trang thì trang này mất dấu lần lưu — lập lại có thể tạo báo giá thứ hai. Nên ở lại tới khi có kết quả.',
+  icon: 'triangle-alert', tone: 'error', confirmLabel: 'Vẫn rời trang', cancelLabel: 'Ở lại trang' };
+
 export function QuoteNewPage({ ui }) {
   const opps = ui.customerApi.opportunities; const quotes = ui.customerApi.quotes;
   const os = useCustomerApiState(opps);
@@ -31,27 +43,30 @@ export function QuoteNewPage({ ui }) {
   const [f, setF] = React.useState(EMPTY_QUICK);
   const [tpl, setTpl] = React.useState({ status: 'loading', items: [], error: null });
   const [mine, setMine] = React.useState({ status: 'idle', items: [], error: null });   // cơ hội đang mở của khách mà mình lập báo giá được
-  // PR277-R2-BIZ-02: lần lưu chưa xong ở lần mở trang TRƯỚC (đã rời trang rồi quay lại): bước chưa rõ kết quả vẫn chặn lưu; mã đã tạo được nhắc lại.
-  const [carried, setCarried] = React.useState(() => getUnfinishedSave());
-  const [progress, setProgress] = React.useState(() => (carried && carried.stage ? { uncertain: carried.stage } : {}));   // việc đã xong trên máy chủ ở lần lưu trước (cơ hội / báo giá)
-  const finished = React.useRef(false);
   const [errs, setErrs] = React.useState({});
-  const [running, setRunning] = React.useState(false);
-  const started = !!(progress.createdCustomer || progress.createdOpportunity || progress.quote);                     // đã có thứ được tạo => khoá khách / cơ hội / loại
 
-  // Ghi lại dấu vết lần lưu chưa xong (chỉ bước + mã) để lần mở trang sau còn thấy; lưu thành công hoặc người dùng xác nhận thì xoá.
-  const code = (o) => (o && o.code) || null;
-  const trace = { stage: progress.uncertain || null, customer: code(progress.createdCustomer) || (carried && carried.customer) || null, opportunity: code(progress.createdOpportunity) || (carried && carried.opportunity) || null, quote: code(progress.quote) || (carried && carried.quote) || null };
-  const traceKey = [trace.stage, trace.customer, trace.opportunity, trace.quote].join('|');
-  React.useEffect(() => { if (!finished.current) setUnfinishedSave(trace); }, [traceKey]);
-  // Tải lại / đóng trang khi đang lưu, khi chưa rõ kết quả, hoặc khi mới tạo được một phần => trình duyệt hỏi lại (dấu vết trong bộ nhớ sẽ mất nếu tải lại).
-  const guard = running || started || !!progress.uncertain;
+  // ───── Trạng thái lưu (kế hoạch BIZ-02 mục 3.4): editing · sending · uncertain · unverified · saved ─────
+  const [qs, setQs] = React.useState(() => initialQuickState(newClientQuoteId()));
+  const qsRef = React.useRef(qs);   // đọc đồng bộ (chốt rời trang, lần gửi lại) — luôn cập nhật cùng lúc với state
+  const putQs = (n) => { qsRef.current = n; setQs(n); };
+  const [autoWait, setAutoWait] = React.useState(false);   // đang chờ / đang chạy lần tự gửi lại (Q3)
+  const autoUsedFor = React.useRef(null);                   // khoá đã dùng lần tự gửi lại
+  const lastForm = React.useRef(null);                      // biểu mẫu của lần bấm "Lưu báo giá" (ghi nhớ mặc định sau khi lưu xong)
+  const [savedQuote, setSavedQuote] = React.useState(null);   // báo giá vừa lưu { id, code } — nút mở lại ở khung "Tình trạng lưu"
+  const alive = React.useRef(true);
+  React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const guarded = QUICK_GUARDED.has(qs.phase);
+  const locked = guarded || qs.phase === 'saved';           // B2: khoá MỌI ô — nội dung đã gửi là bản chụp, sửa trên trang không có tác dụng
+  // Chốt rời trang trong ứng dụng (ui.navigate + đổi địa chỉ): hỏi khi đang gửi / chưa rõ / chưa xác minh. Rời trang => gỡ chốt.
+  React.useEffect(() => setLeaveGuard(() => (QUICK_GUARDED.has(qsRef.current.phase) ? LEAVE : null)), []);
+  // Tải lại / đóng tab khi đang gửi / chưa rõ / chưa xác minh => trình duyệt hỏi lại (khoá chỉ nằm trong trang, tải lại là mất — E1).
   React.useEffect(() => {
-    if (!guard || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
+    if (!guarded || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined;
     const h = (e) => { e.preventDefault(); e.returnValue = ''; return ''; };
     window.addEventListener('beforeunload', h);
     return () => window.removeEventListener('beforeunload', h);
-  }, [guard]);
+  }, [guarded]);
+
   React.useEffect(() => { if (mayNewOpp) opps.loadMeta(); }, [opps, mayNewOpp]);
   React.useEffect(() => { let live = true; quotes.templates().then((r) => {
     if (!live) return;
@@ -111,108 +126,151 @@ export function QuoteNewPage({ ui }) {
 
   const clear = (k) => setErrs((x) => { if (!x[k]) return x; const n = { ...x }; delete n[k]; return n; });
   const set = (k) => (v) => { setF((x) => ({ ...x, [k]: v && v.target ? v.target.value : v })); clear(k); };
-  const isNew = f.target === NEW_OPPORTUNITY && !progress.createdOpportunity;
+  const isNew = f.target === NEW_OPPORTUNITY;
   const needProject = isNew && typeRequiresProject(meta, f.typeId);
-  const made = progress.createdOpportunity || null;
-  const targets = (made ? [made] : mine.items).map((o) => ({ value: o.id, label: o.code + ' · ' + o.title }));
-  const targetOptions = made ? targets : targets.concat(mayNewOpp ? [{ value: NEW_OPPORTUNITY, label: 'Tạo cơ hội mới' }] : []);
-  const blocked = (!!cust && mine.status === 'ready' && !mine.items.length && !mayNewOpp && !made) || (!!newCust && !mayNewOpp && !made);
-  // Lưu khách mới bằng đúng đường của màn hình Quản lý khách hàng (POST /customers, rồi người liên hệ chính nếu có tên).
-  const customers = { create: async (nc) => {
-    const r = await ui.customerApi.submit({ name: nc.name, phone: nc.phone, email: nc.email, address: nc.address }, nc.contactName);
-    if (r.duplicate) return r;
-    if (!r.ok) return { ok: false, error: r.error, fieldErrors: r.error && r.error.field ? { [r.error.field]: r.error.message } : {} };
-    return { ok: true, customer: { id: r.customer.id, code: r.customer.code, name: r.customer.name }, contactError: r.contactError || null };
-  } };
+  const targets = mine.items.map((o) => ({ value: o.id, label: o.code + ' · ' + o.title }));
+  const targetOptions = targets.concat(mayNewOpp ? [{ value: NEW_OPPORTUNITY, label: 'Tạo cơ hội mới' }] : []);
+  const blocked = (!!cust && mine.status === 'ready' && !mine.items.length && !mayNewOpp) || (!!newCust && !mayNewOpp);
   const template = tpl.items.find((x) => x.id === f.templateId) || null;
   // Bản nháp tại chỗ theo loại đang chọn (đổi loại => dựng lại vì cột riêng và cách tính VAT khác nhau).
   // Ngày báo giá mặc định = hôm nay (giờ Việt Nam), hiệu lực đến = hôm nay + số ngày hiệu lực của loại; cả hai sửa được.
   const today = React.useMemo(() => todayVN(), []);
   const draft = React.useMemo(() => (template ? draftFromTemplate(template, today) : null), [template, today]);
 
+  // Lưu xong (201, hoặc 200 replayed của lần gửi lại): báo và MỞ báo giá ngay; ghi nhớ mặc định chạy sau, không chờ (PR289-R1-STATE-01):
+  // thao tác phụ lỗi / treo không chặn việc mở báo giá, không đổi trạng thái lưu nên không thể gửi lại hay tạo báo giá thứ hai.
+  const onSaved = (r) => {
+    const data = r.data; const form = lastForm.current || {};
+    let sent = {}; try { sent = JSON.parse(qsRef.current.snapshot || '{}'); } catch (e) { sent = {}; }
+    setSavedQuote({ id: data.id, code: data.code });   // khung "Tình trạng lưu" luôn có nút mở báo giá đã lưu
+    if (r.replayed) ui.toast({ tone: 'warning', title: 'Báo giá ' + data.code + ' đã được lưu trước đó', message: 'Nội dung lần gửi lại không được áp dụng. Kiểm tra và sửa trên báo giá nếu cần.' });
+    else ui.toast({ tone: 'success', title: 'Đã tạo báo giá', message: data.code + (sent.opportunity && sent.opportunity.new && data.opportunity ? ' · cơ hội ' + data.opportunity.code : '') + (sent.customer && sent.customer.new && data.customer ? ' · khách hàng mới ' + data.customer.code : '') });
+    ui.navigate('/quotes/' + data.id);
+    try { rememberDefaults(data, form, sent); } catch (e) { /* thao tác phụ: báo giá đã lưu và đã mở */ }
+  };
+  // Chạy một thao tác ghi nhớ ở nền: lỗi (kể cả ném ngay / Promise reject) hoặc { ok: false } => chỉ nhắc; treo => không ảnh hưởng gì.
+  const inBackground = (run, warn) => {
+    let p; try { p = Promise.resolve(run()); } catch (e) { p = Promise.reject(e); }
+    p.then((d) => { if (!d || !d.ok) ui.toast(warn); }, () => ui.toast(warn));
+  };
+  const rememberDefaults = (data, form, sent) => {
+    // Người dùng sửa chức vụ / điện thoại / email người báo giá => ghi lại làm mặc định cá nhân cho các báo giá sau (ô để trống = giữ mặc định cũ).
+    if (mine0 && typeof quotes.saveMyDefaults === 'function') {
+      const pick = (k) => { const x = trimmed(form[k]); return x || mine0[k] || null; };
+      const next = { quoterTitle: pick('quoterTitle'), quoterPhone: pick('quoterPhone'), quoterEmail: pick('quoterEmail'), paymentInfo: mine0.paymentInfo || '' };
+      if (['quoterTitle', 'quoterPhone', 'quoterEmail'].some((k) => next[k] !== (mine0[k] || null))) {
+        inBackground(() => quotes.saveMyDefaults(next), { tone: 'warning', title: 'Chưa ghi nhớ được thông tin người báo giá', message: 'Báo giá đã lưu. Lần sau các ô người báo giá vẫn hiện giá trị cũ.' });
+      }
+    }
+    // Mục 29: người dùng đã sửa câu chào / điều khoản / thông tin tài khoản / ghi chú nội bộ => ghi nhớ bốn giá trị của báo giá VỪA LƯU cho đúng loại này.
+    const base = noteFill || { intro: draft ? draft.intro : '', terms: draft ? draft.terms : '', paymentInfo: '', note: '' };
+    const v1 = (data.versions || [])[0];
+    const tid = sent.quote && sent.quote.templateId;
+    if (v1 && tid && typeof quotes.saveMyTemplateDefaults === 'function' && NOTE_KEYS.some((k) => trimmed(form[k]) !== trimmed(base[k]))) {
+      inBackground(() => quotes.saveMyTemplateDefaults(tid, Object.fromEntries(NOTE_KEYS.map((k) => [k, v1[k] || '']))), { tone: 'warning', title: 'Chưa ghi nhớ được điều khoản cho loại báo giá này', message: 'Báo giá đã lưu. Lần sau các ô này vẫn hiện giá trị cũ.' });
+    }
+  };
+
+  // Gửi ĐÚNG bản chụp của khoá hiện tại (B3) rồi chuyển trạng thái theo kết quả.
+  const sendSnapshot = async () => {
+    const r = await quotes.quick(JSON.parse(qsRef.current.snapshot));
+    if (!alive.current) return null;
+    const n = afterQuickSend(qsRef.current, r, newClientQuoteId());
+    putQs(n);
+    return { r, n };
+  };
+  // Q3: chưa rõ kết quả (không phải hết phiên) và khoá này chưa dùng lần tự gửi lại => chờ chút rồi gửi lại đúng bản chụp, MỘT lần.
+  const autoRetry = async (res) => {
+    if (!res || res.n.phase !== 'uncertain' || res.n.authExpired || autoUsedFor.current === res.n.key) return res;
+    autoUsedFor.current = res.n.key; setAutoWait(true);
+    await sleep(QUICK_AUTO_RETRY_MS);
+    if (!alive.current || qsRef.current.phase !== 'uncertain') return null;
+    putQs(startQuickSend(qsRef.current, null));
+    const next = await sendSnapshot();
+    if (alive.current) setAutoWait(false);
+    return next;
+  };
+  // Kết quả cuối của một lượt gửi => thứ QuoteEditor cần (lỗi tại ô / thông báo) hoặc { handled } khi khung "Tình trạng lưu" của trang tự báo.
+  const finish = async (res) => {
+    if (!res) return { handled: true };
+    const { r, n } = res;
+    if (n.phase === 'saved') { onSaved(r); return { ok: true, data: r.data }; }
+    if (n.phase !== 'editing') { setErrs({}); return { handled: true }; }
+    // Máy chủ từ chối rõ ràng ở khoá CHƯA từng chưa rõ: chắc chắn chưa lưu gì => sửa rồi lưu lại (cùng khoá; khoá trùng ngẫu nhiên thì đã đổi khoá).
+    const e = (r && r.error) || {};
+    const raw = (r && r.fieldErrors) || e.fieldErrors || {};
+    const fe = quickFieldErrors(raw); const extra = quickFieldErrors.unplaced(raw);
+    setErrs(fe);
+    const keyConflict = e.status === 409 && e.code === 'QUICK_KEY_CONFLICT';
+    const error = keyConflict ? { title: 'Chưa lưu được báo giá', message: 'Chưa có gì được lưu (mã chống lưu trùng bị trùng ngẫu nhiên, đã đổi mã). Kiểm tra rồi bấm "Lưu báo giá" lần nữa.' }
+      : { title: e.title || 'Chưa lưu được báo giá', message: extra.length ? extra.join(' ') : e.message || '' };
+    return { ok: false, error, fieldErrors: fe };
+  };
+
   const submit = async (form) => {
-    setRunning(true);
-    let r;
+    if (qsRef.current.phase !== 'editing') return { handled: true };
     // Khách mới: thông tin lấy từ CHÍNH các ô của khối "Khách hàng" (Công ty = tên khách, Khách hàng / Client = người liên hệ chính).
     const nc = newCust ? { name: form.clientCompany, contactName: form.clientName, phone: form.clientPhone, email: form.clientEmail, address: form.clientAddress } : null;
-    try { r = await runQuickSave({ opps, quotes, customers }, { ...f, customerId: custId, newCustomer: nc }, form, progress); } finally { setRunning(false); }
-    // PR277-R1-BIZ-01: kể cả khi nhận "đang lưu dở" (duplicate) vẫn phải giữ khách / cơ hội / báo giá đã tạo; tiến độ chỉ tăng.
-    setProgress((p) => mergeProgress(p, r.progress));
-    if (r.duplicate) return r;
-    // PR277-R1-BIZ-02: lần lưu trước không rõ kết quả => không gọi máy chủ; người dùng kiểm tra rồi xác nhận ở khung "Tình trạng lưu".
-    if (r.uncertain) return { ...r, error: { title: 'Chưa rõ kết quả lần lưu trước', message: 'Hệ thống không tự lưu lại để tránh tạo trùng. Kiểm tra rồi bấm "Tôi đã kiểm tra, cho phép lưu lại" ở khung Tình trạng lưu.' } };
-    if (r.progress && r.progress.contactWarning && !progress.contactWarning) ui.toast({ tone: 'warning', title: 'Đã lưu khách hàng, chưa lưu người liên hệ', message: r.progress.contactWarning });
-    if (r.ok) {
-      // Người dùng sửa chức vụ / điện thoại / email người báo giá => ghi lại làm mặc định cá nhân cho các báo giá sau (ô để trống = giữ mặc định cũ).
-      // Ghi không được thì báo giá vẫn đã lưu xong: chỉ nhắc, không chặn.
-      if (mine0 && typeof quotes.saveMyDefaults === 'function') {
-        const pick = (k) => { const x = String(form[k] == null ? '' : form[k]).trim(); return x || mine0[k] || null; };
-        const next = { quoterTitle: pick('quoterTitle'), quoterPhone: pick('quoterPhone'), quoterEmail: pick('quoterEmail'), paymentInfo: mine0.paymentInfo || '' };
-        if (['quoterTitle', 'quoterPhone', 'quoterEmail'].some((k) => next[k] !== (mine0[k] || null))) {
-          const d = await quotes.saveMyDefaults(next);
-          if (!d.ok) ui.toast({ tone: 'warning', title: 'Chưa ghi nhớ được thông tin người báo giá', message: 'Báo giá đã lưu. Lần sau các ô người báo giá vẫn hiện giá trị cũ.' });
-        }
-      }
-      // Mục 29: người dùng đã sửa câu chào / điều khoản / thông tin tài khoản / ghi chú nội bộ => ghi nhớ bốn giá trị của báo giá VỪA LƯU cho đúng loại này.
-      const base = noteFill || { intro: draft ? draft.intro : '', terms: draft ? draft.terms : '', paymentInfo: '', note: '' };
-      const v1 = (r.data.versions || [])[0];
-      if (v1 && f.templateId && typeof quotes.saveMyTemplateDefaults === 'function' && NOTE_KEYS.some((k) => trimmed(form[k]) !== trimmed(base[k]))) {
-        const d = await quotes.saveMyTemplateDefaults(f.templateId, Object.fromEntries(NOTE_KEYS.map((k) => [k, v1[k] || ''])));
-        if (!d.ok) ui.toast({ tone: 'warning', title: 'Chưa ghi nhớ được điều khoản cho loại báo giá này', message: 'Báo giá đã lưu. Lần sau các ô này vẫn hiện giá trị cũ.' });
-      }
-      ui.toast({ tone: 'success', title: 'Đã tạo báo giá', message: r.data.code + (r.progress && r.progress.createdOpportunity ? ' · cơ hội ' + r.progress.createdOpportunity.code : '') + (r.progress && r.progress.createdCustomer ? ' · khách hàng mới ' + r.progress.createdCustomer.code : '') });
-      finished.current = true; setUnfinishedSave(null);   // PR277-R2-BIZ-02: xong hẳn => không để lại dấu vết cho lần mở trang sau
-      ui.navigate('/quotes/' + r.data.id);
-      return r;
-    }
-    // Lỗi của khách mới hiện ngay tại ô tương ứng của khối "Khách hàng" (tên khách = ô Công ty).
-    const fe = { ...(r.fieldErrors || {}) };
+    const fe = { ...validateQuick({ ...f, customerId: custId, newCustomer: nc }, meta), ...validateDraft(form) };
     if (fe.newCustomerName) fe.clientCompany = fe.newCustomerName;
     if (fe.newCustomerPhone) fe.clientPhone = fe.newCustomerPhone;
-    setErrs(fe);
-    if (r.invalid && Object.keys(fe).some((k) => !k.startsWith('lines') && k !== 'vatPercent')) return { ...r, fieldErrors: fe, error: { title: 'Còn ô chưa điền', message: 'Điền các ô được đánh dấu rồi lưu lại.' }, invalid: false };
-    return { ...r, fieldErrors: fe };
+    if (Object.keys(fe).length) {
+      setErrs(fe);
+      if (Object.keys(fe).some((k) => !k.startsWith('lines') && k !== 'vatPercent')) return { ok: false, invalid: false, fieldErrors: fe, error: { title: 'Còn ô chưa điền', message: 'Điền các ô được đánh dấu rồi lưu lại.' } };
+      return { ok: false, invalid: true, fieldErrors: fe };
+    }
+    setErrs({});
+    lastForm.current = form;
+    putQs(startQuickSend(qsRef.current, buildQuickBody({ key: qsRef.current.key, quick: f, customerId: custId, newCustomer: nc, draft: form, meta })));
+    return finish(await autoRetry(await sendSnapshot()));
+  };
+  // "Thử lại" (sau lần tự gửi lại): gửi lại đúng bản chụp với cùng khoá.
+  const retry = async () => {
+    if (qsRef.current.phase !== 'uncertain' || autoWait) return;
+    putQs(startQuickSend(qsRef.current, null));
+    await finish(await sendSnapshot());
+  };
+  // Thoát "chưa xác minh được" CHỈ bằng nút này + xác nhận (B9): khoá mới, mở lại biểu mẫu (nội dung đang có giữ nguyên).
+  const abandon = () => {
+    if (typeof ui.confirm !== 'function') return;
+    ui.confirm({ title: 'Lập báo giá khác?', description: 'Chỉ bấm tiếp khi đã mở danh sách báo giá và KHÔNG thấy báo giá vừa lưu. Nếu lần trước đã lưu, bấm tiếp có thể tạo báo giá thứ hai.',
+      icon: 'triangle-alert', tone: 'error', confirmLabel: 'Lập báo giá khác', cancelLabel: 'Quay lại kiểm tra',
+      onConfirm: () => { putQs(abandonUnverified(qsRef.current, newClientQuoteId())); setAutoWait(false); } });
   };
 
   const allFill = React.useMemo(() => (quoterFill || prefill || noteFill ? { ...(quoterFill || {}), ...(prefill || {}), ...(noteFill || {}) } : null), [quoterFill, prefill, noteFill]);
   // Khách mới không cần qua ô tìm (Owner 04/12/2026): chưa chọn khách mà gõ thẳng vào ô Công ty => coi là khách mới (cần quyền thêm khách).
   // Người dùng vẫn quay lại ô tìm được bằng nút "Chọn khách có sẵn".
-  const onHead = (k, val) => { if (k === 'clientCompany' && !cust && !newCust && mayNewCust && !started && String(val || '').trim()) { setNewCust({ name: String(val) }); clear('customerId'); } };
-  const carriedCodes = carried ? [carried.customer && 'khách hàng ' + carried.customer, carried.opportunity && 'cơ hội ' + carried.opportunity, carried.quote && 'báo giá ' + carried.quote].filter(Boolean).join(', ') : '';
+  const onHead = (k, val) => { if (k === 'clientCompany' && !cust && !newCust && mayNewCust && !locked && String(val || '').trim()) { setNewCust({ name: String(val) }); clear('customerId'); } };
+  const saveState = (autoWait && (qs.phase === 'uncertain' || qs.phase === 'sending')) ? (
+    <div role="status" style={warnRow}><Icon name="refresh-cw" size={14} />Chưa nhận được phản hồi của máy chủ — đang gửi lại đúng nội dung vừa rồi (cùng mã, không tạo trùng)…</div>
+  ) : qs.phase === 'uncertain' ? (
+    <div role="alert" style={warnRow}>
+      <span style={{ flex: 1, minWidth: 0 }}>{qs.authExpired
+        ? 'Phiên đăng nhập đã hết hạn nên chưa rõ báo giá đã được lưu hay chưa. Đăng nhập lại rồi bấm "Thử lại" — hệ thống gửi lại đúng nội dung vừa rồi, không tạo trùng.'
+        : 'Chưa rõ báo giá đã được lưu hay chưa (mất kết nối hoặc máy chủ chưa trả lời). Bấm "Thử lại" để gửi lại đúng nội dung vừa rồi — hệ thống không tạo trùng. Các ô bị khoá tới khi có kết quả.'}</span>
+      <Button size="sm" variant="secondary" icon="refresh-cw" onClick={retry}>Thử lại</Button>
+    </div>
+  ) : qs.phase === 'unverified' ? (
+    <div role="alert" style={warnRow}>
+      <span style={{ flex: 1, minWidth: 0 }}>Không xác minh được lần lưu trước, có thể báo giá đã được lưu. Hãy mở danh sách báo giá để kiểm tra: nếu đã có thì mở báo giá đó để làm tiếp; chỉ khi chắc chắn chưa có mới lập báo giá khác.</span>
+      <a href="#/quotes" target="_blank" rel="noopener noreferrer" style={{ font: 'var(--type-sm)' }}>Mở danh sách báo giá (tab mới)</a>
+      <Button size="sm" variant="ghost" onClick={abandon}>Tôi đã kiểm tra, lập báo giá khác</Button>
+    </div>
+  ) : qs.phase === 'saved' && savedQuote ? (
+    <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-2)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      <span style={{ flex: 1, minWidth: 0 }}>Đã lưu báo giá {savedQuote.code}.</span>
+      <Button size="sm" variant="secondary" icon="file-text" onClick={() => ui.navigate('/quotes/' + savedQuote.id)}>{'Mở báo giá ' + savedQuote.code}</Button>
+    </div>
+  ) : qs.phase === 'sending' ? (
+    <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-2)' }}>Đang lưu báo giá…</div>
+  ) : null;
   const head = (
     <>
       <div><Button variant="ghost" size="sm" icon="arrow-left" onClick={() => ui.navigate('/quotes')}>Danh sách báo giá</Button></div>
-      {progress.quote || made || progress.createdCustomer || progress.uncertain || carriedCodes || tpl.status === 'error' ? (
+      {saveState || tpl.status === 'error' ? (
       <section className="sg-card sg-glass" style={card(ui)} aria-label="Tình trạng lưu">
-        {progress.uncertain ? (
-          <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--warning-text)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span style={{ flex: 1, minWidth: 0 }}>{(carried && carried.stage ? 'Bạn đã rời trang khi lần lưu trước chưa rõ kết quả; nội dung đang nhập lúc đó không được giữ lại. ' : '') + 'Chưa rõ máy chủ đã lưu ' + (progress.uncertain === 'customer' ? 'khách hàng' : progress.uncertain === 'opportunity' ? 'cơ hội' : 'báo giá') + ' hay chưa (mất kết nối). Hệ thống không tự lưu lại để tránh tạo trùng. Hãy mở danh sách để kiểm tra; nếu chưa có thì bấm "Tôi đã kiểm tra, cho phép lưu lại" rồi bấm "Lưu báo giá".'}</span>
-            <a href={progress.uncertain === 'customer' ? '#/customers' : progress.uncertain === 'opportunity' ? '#/pipeline' : '#/quotes'} target="_blank" rel="noopener noreferrer" style={{ font: 'var(--type-sm)' }}>Mở danh sách (tab mới)</a>
-            <Button size="sm" variant="ghost" onClick={() => { setProgress((p) => ({ ...p, uncertain: null })); setCarried((c) => (c ? { ...c, stage: null } : c)); }}>Tôi đã kiểm tra, cho phép lưu lại</Button>
-          </div>
-        ) : null}
-        {carriedCodes ? (
-          <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--warning-text)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span style={{ flex: 1, minWidth: 0 }}>{'Ở lần lưu trước, máy chủ đã tạo: ' + carriedCodes + '. Hãy dùng lại (chọn khách có sẵn, mở báo giá đã tạo) thay vì tạo mới để không bị trùng.'}</span>
-            <Button size="sm" variant="ghost" onClick={() => setCarried((c) => (c && c.stage ? { stage: c.stage, customer: null, opportunity: null, quote: null } : null))}>Đã hiểu</Button>
-          </div>
-        ) : null}
-        {progress.contactWarning ? (
-          <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--warning-text)' }}>{'Khách hàng ' + (progress.createdCustomer ? progress.createdCustomer.code + ' ' : '') + 'đã lưu nhưng chưa lưu được người liên hệ: ' + progress.contactWarning + ' Báo giá vẫn lưu được; thêm người liên hệ sau ở Quản lý khách hàng — không cần tạo lại khách.'}</div>
-        ) : null}
-        {progress.quote ? (
-          <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--warning-text)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span style={{ flex: 1, minWidth: 0 }}>{'Đã tạo báo giá ' + progress.quote.code + ' nhưng chưa lưu được nội dung. Sửa ô được đánh dấu rồi bấm "Lưu báo giá" lần nữa — hệ thống không tạo thêm báo giá.'}</span>
-            <Button size="sm" variant="ghost" onClick={() => ui.navigate('/quotes/' + progress.quote.id)}>Mở báo giá</Button>
-          </div>
-        ) : made ? (
-          <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--warning-text)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span style={{ flex: 1, minWidth: 0 }}>{'Đã tạo cơ hội ' + made.code + ' nhưng chưa lập được báo giá. Bấm "Lưu báo giá" để thử lại trên cơ hội này — hệ thống không tạo thêm cơ hội.'}</span>
-            <Button size="sm" variant="ghost" onClick={() => ui.navigate('/pipeline/view/' + encodeURIComponent(made.id))}>Mở cơ hội</Button>
-          </div>
-        ) : progress.createdCustomer ? (
-          <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--warning-text)' }}>{'Đã lưu khách hàng ' + progress.createdCustomer.code + ' vào Quản lý khách hàng nhưng chưa lập được báo giá. Bấm "Lưu báo giá" để thử lại — hệ thống không tạo thêm khách hàng.'}</div>
-        ) : null}
+        {saveState}
         {tpl.status === 'error' ? <ApiErrorBox error={tpl.error} /> : null}
       </section>
       ) : null}
@@ -226,14 +284,14 @@ export function QuoteNewPage({ ui }) {
               <span className="sg-label">Loại cơ hội<span className="sg-label__req">*</span></span>
               {os.meta.status === 'error' ? <ApiErrorBox error={os.meta.error} onRetry={() => opps.loadMeta(true)} />
                 : !meta ? <div role="status" style={{ color: 'var(--text-2)', font: 'var(--type-sm)' }}>Đang tải danh mục…</div>
-                : <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>{(meta.types || []).map((x) => <Radio key={x.id} name="quick-opp-type" value={x.id} label={x.label} checked={f.typeId === x.id} onChange={set('typeId')} disabled={running} />)}</div>}
+                : <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>{(meta.types || []).map((x) => <Radio key={x.id} name="quick-opp-type" value={x.id} label={x.label} checked={f.typeId === x.id} onChange={set('typeId')} disabled={locked} />)}</div>}
               <span className="sg-hint">Phần SISCOM chào bán: chỉ bán thiết bị vật tư, chỉ thi công, hay cả hai.</span>
               {errs.typeId ? <span className="sg-hint sg-hint--error"><Icon name="circle-alert" size={13} />{errs.typeId}</span> : null}
             </div>
             {needProject ? (
               <div style={{ display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
-                <Input label="Tên dự án/công trình" required maxLength={200} value={f.projectName} onChange={set('projectName')} error={errs.projectName} disabled={running} hint="Loại có thi công luôn gắn với dự án/công trình." />
-                <Input label="Phạm vi SISCOM đang chào" required multiline rows={2} value={f.offerScope} onChange={set('offerScope')} error={errs.offerScope} disabled={running} />
+                <Input label="Tên dự án/công trình" required maxLength={200} value={f.projectName} onChange={set('projectName')} error={errs.projectName} disabled={locked} hint="Loại có thi công luôn gắn với dự án/công trình." />
+                <Input label="Phạm vi SISCOM đang chào" required multiline rows={2} value={f.offerScope} onChange={set('offerScope')} error={errs.offerScope} disabled={locked} />
               </div>
             ) : null}
           </div>
@@ -246,12 +304,12 @@ export function QuoteNewPage({ ui }) {
           <div role="note" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '8px 12px', borderRadius: 10, border: '1px solid var(--border-subtle)', background: 'var(--surface-sunken)', font: 'var(--type-sm)' }}>
             <Icon name="info" size={14} color="var(--text-3)" />
             <span style={{ flex: 1, minWidth: 0 }}><b>Khách hàng mới.</b> Nhập thông tin ở các ô bên dưới — ô "Công ty" là tên khách hàng (bắt buộc). Khách này sẽ được lưu vào Quản lý khách hàng khi bạn lưu báo giá, do bạn phụ trách.</span>
-            <Button size="sm" variant="ghost" disabled={running || started} onClick={() => setNewCust(null)}>Chọn khách có sẵn</Button>
+            <Button size="sm" variant="ghost" disabled={locked} onClick={() => setNewCust(null)}>Chọn khách có sẵn</Button>
           </div>
           {!mayNewOpp ? <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--error-text)' }}>Tài khoản của bạn không có quyền tạo cơ hội nên chưa lập được báo giá cho khách mới.</div> : null}
         </>
       ) : (
-        <CustomerPicker ui={ui} value={cust} onPick={(c) => { setCust(c); clear('customerId'); }} error={errs.customerId} disabled={running || started}
+        <CustomerPicker ui={ui} value={cust} onPick={(c) => { setCust(c); clear('customerId'); }} error={errs.customerId} disabled={locked}
           onNew={mayNewCust ? (term) => { setCust(null); setNewCust({ name: term }); clear('customerId'); } : null} />
       )}
       {!cust && !newCust && mayNewCust ? <div role="note" style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Khách mới chưa có trong CRM: không cần tìm — gõ thẳng tên vào ô "Công ty" bên dưới, khách sẽ được lưu vào Quản lý khách hàng khi lưu báo giá.</div> : null}
@@ -259,7 +317,7 @@ export function QuoteNewPage({ ui }) {
       {cust && mine.status === 'error' ? <ApiErrorBox error={mine.error} /> : null}
       {blocked ? <div role="alert" style={{ font: 'var(--type-sm)', color: 'var(--error-text)' }}>Khách này chưa có cơ hội đang mở nào do bạn phụ trách, và tài khoản của bạn không có quyền tạo cơ hội. Hãy nhờ người phụ trách tạo cơ hội trước.</div> : null}
       {cust && mine.status === 'ready' && targetOptions.length > 1 ? (
-        <Select label="Gắn vào cơ hội" required value={f.target} onChange={set('target')} error={errs.target} disabled={running || started} options={targetOptions}
+        <Select label="Gắn vào cơ hội" required value={f.target} onChange={set('target')} error={errs.target} disabled={locked} options={targetOptions}
           hint="Khách đang có cơ hội mở. Báo giá cho cùng một việc nên gắn vào cơ hội đó; việc khác thì tạo cơ hội mới." />
       ) : null}
       {cust && mine.status === 'ready' && targetOptions.length === 1 && !isNew ? <div role="note" style={{ font: 'var(--type-sm)', color: 'var(--text-2)' }}>{'Báo giá sẽ gắn vào cơ hội ' + targetOptions[0].label + '.'}</div> : null}
@@ -269,16 +327,16 @@ export function QuoteNewPage({ ui }) {
   // Đầu khối dòng hàng: loại báo giá (quyết định cột riêng của bảng) và hạng mục (tên việc báo giá) nằm ngay trên bảng nhập.
   const linesTop = (
     <div style={{ display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14, alignItems: 'start', paddingBottom: 12, borderBottom: '1px solid var(--border-subtle)' }}>
-      <Select label="Loại báo giá" required value={f.templateId} onChange={set('templateId')} error={errs.templateId} disabled={running || !!progress.quote || tpl.status !== 'ready'}
+      <Select label="Loại báo giá" required value={f.templateId} onChange={set('templateId')} error={errs.templateId} disabled={locked || tpl.status !== 'ready'}
         hint="Quyết định các cột riêng của bảng dòng hàng. Đổi loại sẽ xoá các dòng đã nhập." options={tpl.items.map((x) => ({ value: x.id, label: x.name }))} />
-      <Input label="Hạng mục" required maxLength={120} placeholder="Ví dụ: Ống gió vải tầng 3" value={f.itemName} onChange={set('itemName')} error={errs.itemName} disabled={running || !!progress.quote} hint="Tên việc báo giá; dùng trong tên tệp và làm tiêu đề cơ hội mới." />
+      <Input label="Hạng mục" required maxLength={120} placeholder="Ví dụ: Ống gió vải tầng 3" value={f.itemName} onChange={set('itemName')} error={errs.itemName} disabled={locked} hint="Tên việc báo giá; dùng trong tên tệp và làm tiêu đề cơ hội mới." />
     </div>
   );
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {head}
       {draft ? (
-        <QuoteEditor ui={ui} q={null} v={draft} submit={submit} busy={running} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} linesTop={linesTop}
+        <QuoteEditor ui={ui} q={null} v={draft} submit={submit} busy={qs.phase === 'sending'} locked={locked} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} linesTop={linesTop}
           minRows={ui.mobile ? 0 : SHEET_ROWS} onHead={onHead}
           notesNote="Bốn ô trên được ghi nhớ riêng cho loại báo giá đang chọn: bạn sửa rồi lưu báo giá thì lần sau lập báo giá cùng loại sẽ tự điền lại như vậy."
           quoterNote="Tự điền theo tài khoản đang đăng nhập, sửa được. Chức vụ, điện thoại, email bạn sửa ở đây sẽ được ghi nhớ làm mặc định cho các báo giá sau."
