@@ -103,12 +103,12 @@ Khi lưu nháp, ô Công suất / Xuất xứ còn trống của dòng bảng gi
 - Đơn giá và giá vốn của dòng model chỉ đọc. Xoá model cuối cùng của một dòng cha thì bỏ luôn dòng cha đó.
   Dòng gõ tay không giữ dòng cha của bảng giá lại (nó được đánh số như một "loại" ngang hàng, mục 6).
 
-### 4.1 Dàn lạnh có ở hai hệ (Owner 12/12/2026)
+### 4.1 Dàn lạnh có ở hai hệ (Owner 12/12/2026, đổi 14/12/2026)
 
-- Nhiều mã dàn lạnh có ở cả hệ "mini VRV-S" và hệ "VRV", giá khác nhau. Bản của một hệ chỉ dùng khi báo giá có dàn nóng của hệ đó
-  (dàn nóng = model dưới dòng cha cấp 2 có nhãn bắt đầu "Dàn nóng"). Chưa có dàn nóng nào thì dùng bản của hệ đứng sau trong tệp (hệ VRV).
-  Báo giá có dàn nóng của cả hai hệ: gõ mã thì CRM báo để người lập chọn trong ô "Thêm model".
-- Thêm hoặc bỏ dàn nóng thì dàn lạnh đang có tự đổi sang bản đúng hệ (giữ SL, ghi chú). Mở lại báo giá đã lưu thì không tự đổi.
+- Nhiều mã dàn lạnh có ở cả hệ "mini VRV-S" và hệ "VRV", giá khác nhau. **Owner 14/12/2026: "Đơn giá dàn lạnh em lấy theo VRV
+  không cần theo dàn nóng VRV S"** — gõ mã hoặc chọn trong "Thêm model" luôn lấy bản hệ VRV (dòng cha cấp 1 không có "mini" / "VRV-S";
+  không nhận ra thì bản đứng sau trong tệp), dù báo giá có dàn nóng hệ nào. Thay quy tắc "theo dàn nóng" của 12/12.
+- Báo giá cũ còn dàn lạnh bản VRV-S: khi thêm hoặc bỏ dàn nóng, dòng đó tự đổi sang bản hệ VRV (giữ SL, ghi chú). Mở lại báo giá đã lưu thì không tự đổi.
 - Thứ tự dòng luôn theo tệp: trong mỗi hệ, dàn nóng đứng trên dàn lạnh.
 
 ## 5. Lưu báo giá và quyền giá vốn

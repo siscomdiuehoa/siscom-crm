@@ -277,26 +277,27 @@ describe('Bảng giá — dàn lạnh trùng mã ở hệ VRV-S và hệ VRV', (
     assert.deepEqual([...outdoorSystems(add([], RX5))], [SYS.key]);
     assert.deepEqual([...outdoorSystems(add(add([], RX5), RXV))].sort(), [SYS.key, SYS2.key].sort());
   });
-  it('pickVariant: chưa có dàn nóng => bản của hệ sau (VRV); có dàn nóng VRV-S => bản VRV-S; có dàn nóng VRV => bản VRV; có cả hai => null', () => {
+  // Owner 14/12/2026: "Đơn giá dàn lạnh em lấy theo VRV không cần theo dàn nóng VRV S" — thay quy tắc theo dàn nóng của 12/12.
+  it('pickVariant: mã có ở 2 hệ => LUÔN bản hệ VRV (không phải hệ mini VRV-S), dù báo giá có dàn nóng nào', () => {
     assert.equal(pickVariant([FX20, FX20V], []), FX20V);
-    assert.equal(pickVariant([FX20, FX20V], add([], RX5)), FX20);
+    assert.equal(pickVariant([FX20, FX20V], add([], RX5)), FX20V);
     assert.equal(pickVariant([FX20V, FX20], add([], RXV)), FX20V);
-    assert.equal(pickVariant([FX20, FX20V], add(add([], RX5), RXV)), null);
-    assert.equal(pickVariant([FX20], add([], RXV)), FX20);
+    assert.equal(pickVariant([FX20, FX20V], add(add([], RX5), RXV)), FX20V);
+    assert.equal(pickVariant([FX20], add([], RX5)), FX20);
   });
-  it('pickTyped: gõ mã có ở 2 hệ => chọn theo dàn nóng đang có', () => {
+  it('pickTyped: gõ mã có ở 2 hệ => bản hệ VRV, kể cả khi đã có dàn nóng VRV-S', () => {
     assert.equal(pickTyped([FX20, FX20V], 'fx20', []), FX20V);
-    assert.equal(pickTyped([FX20, FX20V], 'FX20', add([], RX5)), FX20);
+    assert.equal(pickTyped([FX20, FX20V], 'FX20', add([], RX5)), FX20V);
   });
   it('dàn nóng ở trên cùng: gõ dàn lạnh trước rồi thêm dàn nóng VRV => dàn nóng nằm trên dàn lạnh', () => {
     const lines = add(add([], FX20V, '2'), RXV);
     assert.deepEqual(shape(lines), ['S1:Hệ thống VRV', 'S2:Dàn nóng VRV 6A, Model:', 'I:RXV8', 'S2:Dàn lạnh hệ VRV:', 'S3:Loại Treo tường, Model:', 'I:FX20']);
   });
-  it('variantCandidates: dòng dàn lạnh thuộc hệ chưa có dàn nóng (cần xem lại bản); dòng dưới "Dàn nóng" không tính', () => {
-    const lines = add(add([], FX20, '2'), RXV);   // dàn lạnh bản VRV-S nhưng dàn nóng là VRV
-    const idx = variantCandidates(lines);
-    assert.deepEqual(idx.map((i) => lines[i].priceKey), [FX20.key]);
-    assert.deepEqual(variantCandidates(add(add([], RX5), FX20)), []);
+  it('variantCandidates: mọi dòng dàn lạnh của bảng giá (cần xem có bản hệ VRV không); dòng dưới "Dàn nóng" không tính', () => {
+    const lines = add(add([], FX20, '2'), RXV);
+    assert.deepEqual(variantCandidates(lines).map((i) => lines[i].priceKey), [FX20.key]);
+    const l2 = add(add([], RX5), FX20);   // dàn nóng VRV-S + dàn lạnh bản VRV-S => vẫn phải xem lại (đổi sang bản VRV)
+    assert.deepEqual(variantCandidates(l2).map((i) => l2[i].priceKey), [FX20.key]);
   });
   it('swapLine: đổi dòng sang bản kia, giữ SL / ghi chú; dòng cha của bản cũ không còn hàng thì bỏ', () => {
     const lines = add(add([], FX20, '2'), RXV).map((l) => (l.priceKey === FX20.key ? { ...l, note: 'tầng 2' } : l));

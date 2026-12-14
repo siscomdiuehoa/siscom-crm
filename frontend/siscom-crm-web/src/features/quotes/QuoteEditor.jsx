@@ -125,7 +125,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     if (fromRow === null && !isOutdoorItem(item0)) {   // chọn trong "Thêm model": dàn lạnh trùng mã => bản của hệ đang có dàn nóng
       const vs = await variantsOf(item0.model);
       const pick = vs && vs.length > 1 ? pickVariant(vs, fRef.current.lines) : null;
-      if (pick && pick.key !== item0.key) { item = pick; ui.toast({ tone: 'info', title: item.model + ': dùng giá ' + ((item.path || [])[0] || {}).label, message: 'Dàn lạnh này có ở hai hệ; CRM lấy bản của hệ đang có dàn nóng (chưa có dàn nóng thì lấy hệ VRV).' }); }
+      if (pick && pick.key !== item0.key) { item = pick; ui.toast({ tone: 'info', title: item.model + ': dùng giá ' + ((item.path || [])[0] || {}).label, message: 'Dàn lạnh này có ở hai hệ; CRM luôn lấy giá hệ VRV.' }); }
     }
     const miss = needsPositions(fRef.current.lines, posRef.current);
     if (miss.length) { const r = await ctl.pricePositions(priceTemplateId, miss.slice(0, 500)); if (r.ok) posRef.current = { ...posRef.current, ...r.data }; }
@@ -152,7 +152,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
       if (!r.ok) { ui.toast({ tone: 'danger', title: 'Không tìm được model', message: (r.error && r.error.message) || 'Thử lại sau.' }); return true; }
       const items = (r.data && r.data.items) || [];
       const it = pickTyped(items, text, fRef.current.lines);
-      if (!it) { ui.toast({ tone: 'info', title: items.length ? 'Có ' + items.length + ' model khớp "' + text + '"' : 'Không thấy model "' + text + '" trong bảng giá', message: items.length ? 'Gõ đủ mã model (mã có ở cả hai hệ mà báo giá đã có dàn nóng của cả hai hệ: chọn trong ô "Thêm model").' : 'Dòng giữ nguyên như đã gõ (dòng gõ tay).' }); return true; }
+      if (!it) { ui.toast({ tone: 'info', title: items.length ? 'Có ' + items.length + ' model khớp "' + text + '"' : 'Không thấy model "' + text + '" trong bảng giá', message: items.length ? 'Gõ đủ mã model hoặc chọn trong ô "Thêm model".' : 'Dòng giữ nguyên như đã gõ (dòng gõ tay).' }); return true; }
       const cur = fRef.current.lines[i];
       if (!cur || String(cur.description || '').trim() !== text) return true;   // người lập đã sửa hàng trong lúc chờ
       await addModel(it, i);
@@ -179,7 +179,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     if (r.sel !== acc.sel) setAcc((a) => ({ ...a, sel: r.sel }));
     if (r.lines !== f.lines) setF((x) => (x.lines === f.lines ? { ...x, lines: r.lines } : x));
   }, [f.lines, acc, posTick, busy]);
-  // Thêm / bỏ dàn nóng => dàn lạnh trùng mã đang có đổi sang bản của hệ có dàn nóng (bỏ hết dàn nóng => về bản hệ VRV). Không chạy khi mở báo giá.
+  // Thêm / bỏ dàn nóng => dàn lạnh trùng mã đang dùng bản hệ VRV-S (báo giá cũ) đổi sang bản hệ VRV (Owner 14/12/2026). Không chạy khi mở báo giá.
   const odSig = Array.from(outdoorSystems(f.lines)).sort().join(',');
   const odPrev = React.useRef(odSig);
   const swapBusy = React.useRef(false);
@@ -209,7 +209,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
         setF((x) => (x.lines === now ? { ...x, lines: out } : x));
         n += 1;
       }
-      if (n) { setErrs({}); setSavedAt(null); ui.toast({ tone: 'info', title: 'Đã đổi ' + n + ' dàn lạnh sang giá của hệ có dàn nóng', message: 'Dàn lạnh có ở hai hệ (VRV-S / VRV) lấy giá theo dàn nóng trên báo giá.' }); }
+      if (n) { setErrs({}); setSavedAt(null); ui.toast({ tone: 'info', title: 'Đã đổi ' + n + ' dàn lạnh sang giá hệ VRV', message: 'Dàn lạnh có ở hai hệ (VRV-S / VRV) luôn lấy giá hệ VRV.' }); }
     })().finally(() => { swapBusy.current = false; });
   }, [odSig]);
   const plNo = plNumbers(f.lines);
