@@ -18,6 +18,45 @@ export function roman(n) {
   return s;
 }
 
+// ───── Hệ số lợi nhuận (Owner 14/12/2026): nhân viên nhập trên báo giá, mặc định 1,02, không dưới 1; =1 để xem tổng giá mua vào. ─────
+// Đơn giá dòng bảng giá = giá nhập × hệ số, làm tròn LÊN nghìn (hệ số đúng 1 => đúng giá nhập) — giống máy chủ (price-list.price.ts profitPrice).
+// Ô hiện dấu phẩy thập phân; gửi máy chủ dạng chấm. Máy chủ tính lại khi lưu.
+export const PROFIT_FACTOR_DEFAULT = '1,02';
+const PF_SCALE = 10000n;
+// Chữ trong ô => chuỗi gửi máy chủ ('1.05'); null nếu sai mẫu hoặc dưới 1.
+export function parseProfitFactor(s) {
+  const t = String(s == null ? '' : s).trim().replace(',', '.');
+  if (!/^\d{1,2}(\.\d{1,4})?$/.test(t)) return null;
+  const [i, f = ''] = t.split('.');
+  return BigInt(i) * PF_SCALE + BigInt((f + '0000').slice(0, 4)) >= PF_SCALE ? t : null;
+}
+export const profitFactorText = (s) => (s == null || s === '' ? PROFIT_FACTOR_DEFAULT : String(s).replace('.', ','));
+const groupVnd = (n) => n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+// Giá nhập (chuỗi có dấu chấm) × hệ số (dạng chấm) => đơn giá đã nhóm nghìn; '' nếu chưa có giá nhập.
+export function profitUnitPrice(cost, factor) {
+  const c = String(cost == null ? '' : cost).replace(/\D/g, '');
+  const pf = parseProfitFactor(factor);
+  if (!c || pf === null) return '';
+  const [i, f = ''] = pf.split('.');
+  const scaled = BigInt(i) * PF_SCALE + BigInt((f + '0000').slice(0, 4));
+  if (scaled === PF_SCALE) return groupVnd(BigInt(c));
+  const denom = PF_SCALE * 1000n;
+  return groupVnd(((BigInt(c) * scaled + denom - 1n) / denom) * 1000n);
+}
+// Tính lại đơn giá các dòng model bảng giá theo hệ số; hệ số sai hoặc không có gì đổi => trả đúng mảng cũ.
+export function applyProfitFactor(lines, factorText) {
+  const pf = parseProfitFactor(factorText);
+  if (pf === null) return lines;
+  let changed = false;
+  const out = (lines || []).map((l) => {
+    if (!l || l.kind !== 'ITEM' || !l.priceKey || !String(l.costPriceVnd || '').trim()) return l;
+    const p = profitUnitPrice(l.costPriceVnd, pf);
+    if (!p || p === l.unitPriceVnd) return l;
+    changed = true; return { ...l, unitPriceVnd: p };
+  });
+  return changed ? out : lines;
+}
+
 // Cột riêng của loại báo giá nhận kW / xuất xứ (tìm theo tên cột, không phân biệt dấu).
 export function plExtra(cols, item) {
   const out = {};

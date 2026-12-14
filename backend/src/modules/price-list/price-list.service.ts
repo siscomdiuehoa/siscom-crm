@@ -9,7 +9,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { ReadOutcome } from '../file-reader';
 import { parsePriceSheet } from './price-list.parse';
 import { readStoredAccessories, storedAccessories } from './price-list.accessory';
-import { FACTOR_ALL, factorKeyOfItem, factorKeyOfNode, isFactorTarget, parseFactor, resolveFactor, sellPrice } from './price-list.price';
+import { FACTOR_ALL, factorKeyOfItem, factorKeyOfNode, isFactorTarget, parseFactor, parseProfitFactor, PROFIT_FACTOR_DEFAULT, profitPrice, resolveFactor, sellPrice } from './price-list.price';
 
 // Bảng giá (docs/PRICE_LIST_DESIGN.md). QĐ-11: giá nhập (price_item.cost_vnd) và hệ số (price_factor*) là Restricted, không bao giờ tới AI.
 // Hệ số chỉ trả cho người có quote.cost. Giá nhập: Owner 12/12/2026 cho người lập báo giá (quote.create) thấy để cân đối giá bán —
@@ -86,7 +86,7 @@ function userItem(it: ItemRow, paths: ReadonlyMap<string, NodeRow[]>, factors: R
 }
 
 // ───── Tính giá các dòng báo giá lấy từ bảng giá (gọi từ đường lưu nháp của báo giá, trong transaction của nó) ─────
-export interface PricedLineIn { kind: 'ITEM' | 'SECTION'; priceKey?: string | null }
+export interface PricedLineIn { kind: 'ITEM' | 'SECTION'; priceKey?: string | null; priceFactor?: string | null }
 export interface PricedLineOut { index: number; unitPriceVnd: bigint; costPriceVnd: bigint; vatPercent: 8 | 10 | null; capacityKw?: string; origin?: string }
 export interface PriceLineErr { field: string; code: string; message: string }
 export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonly PricedLineIn[]): Promise<{ priced: PricedLineOut[]; errs: PriceLineErr[] }> {
@@ -100,19 +100,18 @@ export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonl
   }
   const keys = [...new Set(want.map((x) => x.l.priceKey as string))];
   const items = await tx.priceItem.findMany({ where: { versionId: active.id, itemKey: { in: keys } }, select: { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true, vatPercent: true } });
-  const nodes = await tx.priceNode.findMany({ where: { versionId: active.id }, select: { id: true, parentId: true, seq: true, level: true, label: true, nodeKey: true } });
-  const paths = pathsOf(nodes);
-  const factors = await factorMap(tx, pl.id);
   const byKey = new Map(items.map((i) => [i.itemKey, i]));
   const priced: PricedLineOut[] = [];
   for (const { l, index } of want) {
     const it = byKey.get(l.priceKey as string);
     const at = 'lines[' + index + ']';
     if (!it) { errs.push({ field: at + '.priceKey', code: 'PRICE_ITEM_NOT_FOUND', message: 'Dòng ' + (index + 1) + ': model không còn trong bảng giá đang dùng — xoá dòng rồi thêm lại.' }); continue; }
-    const p = priceOf(it, paths.get(it.nodeId) ?? [], factors);
-    if (p.issue === 'NO_FACTOR') { errs.push({ field: at + '.unitPriceVnd', code: 'PRICE_NO_FACTOR', message: 'Dòng ' + (index + 1) + ': model chưa được đặt hệ số giá — báo Quản trị CRM.' }); continue; }
-    if (p.sell === null) { errs.push({ field: at + '.unitPriceVnd', code: 'AMOUNT_OUT_OF_RANGE', message: 'Dòng ' + (index + 1) + ': đơn giá tính ra vượt giới hạn.' }); continue; }
-    priced.push({ index, unitPriceVnd: p.sell, costPriceVnd: it.costVnd, vatPercent: vatOf(it.vatPercent), capacityKw: it.capacityKw, origin: it.origin });
+    // Owner 14/12/2026: đơn giá = giá nhập × hệ số lợi nhuận của báo giá (thay hệ số Quản trị), mặc định 1.02.
+    const pf = parseProfitFactor(l.priceFactor ?? PROFIT_FACTOR_DEFAULT);
+    if (pf === null) { errs.push({ field: at + '.priceFactor', code: 'PRICE_FACTOR_TOO_LOW', message: 'Dòng ' + (index + 1) + ': hệ số lợi nhuận không được nhỏ hơn 1.' }); continue; }
+    const sell = profitPrice(it.costVnd, pf);
+    if (sell === null) { errs.push({ field: at + '.unitPriceVnd', code: 'AMOUNT_OUT_OF_RANGE', message: 'Dòng ' + (index + 1) + ': đơn giá tính ra vượt giới hạn.' }); continue; }
+    priced.push({ index, unitPriceVnd: sell, costPriceVnd: it.costVnd, vatPercent: vatOf(it.vatPercent), capacityKw: it.capacityKw, origin: it.origin });
   }
   return { priced, errs };
 }

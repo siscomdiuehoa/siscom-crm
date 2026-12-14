@@ -1,0 +1,12 @@
+-- Duong lui cho migration 20261214000000_quote_line_price_factor (viet san, KHONG tu chay; chay tay bang role chu so huu sau khi Owner duyet).
+-- Uu tien lui ma: ban cu khong doc / ghi cot price_factor; cot NULL thua khong anh huong.
+-- Tu choi khi con dong co price_factor (tranh mat he so cua bao gia da lap).
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM quote_line WHERE price_factor IS NOT NULL) THEN
+    RAISE EXCEPTION 'TU CHOI: con dong quote_line co price_factor - lui ma truoc, khong go cot.';
+  END IF;
+END $$;
+ALTER TABLE "quote_line" DROP CONSTRAINT IF EXISTS ck_ql_price_factor;
+ALTER TABLE "quote_line" DROP COLUMN IF EXISTS "price_factor";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261214000000_quote_line_price_factor';

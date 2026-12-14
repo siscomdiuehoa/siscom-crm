@@ -5,6 +5,7 @@ import { AUDIT_PORT, AuditPort } from '../../common/audit/audit.port';
 import { DomainException } from '../../common/errors/domain.exception';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OppRef, readsFull, ScopeOf } from '../opportunities/opportunities.access';
+import { parseProfitFactor, PROFIT_FACTOR_DEFAULT } from '../price-list/price-list.price';
 import { priceQuoteLines, type PricedLineOut } from '../price-list/price-list.service';
 import { allowsQuoteWrite, hasPriceListLines, QuoteWriteCode, readsQuotesOf, seesCost, seesVersionCost } from './quotes.access';
 import { quoteDbError, quoteErrors } from './quotes.errors';
@@ -77,6 +78,15 @@ export function parseLines(lines: readonly QuoteLineDto[], vatMode: VatMode, col
       rows.push({ lineNo, kind: 'SECTION', description: l.description, unit: '', note: text(l.note) ?? null, extra: {}, priceKey, sectionLevel: level });
       return;
     }
+    // Hệ số lợi nhuận (Owner 14/12/2026): chỉ dòng bảng giá; không gửi => 1.02; dưới 1 / sai mẫu => lỗi. Không lặp lại giá trị trong lỗi.
+    const pfSent = l.priceFactor !== undefined && l.priceFactor !== null;
+    let priceFactor: string | null = null;
+    if (priceKey === null) {
+      if (pfSent) errs.push({ field: f + '.priceFactor', code: 'PRICE_FACTOR_NOT_ALLOWED', message: 'Dòng ' + lineNo + ': hệ số lợi nhuận chỉ dùng cho dòng lấy từ bảng giá.' });
+    } else if (!pfSent) priceFactor = PROFIT_FACTOR_DEFAULT;
+    else if (typeof l.priceFactor !== 'string' || !/^\d{1,2}(\.\d{1,4})?$/.test(l.priceFactor)) errs.push({ field: f + '.priceFactor', code: 'INVALID_PRICE_FACTOR', message: 'Dòng ' + lineNo + ': hệ số lợi nhuận phải là số thập phân, tối đa 2 chữ số nguyên và 4 chữ số thập phân.' });
+    else if (parseProfitFactor(l.priceFactor) === null) errs.push({ field: f + '.priceFactor', code: 'PRICE_FACTOR_TOO_LOW', message: 'Dòng ' + lineNo + ': hệ số lợi nhuận không được nhỏ hơn 1.' });
+    else priceFactor = l.priceFactor;
     const q = parseQuantity(l.quantity);
     if (q === null) errs.push({ field: f + '.quantity', code: 'QUANTITY_PRECISION', message: 'Dòng ' + lineNo + ': số lượng phải là chuỗi số > 0, tối đa 6 chữ số nguyên và 3 chữ số thập phân.' });
     // Dòng lấy từ bảng giá: đơn giá + giá vốn do máy chủ tính sau (applyPriced) — bỏ qua giá trị gửi lên.
@@ -97,7 +107,7 @@ export function parseLines(lines: readonly QuoteLineDto[], vatMode: VatMode, col
     }
     const vat = (vatMode === 'QUOTE' ? topVat : lineVat) ?? 10;
     ins.push({ kind: 'ITEM', q: q ?? 1n, price: price ?? 0n, vat, cost });
-    rows.push({ lineNo, kind: 'ITEM', description: l.description, unit: l.unit ?? '', note: text(l.note) ?? null, extra: extra as Prisma.InputJsonValue, quantity: q === null ? null : qtyText(q), unitPriceVnd: fromList ? null : price, vatPercent: vat, costPriceVnd: cost, priceKey });
+    rows.push({ lineNo, kind: 'ITEM', description: l.description, unit: l.unit ?? '', note: text(l.note) ?? null, extra: extra as Prisma.InputJsonValue, quantity: q === null ? null : qtyText(q), unitPriceVnd: fromList ? null : price, vatPercent: vat, costPriceVnd: cost, priceKey, priceFactor });
   });
   return { ins, rows, errs };
 }
@@ -313,7 +323,7 @@ export class QuotesWriteService {
       errs.push(...parsed.errs);
       // Bảng giá: dòng có priceKey lấy đơn giá + giá vốn do máy chủ tính từ bảng giá đang dùng của loại báo giá (giá nhập × hệ số).
       if (!parsed.errs.length) {
-        const pr = await priceQuoteLines(tx, q.templateId, dto.lines);
+        const pr = await priceQuoteLines(tx, q.templateId, dto.lines.map((l, i) => ({ kind: l.kind, priceKey: l.priceKey, priceFactor: (parsed.rows[i] as { priceFactor?: string | null } | undefined)?.priceFactor ?? null })));
         errs.push(...pr.errs);
         applyPriced(parsed, pr.priced, cur.vatMode as VatMode, cur.columns);
       }

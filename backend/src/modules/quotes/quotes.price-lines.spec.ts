@@ -49,6 +49,18 @@ describe('Bảng giá — đọc dòng khi lưu nháp', () => {
     expect(parseLines([dto({ quantity: '1', unitPriceVnd: '5', sectionLevel: 1 })], 'QUOTE', cols, 10).errs.map((e) => e.code)).toContain('INVALID_SECTION_LEVEL');
     expect(parseLines([dto({ quantity: '1', priceKey: 'abc' })], 'QUOTE', cols, 10).errs.map((e) => e.code)).toContain('INVALID_PRICE_KEY');
   });
+  // Owner 14/12/2026: hệ số lợi nhuận do nhân viên nhập, lưu trên từng dòng bảng giá.
+  it('dòng bảng giá: priceFactor gửi lên được giữ; không gửi => 1.02; dưới 1 / sai mẫu => lỗi; dòng gõ tay gửi priceFactor => lỗi', () => {
+    const ok = parseLines([dto({ quantity: '1', priceKey: K('a'), priceFactor: '1.1' }), dto({ quantity: '1', priceKey: K('b') }), dto({ quantity: '1', priceKey: K('c'), priceFactor: '1' })], 'QUOTE', cols, 10);
+    expect(ok.errs).toEqual([]);
+    expect(ok.rows.map((r) => (r as { priceFactor?: unknown }).priceFactor)).toEqual(['1.1', '1.02', '1']);
+    const codes = (o: Partial<QuoteLineDto>) => parseLines([dto({ quantity: '1', ...o })], 'QUOTE', cols, 10).errs.map((e) => e.code);
+    expect(codes({ priceKey: K('a'), priceFactor: '0.99' })).toContain('PRICE_FACTOR_TOO_LOW');
+    expect(codes({ priceKey: K('a'), priceFactor: '1,05' })).toContain('INVALID_PRICE_FACTOR');
+    expect(codes({ priceKey: K('a'), priceFactor: 1.05 as never })).toContain('INVALID_PRICE_FACTOR');
+    expect(codes({ unitPriceVnd: '1000', priceFactor: '1.05' })).toContain('PRICE_FACTOR_NOT_ALLOWED');
+    expect(parseLines([dto({ quantity: '1', unitPriceVnd: '1000' })], 'QUOTE', cols, 10).rows[0]).toMatchObject({ priceFactor: null });
+  });
   it('dòng hàng có priceKey: không bắt buộc gửi đơn giá; đơn giá / giá vốn gửi lên bị bỏ qua (máy chủ tính)', () => {
     const r = parseLines([dto({ quantity: '2', priceKey: K('a'), unitPriceVnd: '1', costPriceVnd: '999' })], 'QUOTE', cols, 10);
     expect(r.errs).toEqual([]);

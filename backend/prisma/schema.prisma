@@ -831,6 +831,7 @@ model QuoteLine {
   costPriceVnd   BigInt?       @map("cost_price_vnd")
   // Bảng giá (docs/PRICE_LIST_DESIGN.md): khoá model (ITEM) hoặc khoá dòng cha (SECTION) nguồn; cấp dòng cha 1..3 (chỉ SECTION)
   priceKey       String?       @map("price_key") @db.VarChar(64)
+  priceFactor    Decimal?      @map("price_factor") @db.Decimal(6, 4)
   sectionLevel   Int?          @map("section_level") @db.SmallInt
 
   version QuoteVersion @relation(fields: [quoteVersionId], references: [id], onDelete: Restrict)

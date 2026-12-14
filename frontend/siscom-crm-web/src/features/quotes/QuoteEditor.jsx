@@ -7,7 +7,7 @@ import { applyAiFill, undoAiFill } from './quoteAiFill.js';
 import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liveRate, vnDec, editQty } from './quotePricing.js';
 import { colMinCh, insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
-import { accChoices, accChoose, accFromLines, insertModel, isOutdoorItem, lineModel, needsPositions, outdoorSystems, pickTyped, pickVariant, plNumbers, removeLineAt, replaceTyped, sameCode, swapLine, syncAccessories, variantCandidates } from './priceListModel.js';
+import { applyProfitFactor, accChoices, accChoose, accFromLines, insertModel, isOutdoorItem, lineModel, needsPositions, outdoorSystems, pickTyped, pickVariant, plNumbers, removeLineAt, replaceTyped, sameCode, swapLine, syncAccessories, variantCandidates } from './priceListModel.js';
 import { PriceModelPicker } from './PriceModelPicker.jsx';
 
 // Báo giá Q7: màn hình SOẠN bản nháp (docs/QUOTES_DESIGN.md mục 8 điểm 2, mục 10). Hai khối đầu trang; bảng dòng hàng nhập trực tiếp với các cột
@@ -221,6 +221,13 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     if (!cfg) return;
     setF((x) => { const lines = reprice(cfg, x.lines, x.costVisible); return lines === x.lines ? x : { ...x, lines }; });
   }, [cfg, f.lines]);
+  // Hệ số lợi nhuận (Owner 14/12/2026, PRICE_LIST_DESIGN mục 2.4): một ô cho cả báo giá bảng giá, mặc định 1,02, không dưới 1.
+  // Dòng model có giá nhập nhận lại đơn giá = giá nhập × hệ số (làm tròn lên nghìn) mỗi khi dòng hoặc hệ số đổi; máy chủ tính lại khi lưu.
+  React.useEffect(() => {
+    if (!plInfo) return;
+    setF((x) => { const lines = applyProfitFactor(x.lines, x.profitFactor); return lines === x.lines ? x : { ...x, lines }; });
+  }, [plInfo, f.lines, f.profitFactor]);
+  const setProfitFactor = (e) => { const val = e.target.value; setF((x) => ({ ...x, profitFactor: val })); setErrs((er) => { const n = { ...er }; delete n.profitFactor; return n; }); setSavedAt(null); };
   const setPricing = (k) => (e) => {
     const val = e && e.target ? e.target.value : e; const typed = isTypedInput(e);
     setF((x) => ({ ...x, pricing: { ...x.pricing, [k]: k === 'exchangeRate' ? liveRate(val, x.pricing[k], typed) : val } }));
@@ -437,7 +444,11 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
           {!lineMode ? <div style={{ minWidth: 160 }}><Select label="VAT cho cả báo giá" size="sm" value={f.vatPercent == null ? '' : String(f.vatPercent)} onChange={(val) => setHead('vatPercent')(val === '8' ? 8 : val === '10' ? 10 : null)} options={VAT_OPTIONS} placeholder="Chọn mức VAT" error={errs.vatPercent} disabled={busy} /></div> : <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Loại này tính VAT theo từng dòng.</span>}
         </div>
         {cfg ? pricingStrip() : null}
-        {plInfo ? <PriceModelPicker ui={ui} templateId={priceTemplateId} priceListName={plInfo.name} disabled={busy || f.lines.length >= MAX_LINES} onPick={addModel} /> : null}
+        {plInfo ? <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div style={{ width: 160 }}><Input label="Hệ số lợi nhuận" size="sm" inputMode="decimal" autoComplete="off" maxLength={7} value={f.profitFactor == null ? '' : f.profitFactor} onChange={setProfitFactor} error={errs.profitFactor} disabled={busy} /></div>
+          <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)', paddingBottom: 6 }}>Đơn giá = giá nhập × hệ số, làm tròn lên nghìn. Mặc định 1,02; nhập 1 để xem tổng giá mua vào.</span>
+        </div> : null}
+        {plInfo ? <PriceModelPicker ui={ui} templateId={priceTemplateId} priceListName={plInfo.name} profitFactor={f.profitFactor} disabled={busy || f.lines.length >= MAX_LINES} onPick={addModel} /> : null}
         {accBar()}
         {cols.length ? <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{'Cột riêng của loại báo giá này: ' + cols.map((c) => c.label + (c.unit ? ' (' + c.unit + ')' : '')).join(', ') + '.'}</div> : null}
         {errs.lines ? errText(errs.lines) : null}

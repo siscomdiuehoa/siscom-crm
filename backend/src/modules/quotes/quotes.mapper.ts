@@ -25,7 +25,7 @@ export const VERSION_SUMMARY_SELECT = {
 
 const LINE_SELECT = {
   lineNo: true, kind: true, description: true, unit: true, note: true, extra: true, quantity: true, unitPriceVnd: true, vatPercent: true, amountVnd: true, costPriceVnd: true,
-  priceKey: true, sectionLevel: true,
+  priceKey: true, sectionLevel: true, priceFactor: true,
 } as const;
 
 export const VERSION_DETAIL_SELECT = {
@@ -56,7 +56,7 @@ interface DecimalLike { toString(): string }
 export interface LineRow {
   lineNo: number; kind: string; description: string; unit: string; note: string | null; extra: unknown; quantity: DecimalLike | null;
   unitPriceVnd: bigint | null; vatPercent: number | null; amountVnd: bigint | null; costPriceVnd: bigint | null;
-  priceKey?: string | null; sectionLevel?: number | null;
+  priceKey?: string | null; sectionLevel?: number | null; priceFactor?: { toString(): string } | null;
 }
 export interface VersionDetailRow {
   id: string; versionNo: number; status: string; codeSnapshot: string; itemName: string; printTemplate: string; templateName: string; title: string; columns: unknown; pricing: unknown; vatMode: string;
@@ -128,7 +128,8 @@ function lineBase(l: LineRow) {
 // Dạng KHÔNG có giá vốn — không có khoá costPriceVnd.
 export const toLine = (l: LineRow) => lineBase(l);
 // Dạng CÓ giá vốn — chỉ cho người qua seesCost.
-export const toLineWithCost = (l: LineRow) => ({ ...lineBase(l), costPriceVnd: money(l.costPriceVnd) });
+// Hệ số lợi nhuận của dòng bảng giá (Owner 14/12/2026) đi cùng giá vốn: biết hệ số + đơn giá là suy ra giá nhập.
+export const toLineWithCost = (l: LineRow) => ({ ...lineBase(l), costPriceVnd: money(l.costPriceVnd), priceFactor: l.priceFactor == null ? null : l.priceFactor.toString() });
 
 // Chi tiết một phiên bản. withCost do service quyết định bằng seesCost(người gọi, phiên bản) — mapper không tự suy quyền.
 export function toVersionDetail(v: VersionDetailRow, quoteCode: string, today: string, withCost: boolean) {
