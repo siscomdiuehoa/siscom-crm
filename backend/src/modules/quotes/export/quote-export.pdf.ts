@@ -3,7 +3,7 @@ import { ASSET_DIR, COMPANY, dmy, ExportVersion, exportLayout, extraOf, fmtQty, 
 
 // Q9 — Tải PDF (docs/QUOTES_DESIGN.md mục 35). Dựng trên MÁY CHỦ bằng pdfmake@0.3.16 (Owner duyệt 08/12/2026, ghim cứng) + phông Arimo (OFL-1.1, nhúng vào tệp),
 // theo bố cục in siscom-v1 / siscom-pl1 (Owner chốt mẫu 08/12/2026). Không đọc URL nào (setUrlAccessPolicy chặn hết): ảnh logo / con dấu là data URL.
-// Ngày tạo cố định theo ngày báo giá => tải lại cùng phiên bản ra cùng tệp. Bản nháp: chữ chìm "BẢN NHÁP", không con dấu. Không có giá vốn.
+// Ngày tạo cố định theo ngày báo giá => tải lại cùng phiên bản ra cùng tệp. Bản nháp: không con dấu (Owner 14/12/2026 bỏ chữ chìm "BẢN NHÁP"; còn _NHAP ở tên tệp). Cột riêng căn giữa. Không có giá vốn.
 
 interface PdfDoc { getBuffer(): Promise<Uint8Array> }
 // pdfmake chỉ được đọc đúng hai tệp phông Arimo trên đĩa (so đường dẫn đã chuẩn hoá — không lọt bằng ../). Mọi tệp khác bị từ chối.
@@ -60,7 +60,7 @@ export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Bu
     }
     body.push([
       { text: no, alignment: 'center', noWrap: true }, { text: l.description },
-      ...cols.map((x) => ({ text: extraOf(l, x.key) })),
+      ...cols.map((x) => ({ text: extraOf(l, x.key), alignment: 'center' })),
       { text: l.unit ?? '', alignment: 'center' }, { text: fmtQty(l.quantity), alignment: 'right', noWrap: true }, { text: fmtVnd(l.unitPriceVnd), alignment: 'right', noWrap: true },
       ...(L.vatColumn ? [{ text: l.vatPercent === null ? '' : String(l.vatPercent), alignment: 'center' }] : []),
       { text: fmtVnd(l.amountVnd), alignment: 'right', noWrap: true }, { text: l.note ?? '' },
@@ -83,7 +83,6 @@ export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Bu
     pageSize: 'A4', pageOrientation: L.landscape ? 'landscape' : 'portrait', pageMargins: [mm(12), mm(12), mm(12), mm(14)],
     info: { title: L.codeLabel, creator: 'SISCOM CRM', producer: 'SISCOM CRM', creationDate: new Date((v.quoteDate ?? '2026-01-01') + 'T00:00:00Z') },
     defaultStyle: { font: 'Body', fontSize: FS, lineHeight: 1.25 },
-    watermark: L.draft ? { text: 'BẢN NHÁP', opacity: 0.09, bold: true, angle: -28, fontSize: px(84) } : undefined,
     footer: (p: number, n: number) => ({ text: 'Trang ' + p + ' / ' + n, alignment: 'center', fontSize: px(10), margin: [0, 10, 0, 0] }),
     content: [
       { columnGap: px(18), margin: [0, 0, 0, px(12)], columns: [

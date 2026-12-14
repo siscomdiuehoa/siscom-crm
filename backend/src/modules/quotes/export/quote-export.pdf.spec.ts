@@ -14,18 +14,31 @@ const tableBodies = (def: ReturnType<typeof quotePdfDefinition>) => (def.content
 describe('Q9 — định nghĩa PDF báo giá', () => {
   it('bản đã gửi: có con dấu khi máy chủ có ảnh dấu, không chữ chìm', () => {
     const def = quotePdfDefinition(fakeVrv('SENT'), 'BG-0099', logo, seal);
-    expect(def.watermark).toBeUndefined();
+    expect((def as Record<string, unknown>).watermark).toBeUndefined();
     expect(json(def.content)).toContain(seal);
   });
-  it('bản nháp: chữ chìm "BẢN NHÁP", KHÔNG con dấu dù có ảnh dấu', () => {
+  // Owner 14/12/2026: "bản PDF bỏ chữ bản nháp" — bản nháp chỉ còn _NHAP ở tên tệp và không con dấu.
+  it('bản nháp: KHÔNG chữ chìm "BẢN NHÁP", KHÔNG con dấu dù có ảnh dấu', () => {
     const def = quotePdfDefinition(fakeVrv('DRAFT'), 'BG-0099', logo, seal);
-    expect(def.watermark).toMatchObject({ text: 'BẢN NHÁP' });
+    expect((def as Record<string, unknown>).watermark).toBeUndefined();
+    expect(json(def)).not.toContain('BẢN NHÁP');
     expect(json(def.content)).not.toContain(seal);
+  });
+  // Owner 14/12/2026: "text ở ô công suất cho nó ra giữa ô" — cột riêng (Công suất, Xuất xứ...) căn giữa.
+  it('cột riêng của dòng hàng (Công suất, Xuất xứ) căn giữa ô', () => {
+    const def = quotePdfDefinition(fakeVrv('SENT'), 'BG-0099', logo, seal);
+    const body = tableBodies(def)[0] as Array<Array<{ text?: string; alignment?: string; colSpan?: number }>>;
+    const head = body[0].map((c) => String(c.text ?? ''));
+    const extraIdx = head.map((t, i) => (/Công suất|Xuất xứ/.test(t) ? i : -1)).filter((i) => i >= 0);
+    expect(extraIdx.length).toBeGreaterThan(0);
+    const itemRows = body.slice(1).filter((r) => !r[1]?.colSpan && r.length === head.length && String(r[0]?.text ?? '') !== '');
+    expect(itemRows.length).toBeGreaterThan(0);
+    for (const r of itemRows) for (const i of extraIdx) expect(r[i].alignment).toBe('center');
   });
   it('chưa cấu hình con dấu: vẫn dựng được, không có ảnh dấu', () => {
     const def = quotePdfDefinition(fakeVrv('SENT'), 'BG-0099', logo, null);
     expect(json(def.content)).not.toContain(seal);
-    expect(def.watermark).toBeUndefined();
+    expect((def as Record<string, unknown>).watermark).toBeUndefined();
   });
   it('bảng dòng hàng: cột riêng, cột VAT % (VAT theo dòng, hai mức), số thứ tự kiểu bảng giá ở dòng tiêu đề', () => {
     const [body] = tableBodies(quotePdfDefinition(fakeVrv(), 'BG-0099', logo, null));
