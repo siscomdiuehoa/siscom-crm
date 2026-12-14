@@ -414,7 +414,8 @@ Bài kiểm của F-3: công tắc tắt thì không có tiến trình con nào 
 
 Tất cả chạy tự động trong bài kiểm của backend, tức là chạy trên Linux trong CI hiện có:
 
-1. Bốn tệp gây quá tải (bom nén; tự khai kích thước khổng lồ; **PDF 1 GB khoảng trắng; PDF 200 MB lệnh vẽ chữ**) và một vòng lặp vô hạn giả lập: mỗi tệp kết thúc bằng mã lỗi cố định trong hạn giờ.
+1. Bốn tệp gây quá tải (bom nén; tự khai kích thước khổng lồ; **PDF 1 GB khoảng trắng; PDF 200 MB lệnh vẽ chữ**) và một vòng lặp vô hạn giả lập: mỗi tệp kết thúc trong hạn giờ bằng mã lỗi cố định, **trừ tệp tự khai kích thước khổng lồ (xem điểm 1a)**.
+   1a. *(Owner chốt 09/12/2026, điểm Q1 của PR #282.)* Tệp Excel tự khai vùng dữ liệu vượt trần (ví dụ ô ở `XFD1048576`) **không bị từ chối cả tệp**: bộ đọc chỉ đọc phần trong trần (5.000 hàng, 100 cột mỗi trang tính, 200.000 ô mỗi tệp), bỏ phần thừa và gắn cảnh báo cắt bớt (`ROWS_TRUNCATED`, `COLUMNS_TRUNCATED`, `CELLS_TRUNCATED`, `MERGE_CLIPPED`). Điều kiện: đọc xong trong hạn giờ, bộ nhớ của tiến trình cha tăng không quá 50 MB như điểm 2, và bản trích luôn có cảnh báo cắt bớt để người dùng biết tệp không được đọc trọn. Lý do: bộ đọc tự viết không cấp phát theo kích thước khai báo nên tệp này không gây quá tải; từ chối cả tệp sẽ loại cả các tệp thật có vùng định dạng thừa.
 2. Trong lúc đó bộ nhớ của tiến trình cha tăng không quá 50 MB.
 3. Tiến trình con bị dừng khi chưa vượt quá 120% trần RSS.
 4. Ngay sau mỗi tệp xấu, một tệp hợp lệ vẫn đọc đúng.
