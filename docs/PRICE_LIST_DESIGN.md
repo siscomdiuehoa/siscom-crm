@@ -51,6 +51,14 @@ kèm danh sách bảng được đọc `B1.3_S1_APP_SELECT_ALLOWLIST.sql.txt` v�
 Lệnh ghi của một bảng giá xếp hàng bằng `pg_advisory_xact_lock` theo từng bảng giá, không dùng `SELECT … FOR UPDATE`
 (lệnh đó đòi quyền UPDATE trên `price_list`).
 
+### 2.5 Nạp bảng giá trên VPS (Owner 14/12/2026)
+
+Production chưa bật bộ đọc tệp trên web (`QUOTE_FILE_READER_ENABLED`, chờ K7). Trong lúc đó nạp bằng lệnh trên máy chủ, chạy bằng root:
+`backend/scripts/linux/price-list-import.sh <MA_BANG_GIA> <tep.xlsx> <ma nhan vien Quan tri CRM>`. Cả tiến trình chạy trong một scope systemd
+có giới hạn bộ nhớ cứng (`MemoryMax`, mặc định 1G, không swap) — tệp độc hại bị giết, máy chủ không ảnh hưởng. Lệnh dùng chung
+`writePriceDraft` với nút tải trên web, ghi bằng tài khoản ứng dụng, chỉ tạo **bản nháp**; người đứng tên phải có `quote.cost`.
+Chỉ in số đếm, không in giá. Quản trị vào trang Bảng giá xem rồi bấm Áp dụng như bình thường.
+
 ### 2.4 Tính giá
 
 `đơn giá = làm tròn lên hàng nghìn (giá nhập × hệ số)`, tính bằng số nguyên lớn: hệ số lưu ×10⁴, không qua số thực.

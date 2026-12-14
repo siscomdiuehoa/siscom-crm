@@ -121,6 +121,38 @@ const on = (config: ConfigService | undefined, key: string): boolean => config?.
 // PostgreSQL đòi quyền UPDATE trên price_list mà role ứng dụng không có (docs/B1.3_S1_APP_GRANTS_V5.sql.txt mục 2g).
 const lockList = (tx: Prisma.TransactionClient, priceListId: string) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'price-list:' + priceListId}, 0))`;
 
+export interface PriceDraftInput { pl: { id: string; code: string }; buffer: Buffer; sourceName: string; actorEmployeeId: string; requestId?: string; signal?: AbortSignal }
+export interface PriceDraftResult { versionId: string; nodeCount: number; itemCount: number; skippedCount: number }
+type DraftPrisma = Pick<PrismaService, '$transaction'>;
+// Đọc tệp => bản NHÁP mới (bản nháp cũ chuyển sang lưu trữ). Dùng chung cho nút tải trên web và lệnh nạp trên VPS (cli/price-list-import.ts).
+// Nhật ký chỉ ghi số đếm — không ghi giá nhập.
+export async function writePriceDraft(prisma: DraftPrisma, audit: AuditPort, reader: PriceFileReadPort, input: PriceDraftInput): Promise<PriceDraftResult> {
+  const { pl } = input;
+  const out = await reader.read(input.buffer, { signal: input.signal });
+  if (!out.ok) throw priceListErrors.readFailed(out.code);
+  if (out.extract.kind !== 'xlsx') throw priceListErrors.notXlsx();
+  const r = parsePriceSheet(out.extract);
+  if (!r.ok) throw priceListErrors.parse(r.code);
+  const nodeIds = r.nodes.map(() => randomUUID());
+  const created = await prisma.$transaction(async (tx) => {
+    await lockList(tx, pl.id);
+    await tx.priceListVersion.updateMany({ where: { priceListId: pl.id, status: 'DRAFT' }, data: { status: 'ARCHIVED' } });
+    const v = await tx.priceListVersion.create({
+      data: { priceListId: pl.id, status: 'DRAFT', sourceName: input.sourceName, nodeCount: r.nodes.length, itemCount: r.items.length, skipped: r.skipped as unknown as Prisma.InputJsonValue, accessories: storedAccessories(r) as unknown as Prisma.InputJsonValue, createdById: input.actorEmployeeId },
+      select: { id: true },
+    });
+    // Node cha luôn đứng trước node con (thứ tự đọc) => chèn theo thứ tự là đủ cho khoá ngoại parent_id.
+    await tx.priceNode.createMany({ data: r.nodes.map((n, i) => ({ id: nodeIds[i], versionId: v.id, parentId: n.parentIndex === null ? null : nodeIds[n.parentIndex], seq: n.seq, level: n.level, label: n.label, nodeKey: n.key })) });
+    await tx.priceItem.createMany({ data: r.items.map((it) => ({ versionId: v.id, nodeId: nodeIds[it.nodeIndex], seq: it.seq, itemKey: it.key, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, costVnd: it.costVnd, vatPercent: it.vatPercent })) });
+    await audit.record(tx, {
+      action: 'price_list.upload', entityType: 'price_list_version', entityId: v.id, entityCode: pl.code, summary: 'Tải bảng giá ' + pl.code + ' (bản nháp)',
+      changes: { nodeCount: r.nodes.length, itemCount: r.items.length, skippedCount: r.skipped.length, accessoryCount: r.accessories.length }, actorEmployeeId: input.actorEmployeeId, requestId: input.requestId,
+    });
+    return v;
+  }, { timeout: 30000 });
+  return { versionId: created.id, nodeCount: r.nodes.length, itemCount: r.items.length, skippedCount: r.skipped.length };
+}
+
 @Injectable()
 export class PriceListService {
   constructor(
@@ -277,30 +309,9 @@ export class PriceListService {
     if (!on(this.config, 'QUOTE_FILE_READER_ENABLED')) throw priceListErrors.readerOff();
     const pl = await this.list(code);
     if (!file || !Buffer.isBuffer(file.buffer)) throw priceListErrors.noFile();
-    const out = await this.reader.read(file.buffer, { signal });
-    if (!out.ok) throw priceListErrors.readFailed(out.code);
-    if (out.extract.kind !== 'xlsx') throw priceListErrors.notXlsx();
-    const r = parsePriceSheet(out.extract);
-    if (!r.ok) throw priceListErrors.parse(r.code);
     const sourceName = (file.originalname ?? '').normalize('NFC').slice(0, SOURCE_NAME_MAX);
-    const nodeIds = r.nodes.map(() => randomUUID());
-    const created = await this.prisma.$transaction(async (tx) => {
-      await lockList(tx, pl.id);
-      await tx.priceListVersion.updateMany({ where: { priceListId: pl.id, status: 'DRAFT' }, data: { status: 'ARCHIVED' } });
-      const v = await tx.priceListVersion.create({
-        data: { priceListId: pl.id, status: 'DRAFT', sourceName, nodeCount: r.nodes.length, itemCount: r.items.length, skipped: r.skipped as unknown as Prisma.InputJsonValue, accessories: storedAccessories(r) as unknown as Prisma.InputJsonValue, createdById: ctx.actor.employeeId },
-        select: { id: true },
-      });
-      // Node cha luôn đứng trước node con (thứ tự đọc) => chèn theo thứ tự là đủ cho khoá ngoại parent_id.
-      await tx.priceNode.createMany({ data: r.nodes.map((n, i) => ({ id: nodeIds[i], versionId: v.id, parentId: n.parentIndex === null ? null : nodeIds[n.parentIndex], seq: n.seq, level: n.level, label: n.label, nodeKey: n.key })) });
-      await tx.priceItem.createMany({ data: r.items.map((it) => ({ versionId: v.id, nodeId: nodeIds[it.nodeIndex], seq: it.seq, itemKey: it.key, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, costVnd: it.costVnd, vatPercent: it.vatPercent })) });
-      await this.audit.record(tx, {
-        action: 'price_list.upload', entityType: 'price_list_version', entityId: v.id, entityCode: pl.code, summary: 'Tải bảng giá ' + pl.code + ' (bản nháp)',
-        changes: { nodeCount: r.nodes.length, itemCount: r.items.length, skippedCount: r.skipped.length, accessoryCount: r.accessories.length }, actorEmployeeId: ctx.actor.employeeId, requestId: ctx.requestId,
-      });
-      return v;
-    }, { timeout: 30000 });
-    return this.version(ctx, code, created.id);
+    const r = await writePriceDraft(this.prisma, this.audit, this.reader, { pl, buffer: file.buffer, sourceName, actorEmployeeId: ctx.actor.employeeId, requestId: ctx.requestId, signal });
+    return this.version(ctx, code, r.versionId);
   }
 
   async apply(ctx: RequestCtx, code: string, versionId: string) {
