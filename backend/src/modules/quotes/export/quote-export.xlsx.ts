@@ -31,7 +31,7 @@ const esc = (s: unknown) => String(s ?? '').replace(/[\u0000-\u0008\u000B\u000C\
 export const colName = (i: number) => { let s = ''; let n = i + 1; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
 const ref = (c: number, r: number) => colName(c) + r;
 // Kiểu ô: chỉ số trong cellXfs của STYLES.
-const S = { plain: 0, bold: 1, title: 2, th: 3, td: 4, tdC: 5, tdNum: 6, tdMoney: 7, totL: 8, totLB: 9, moneyB: 10, sec: 11, note: 12, co: 13, wrap: 14, right: 15, boldC: 16, draft: 17, secC: 18 } as const;
+const S = { plain: 0, bold: 1, title: 2, th: 3, td: 4, tdC: 5, tdNum: 6, tdMoney: 7, totL: 8, totLB: 9, moneyB: 10, sec: 11, note: 12, co: 13, wrap: 14, right: 15, boldC: 16, draft: 17, secC: 18, tdMid: 19, tdMoneyMid: 20 } as const;
 // Danh sách công thức cho phép (mọi tham chiếu là ô trong chính trang tính, không hàm nào khác).
 export const FORMULA_OK = /^(ROUND\([A-Z]+\d+\*[A-Z]+\d+,0\)|SUM\([A-Z]+\d+:[A-Z]+\d+\)|ROUND\([A-Z]+\d+\*(8|10)\/100,0\)|ROUND\(SUMIF\([A-Z]+\d+:[A-Z]+\d+,(8|10),[A-Z]+\d+:[A-Z]+\d+\)\*(8|10)\/100,0\)|[A-Z]+\d+(\+[A-Z]+\d+)*)$/;
 
@@ -91,6 +91,8 @@ const CELL_XFS = [
   xf(0, 3, 0, 0, 'vertical="top" wrapText="1"'), xf(0, 4, 0, 0, 'vertical="center"'), xf(0, 0, 0, 0, 'vertical="top" wrapText="1"'),
   xf(0, 0, 0, 0, 'horizontal="right" vertical="top"'), xf(0, 1, 0, 0, 'horizontal="center" vertical="top"'), xf(0, 5, 0, 0, 'horizontal="center" vertical="center"'),
   xf(0, 1, 0, 1, 'horizontal="center" vertical="top"'),
+  // Owner 14/12/2026: ô số liệu của dòng hàng căng giữa hai đường kẻ (dọc giữa).
+  xf(0, 0, 0, 1, 'horizontal="center" vertical="center" wrapText="1"'), xf(3, 0, 0, 1, 'horizontal="right" vertical="center"'),
 ];
 const STYLES = X + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
   + '<fonts count="6"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font><font><b/><sz val="14"/><name val="Arial"/></font>'
@@ -142,13 +144,14 @@ export function buildQuoteXlsx(v: ExportVersion, quoteCode: string, logo: Buffer
       sh.text(0, r, L.sectionNumbers ? no : '', S.secC); sh.text(1, r, l.description, S.sec); sh.merge(1, r, last, r, S.sec); r++; continue;
     }
     sh.text(0, r, no, S.tdC); sh.text(1, r, l.description, S.td);
-    cols.forEach((x, i) => sh.text(2 + i, r, extraOf(l, x.key), S.tdC));   // Owner 14/12/2026: Công suất / Xuất xứ / SL căn giữa
-    sh.text(cDvt, r, l.unit ?? '', S.tdC);
-    if (isNum(l.quantity)) sh.num(cSl, r, l.quantity!, S.tdC); else sh.blank(cSl, r, S.tdC);
-    if (isInt(l.unitPriceVnd)) sh.num(cGia, r, l.unitPriceVnd!, S.tdMoney); else sh.blank(cGia, r, S.tdMoney);
-    if (lineVat) { if (l.vatPercent === 8 || l.vatPercent === 10) sh.num(cVat, r, l.vatPercent, S.tdC); else sh.blank(cVat, r, S.tdC); }
-    if (isNum(l.quantity) && isInt(l.unitPriceVnd)) sh.formula(cTien, r, 'ROUND(' + ref(cSl, r) + '*' + ref(cGia, r) + ',0)', l.amountVnd, S.tdMoney);
-    else sh.blank(cTien, r, S.tdMoney);
+    // Owner 14/12/2026: Công suất / Xuất xứ / ĐVT / SL / Đơn giá / VAT % / Thành tiền căn giữa theo chiều dọc (chữ căn giữa, tiền căn phải).
+    cols.forEach((x, i) => sh.text(2 + i, r, extraOf(l, x.key), S.tdMid));
+    sh.text(cDvt, r, l.unit ?? '', S.tdMid);
+    if (isNum(l.quantity)) sh.num(cSl, r, l.quantity!, S.tdMid); else sh.blank(cSl, r, S.tdMid);
+    if (isInt(l.unitPriceVnd)) sh.num(cGia, r, l.unitPriceVnd!, S.tdMoneyMid); else sh.blank(cGia, r, S.tdMoneyMid);
+    if (lineVat) { if (l.vatPercent === 8 || l.vatPercent === 10) sh.num(cVat, r, l.vatPercent, S.tdMid); else sh.blank(cVat, r, S.tdMid); }
+    if (isNum(l.quantity) && isInt(l.unitPriceVnd)) sh.formula(cTien, r, 'ROUND(' + ref(cSl, r) + '*' + ref(cGia, r) + ',0)', l.amountVnd, S.tdMoneyMid);
+    else sh.blank(cTien, r, S.tdMoneyMid);
     sh.text(cNote, r, l.note ?? '', S.td);
     if (l.description.length > 40) sh.heights.set(r, 27);
     r++;

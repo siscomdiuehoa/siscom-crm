@@ -96,6 +96,17 @@ describe('Q10 — tệp Excel báo giá (bộ ghi tự viết)', () => {
     const row = /\d+$/.exec(head.find((c) => c.text === 'MODEL-A1')!.ref)![0];
     for (const col of [colOf(/^Công suất/), colOf(/^Xuất xứ/), colOf(/^SL$/)]) expect(styleOf(col + row)).toContain('horizontal="center"');
   });
+  // Owner 14/12/2026: "Công suất, Xuất xứ, ĐVT, SL, Đơn giá, VAT %, Thành tiền — căng đều giữa 2 hàng kẻ trên và dưới".
+  it('dòng hàng: 7 cột số liệu căn giữa theo chiều dọc; Nội dung vẫn bám trên', () => {
+    const xfs = [...(/<cellXfs[^>]*>(.*?)<\/cellXfs>/s.exec(files.get('xl/styles.xml')!)![1]).matchAll(/<xf\b[^>]*?(?:\/>|>.*?<\/xf>)/gs)].map((m) => m[0]);
+    const styleOf = (ref: string) => xfs[Number(new RegExp('<c r="' + ref + '" s="(\\d+)"').exec(sheet)![1])];
+    const head = [...cells(sheet).values()].filter((c) => c.t === 'inlineStr');
+    const colOf = (re: RegExp) => /^[A-Z]+/.exec(head.find((c) => re.test(c.text ?? ''))!.ref)![0];
+    const row = /\d+$/.exec(head.find((c) => c.text === 'MODEL-A1')!.ref)![0];
+    for (const re of [/^Công suất/, /^Xuất xứ/, /^ĐVT$/, /^SL$/, /^Đơn giá$/, /^VAT %$/, /^Thành tiền$/]) expect([re.source, styleOf(colOf(re) + row)]).toEqual([re.source, expect.stringContaining('vertical="center"')]);
+    expect(styleOf(colOf(/^Nội dung/) + row)).toContain('vertical="top"');
+    expect(styleOf(colOf(/^Đơn giá$/) + row)).toContain('horizontal="right"');
+  });
   it('ghi hai lần cùng dữ liệu ra cùng từng byte', () => {
     expect(buildQuoteXlsx(fakeVrv(), 'BG-0099', PNG).equals(buildQuoteXlsx(fakeVrv(), 'BG-0099', PNG))).toBe(true);
   });
