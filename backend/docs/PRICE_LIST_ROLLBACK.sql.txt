@@ -1,0 +1,59 @@
+-- SISCOM CRM - ROLLBACK Bang gia (20261211000000_price_list). VIET SAN, KHONG TU CHAY.
+-- Dich: backend\docs\PRICE_LIST_ROLLBACK.sql.txt (noi dung la SQL - chay bang psql -f).
+-- CHI dung tren BAN SAO THU (siscom_crm_restore_* / siscom_crm_test_*). Ap len siscom_crm_dev/staging/production: CAM, tru khi co phe duyet RIENG.
+-- Viec lam: go 6 bang price_* (price_factor_log, price_factor, price_item, price_node, price_list_version, price_list), kieu
+--   price_list_version_status, 2 CHECK va 2 cot (price_key, section_level) o quote_line, xoa dong _prisma_migrations cua migration nay.
+--   KHONG dung toi cac bang khac cua Bao gia.
+-- THU TU (docs/PRICE_LIST_DESIGN.md: UU TIEN LUI MA): (1) trien khai lai ban TRUOC Bang gia (ban cu khong doc / ghi cac bang / cot nay);
+--   (2) neu da ap 20261214000000_quote_line_price_factor: QUOTE_LINE_PRICE_FACTOR_ROLLBACK truoc; (3) file nay; roi moi toi AI_R1_ROLLBACK.
+-- MOT transaction. KHONG BAO GIO tu xoa du lieu. TU CHOI khi con dong nao trong bang price_* hoac dong quote_line co price_key / section_level.
+-- Chay bang CHU SO HUU BANG (siscom_migrator sau tach role; siscom_app neu DB chua tach); khong phai chu so huu => 42501, huy.
+\set ON_ERROR_STOP on
+\set ON_ERROR_ROLLBACK off
+\pset pager off
+SET client_encoding TO 'UTF8';
+SELECT current_database() AS db_rollback, current_user AS chay_bang;
+BEGIN;
+DO $$ BEGIN
+  IF current_database() !~ '^siscom_crm_(restore|test)_[0-9]{8}_[0-9]{6}$'
+     OR current_database() IN ('siscom_crm_restore_20261014_214105', 'siscom_crm_restore_20261015_214948') THEN
+    RAISE EXCEPTION 'TU CHOI: % khong phai ban sao thu hop le cho rollback.', current_database();
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261211000000_price_list') THEN
+    RAISE EXCEPTION 'TU CHOI: chua ap 20261211000000_price_list (khong co gi de rollback).';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name > '20261211000000_price_list') THEN
+    RAISE EXCEPTION 'TU CHOI: con migration moi hon chua rollback: % - rollback chung truoc.',
+      (SELECT string_agg(migration_name, ', ' ORDER BY migration_name) FROM public._prisma_migrations WHERE migration_name > '20261211000000_price_list');
+  END IF;
+END $$;
+LOCK TABLE public.quote_line, public.price_list, public.price_list_version, public.price_node, public.price_item, public.price_factor, public.price_factor_log
+  IN ACCESS EXCLUSIVE MODE;
+DO $$
+DECLARE t text; n bigint;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['price_list', 'price_list_version', 'price_node', 'price_item', 'price_factor', 'price_factor_log'] LOOP
+    EXECUTE format('SELECT count(*) FROM public.%I', t) INTO n;
+    IF n > 0 THEN RAISE EXCEPTION 'TU CHOI: con % dong % - xu ly tay truoc (Owner duyet rieng).', n, t; END IF;
+  END LOOP;
+  SELECT count(*) INTO n FROM public.quote_line WHERE price_key IS NOT NULL OR section_level IS NOT NULL;
+  IF n > 0 THEN RAISE EXCEPTION 'TU CHOI: con % dong quote_line co price_key / section_level - lui ma truoc, khong go cot.', n; END IF;
+END $$;
+DROP TABLE public.price_factor_log;
+DROP TABLE public.price_factor;
+DROP TABLE public.price_item;
+DROP TABLE public.price_node;
+DROP TABLE public.price_list_version;
+DROP TABLE public.price_list;
+DROP TYPE public.price_list_version_status;
+ALTER TABLE public.quote_line DROP CONSTRAINT ck_ql_price_key, DROP CONSTRAINT ck_ql_section_level;
+ALTER TABLE public.quote_line DROP COLUMN price_key, DROP COLUMN section_level;
+DELETE FROM public._prisma_migrations WHERE migration_name = '20261211000000_price_list';
+DO $$ BEGIN
+  IF to_regclass('public.price_list') IS NOT NULL OR EXISTS (SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'quote_line' AND column_name IN ('price_key', 'section_level')) THEN
+    RAISE EXCEPTION 'KHONG DAT: con doi tuong Bang gia sau rollback.';
+  END IF;
+END $$;
+COMMIT;
+SELECT 'ROLLBACK 20261211000000_price_list: DAT' AS ket_qua;
