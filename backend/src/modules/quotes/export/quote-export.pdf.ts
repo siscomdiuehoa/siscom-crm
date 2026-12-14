@@ -50,7 +50,9 @@ export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Bu
   const fixedAfter = [22, 24, 54, ...(L.vatColumn ? [20] : []), 60, 36];
   const fixed = [16, ...cols.map(() => 36), ...fixedAfter];
   const widths: Array<number | string> = [fixed[0], '*', ...fixed.slice(1)];
-  const th = (t: string) => ({ text: t, bold: true, alignment: 'center', fillColor: '#f0f0f0' });
+  // Owner 14/12/2026: tiêu đề bảng và 7 cột số liệu của dòng hàng căn giữa theo chiều dọc (như Excel); Nội dung bám trên.
+  const th = (t: string) => ({ text: t, bold: true, alignment: 'center', fillColor: '#f0f0f0', verticalAlignment: 'middle' });
+  const mid = { verticalAlignment: 'middle' } as const;
   const head = [th('TT'), th('Nội dung công việc'), ...cols.map((x) => th(x.label + (x.unit ? ' (' + x.unit + ')' : ''))), th('ĐVT'), th('SL'), th('Đơn giá'), ...(L.vatColumn ? [th('VAT %')] : []), th('Thành tiền'), th('Ghi chú')];
   const body: object[][] = [head];
   for (const { line: l, no } of L.rows) {
@@ -60,10 +62,10 @@ export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Bu
     }
     body.push([
       { text: no, alignment: 'center', noWrap: true }, { text: l.description },
-      ...cols.map((x) => ({ text: extraOf(l, x.key), alignment: 'center' })),
-      { text: l.unit ?? '', alignment: 'center' }, { text: fmtQty(l.quantity), alignment: 'center', noWrap: true }, { text: fmtVnd(l.unitPriceVnd), alignment: 'right', noWrap: true },
-      ...(L.vatColumn ? [{ text: l.vatPercent === null ? '' : String(l.vatPercent), alignment: 'center' }] : []),
-      { text: fmtVnd(l.amountVnd), alignment: 'right', noWrap: true }, { text: l.note ?? '' },
+      ...cols.map((x) => ({ text: extraOf(l, x.key), alignment: 'center', ...mid })),
+      { text: l.unit ?? '', alignment: 'center', ...mid }, { text: fmtQty(l.quantity), alignment: 'center', noWrap: true, ...mid }, { text: fmtVnd(l.unitPriceVnd), alignment: 'right', noWrap: true, ...mid },
+      ...(L.vatColumn ? [{ text: l.vatPercent === null ? '' : String(l.vatPercent), alignment: 'center', ...mid }] : []),
+      { text: fmtVnd(l.amountVnd), alignment: 'right', noWrap: true, ...mid }, { text: l.note ?? '' },
     ]);
   }
   const totalRow = (label: string, value: string | null, strong = false) => [

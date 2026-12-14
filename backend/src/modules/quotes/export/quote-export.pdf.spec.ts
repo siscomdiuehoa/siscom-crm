@@ -33,6 +33,21 @@ describe('Q9 — định nghĩa PDF báo giá', () => {
     expect(header.margin![3]).toBeGreaterThanOrEqual(18);
     expect(info.margin![3]).toBe(9);
   });
+  // Owner 14/12/2026: "PDF cũng căn giữa theo chiều dọc như Excel, kể cả đầu mục phía trên".
+  it('dòng tiêu đề bảng và 7 cột số liệu của dòng hàng căn giữa theo chiều dọc; Nội dung vẫn bám trên', () => {
+    const def = quotePdfDefinition(fakeVrv('SENT'), 'BG-0099', logo, seal);
+    const body = tableBodies(def)[0] as Array<Array<{ text?: string; verticalAlignment?: string; colSpan?: number }>>;
+    const head = body[0].map((c) => String(c.text ?? ''));
+    for (const c of body[0]) expect([c.text, c.verticalAlignment]).toEqual([c.text, 'middle']);
+    const want = head.map((t, i) => (/^Công suất|^Xuất xứ|^ĐVT$|^SL$|^Đơn giá$|^VAT %$|^Thành tiền$/.test(t) ? i : -1)).filter((i) => i >= 0);
+    expect(want.length).toBe(7);
+    const itemRows = body.slice(1).filter((r) => !r[1]?.colSpan && r.length === head.length && /MODEL-/.test(String(r[1]?.text ?? '')));
+    expect(itemRows.length).toBeGreaterThan(0);
+    for (const r of itemRows) {
+      for (const i of want) expect([head[i], r[i].verticalAlignment]).toEqual([head[i], 'middle']);
+      expect(r[1].verticalAlignment).toBeUndefined();
+    }
+  });
   // Owner 14/12/2026: "text ở ô công suất cho nó ra giữa ô" — cột riêng (Công suất, Xuất xứ...) căn giữa.
   it('cột riêng của dòng hàng (Công suất, Xuất xứ) và SL căn giữa ô', () => {
     const def = quotePdfDefinition(fakeVrv('SENT'), 'BG-0099', logo, seal);
