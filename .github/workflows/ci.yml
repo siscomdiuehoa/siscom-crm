@@ -189,6 +189,8 @@ jobs:
             echo "$out" | grep -E "$want" >/dev/null || { echo "$out" | tail -20; echo "KHONG DAT: khong thay thong bao TU CHOI (AI_R1_ROLLBACK_REFUSE_TEST $c)"; exit 1; }
           done
           echo 'DAT (RED mong doi): AI_R1_ROLLBACK_REFUSE_TEST.sql.txt - rollback tu choi o 15 tinh huong'
+          # Bang gia (20261211000000_price_list) moi hon AI R1-2 => rollback TRUOC (Owner cho phep sua ci.yml 14/12/2026)
+          bash scripts/ci/pg-sql-check.sh docs/PRICE_LIST_ROLLBACK.sql.txt run app
           bash scripts/ci/pg-sql-check.sh docs/AI_R1_ROLLBACK.sql.txt run app
           # AI R1-2 (review R12-R1-DB-02): migration NGUYEN TU - admin giu ma ai.* thu => migrate deploy loi o muc 15 (buoc cuoi) => khong con doi tuong
           #   ai_* nao, fn_auth_perm_class giu ban cu; bai tu don (xoa dong migration loi + ma / vai tro thu) de chuoi rollback ben duoi chay tiep
@@ -283,6 +285,8 @@ jobs:
             echo "$out" | grep -E "$want" >/dev/null || { echo "$out" | tail -20; echo "KHONG DAT: khong thay thong bao TU CHOI (AI_R1_ROLLBACK_REFUSE_TEST $c)"; exit 1; }
           done
           echo 'DAT (RED mong doi): AI_R1_ROLLBACK_REFUSE_TEST.sql.txt - rollback tu choi o 15 tinh huong (migrator)'
+          # Bang gia (20261211000000_price_list) moi hon AI R1-2 => rollback TRUOC (Owner cho phep sua ci.yml 14/12/2026)
+          bash scripts/ci/pg-sql-check.sh docs/PRICE_LIST_ROLLBACK.sql.txt run migrator
           bash scripts/ci/pg-sql-check.sh docs/AI_R1_ROLLBACK.sql.txt run migrator
           # Bao gia Q2: moi nhat => rollback DAU chuoi, truoc P1 (bang chu so huu sau tach role). PHAI TU CHOI khi con bao gia (RED mong doi), roi chay sach
           out="$(bash scripts/ci/pg-sql-check.sh docs/QUOTES_Q2_ROLLBACK_REFUSE_TEST.sql.txt run migrator 2>&1)" && { echo "$out" | tail -8; echo 'KHONG DAT: rollback phai TU CHOI (QUOTES_Q2_ROLLBACK_REFUSE_TEST)'; exit 1; }
