@@ -28,6 +28,7 @@ import { canManageAccounts, accountsNav } from './features/accounts/accountsMode
 import ApiModeUnsupported, { API_UNSUPPORTED_NOTE } from './features/apiMode/ApiModeUnsupported.jsx';
 import ChangePasswordDialog from './features/auth/ChangePasswordDialog.jsx';
 import { CHANGE_PASSWORD_UI_TEXT } from './auth/changePasswordModel.js';
+import { readTheme, storedTheme, THEME_KEY } from './themePref.js';
 
 // null unless VITE_CRM_API_ENABLED === 'true' (default OFF = localStorage demo; no network code path is reachable).
 // Khi được AuthGate dựng (VITE_CRM_AUTH_ENABLED=true), bộ điều khiển gắn phiên cookie được truyền qua prop `customerApi` thay cho bản này.
@@ -138,7 +139,7 @@ function SiscomCrmApp({ session = null, customerApi = undefined } = {}) {
   const user = DEMO_USERS.find((u) => u.id === userId) || DEMO_USERS[0];
   const userRef = React.useRef(user); userRef.current = user;
   const [route, setRoute] = React.useState(() => (init && init.route ? parseRoute(init.route) : parseRoute(location.hash)));
-  const [mode, setMode] = React.useState(() => (init && init.theme) || localStorage.getItem('siscom-crm-theme') || 'system');
+  const [mode, setMode] = React.useState(() => (init && init.theme) || readTheme(localStorage.getItem(THEME_KEY)));   // Owner 14/12/2026: mặc định Sáng
   const [sysDark, setSysDark] = React.useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
   const mq = () => window.matchMedia('(max-width: 768px)').matches;
   const [mobile, setMobile] = React.useState(mq());
@@ -159,7 +160,7 @@ function SiscomCrmApp({ session = null, customerApi = undefined } = {}) {
     return () => { m.removeEventListener('change', h); window.removeEventListener('resize', r); window.removeEventListener('hashchange', hc); };
   }, []);
   const theme = mode === 'system' ? (sysDark ? 'dark' : 'light') : mode;
-  React.useEffect(() => { document.documentElement.setAttribute('data-theme', theme); if (!init) localStorage.setItem('siscom-crm-theme', mode); }, [theme, mode]);
+  React.useEffect(() => { document.documentElement.setAttribute('data-theme', theme); if (!init) localStorage.setItem(THEME_KEY, storedTheme(mode)); }, [theme, mode]);
   React.useEffect(() => { if (init || API_ON || ro) return; const r = saveDatabase(db); if (!r.ok) toast({ tone: 'error', title: 'Không lưu được dữ liệu', message: r.error === 'quota' ? 'Bộ nhớ trình duyệt đã đầy. Hãy xuất file sao lưu ngay.' : r.error }); }, [db, ro]);
   React.useEffect(() => { if (!init && !API_ON) { try { localStorage.setItem('siscom-crm-demo-user', userId); } catch (e) { /* ignore */ } } }, [userId]);
   React.useEffect(() => { if (boot.report.migrated) toast({ tone: 'success', title: 'Đã nâng cấp dữ liệu lên phiên bản 2', message: 'Dữ liệu khách hàng cũ được giữ nguyên; bản sao lưu: ' + boot.report.backupKey }); }, []);
