@@ -4,6 +4,7 @@ import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { QuoteEditor } from './QuoteEditor.jsx';
 import { QuoteExportButtons } from './QuoteExportButtons.jsx';
+import { SendDialog } from './QuotesTab.jsx';
 import { fmtQty, fmtVnd, STATE_META } from './quotesModel.js';
 import { plNumbers } from './priceListModel.js';
 import { pricingInfo, pricingOf, vnDec } from './quotePricing.js';
@@ -92,6 +93,7 @@ export function QuoteView({ ui, id }) {
   const s = useCustomerApiState(ctl);
   const [st, setSt] = React.useState({ status: 'loading', q: null, error: null });
   const [sel, setSel] = React.useState(null);
+  const [sending, setSending] = React.useState(false);
   const load = React.useCallback(() => { ctl.detail(id).then((r) => setSt(r.ok ? { status: 'ready', q: r.data, error: null } : { status: 'error', q: null, error: r.error })); }, [ctl, id]);
   React.useEffect(() => { load(); }, [load]);
   if (st.status === 'loading') return <div role="status" className="sg-card sg-solid" style={{ padding: 20 }}>Đang tải báo giá…</div>;
@@ -130,9 +132,11 @@ export function QuoteView({ ui, id }) {
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <Button size="sm" variant="secondary" icon="printer" onClick={() => ui.navigate('/quotes/' + q.id + '/print/' + shown.versionNo)}>Xem bản in</Button>
           <QuoteExportButtons ui={ui} ctl={ctl} q={q} no={shown.versionNo} unsavedNote={editing} />
+          {editing && q.can.send ? <Button size="sm" icon="send" onClick={() => setSending(true)}>Đánh dấu đã gửi</Button> : null}
         </div>
         {latest.status === 'DRAFT' && !(q.can && q.can.update) ? <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Bạn chỉ xem được bản nháp này.</div> : null}
       </section>
+      {sending ? <SendDialog ui={ui} q={q} v={latest} note={'Gửi theo bản ĐÃ LƯU. Có sửa mà chưa bấm "Lưu nháp" thì huỷ, lưu trước rồi mới đánh dấu.'} onClose={() => setSending(false)} onDone={() => { setSending(false); setSel(null); load(); }} /> : null}
       {editing ? <QuoteEditor ui={ui} q={q} v={latest} priceTemplateId={q.template ? q.template.id : null} onSaved={(data) => setSt({ status: 'ready', q: data, error: null })} /> : <VersionRead v={shown} mobile={ui.mobile} />}
     </div>
   );

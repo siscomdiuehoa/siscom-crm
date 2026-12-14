@@ -81,9 +81,10 @@ describe('Q10 — tệp Excel báo giá (bộ ghi tự viết)', () => {
     expect(texts).toEqual(expect.arrayContaining(['Công suất (kW)', 'Xuất xứ', 'VAT %', '14.0', 'Thái Lan']));
   });
 
-  it('bản nháp có dòng "BẢN NHÁP"; bản đã gửi không có', () => {
+  // Owner 14/12/2026: "bỏ cái dòng nháp đi" — tệp Excel không có dòng "BẢN NHÁP" ở cả bản nháp lẫn bản đã gửi (bản nháp vẫn có _NHAP ở tên tệp).
+  it('không có dòng "BẢN NHÁP" ở đầu trang tính, kể cả bản nháp', () => {
     expect(sheet).not.toContain('BẢN NHÁP');
-    expect(unzip(buildQuoteXlsx(fakeVrv('DRAFT'), 'BG-0099', PNG)).get('xl/worksheets/sheet1.xml')).toContain('BẢN NHÁP — CHƯA GỬI KHÁCH');
+    expect(unzip(buildQuoteXlsx(fakeVrv('DRAFT'), 'BG-0099', PNG)).get('xl/worksheets/sheet1.xml')).not.toContain('BẢN NHÁP');
   });
 
   it('ghi hai lần cùng dữ liệu ra cùng từng byte', () => {

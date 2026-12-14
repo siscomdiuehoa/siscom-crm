@@ -332,4 +332,22 @@ describe('Báo giá Q7 — giao diện', () => {
       await no.unmount();
     } finally { globalThis.URL.createObjectURL = origUrl; globalThis.URL.revokeObjectURL = origRevoke; doc().createElement = origCreate; }
   });
+  // Owner 14/12/2026: nút "Đánh dấu đã gửi" ngay trang báo giá (cạnh Xuất PDF / Excel) — gửi bản đã lưu, xong đọc lại báo giá.
+  it('trang báo giá: bản nháp + có quyền gửi => nút "Đánh dấu đã gửi" => POST /send đúng phiên bản, đọc lại; không có quyền => không có nút', async () => {
+    const f = server(); const m = await mount(f, viewEl);
+    await press(m.container, /^Đánh dấu đã gửi$/);
+    const dlg = modal(doc().body);
+    assert.match(text(dlg), /bản đã lưu/i);
+    await fill(dlg, /Ngày báo giá/, '2026-11-25');
+    await fill(dlg, /Hạn hiệu lực/, '2026-12-10');
+    const gets = f.calls.filter((c) => c.method === 'GET' && c.p === '/quotes/' + Q2).length;
+    await press(dlg, /^Đánh dấu đã gửi$/);
+    assert.deepEqual(f.writes().map((c) => [c.method, c.p, c.body]), [['POST', '/quotes/' + Q2 + '/versions/1/send', { version: 2, quoteDate: '2026-11-25', validUntil: '2026-12-10' }]]);
+    assert.ok(f.calls.filter((c) => c.method === 'GET' && c.p === '/quotes/' + Q2).length > gets, 'đọc lại báo giá sau khi gửi');
+    assert.equal(modal(doc().body), undefined);
+    await m.unmount();
+    const no = await mount(server({ detail: DETAIL([version(1, 'DRAFT')], { can: { update: true, send: false, decide: false, delete: false, export: true } }) }), viewEl);
+    assert.equal(buttonByText(no.container, /^Đánh dấu đã gửi$/), undefined);
+    await no.unmount();
+  });
 });
