@@ -55,6 +55,8 @@ Lệnh ghi của một bảng giá xếp hàng bằng `pg_advisory_xact_lock` th
 `đơn giá = làm tròn lên hàng nghìn (giá nhập × hệ số)`, tính bằng số nguyên lớn: hệ số lưu ×10⁴, không qua số thực.
 Hệ số dùng là hệ số gần model nhất: riêng model → dòng cha gần nhất → hệ số chung. Không có hệ số thì model hiện
 "chưa đặt hệ số" và không thêm vào báo giá được. Đơn giá vượt 999.999.999.999 đ cũng bị từ chối.
+Khi lưu nháp, ô Công suất / Xuất xứ còn trống của dòng bảng giá được máy chủ điền từ bảng giá đang dùng
+(cột nhận ra theo tên, giống giao diện); ô người lập đã gõ thì giữ (Owner 14/12/2026, dòng FXAQ20BVM lưu thiếu công suất).
 
 ### 2.5 Hàng đi kèm (Owner chốt 6 câu ngày 11/12/2026)
 

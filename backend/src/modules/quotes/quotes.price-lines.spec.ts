@@ -72,4 +72,22 @@ describe('Bảng giá — đọc dòng khi lưu nháp', () => {
     applyPriced(r, [{ index: 0, unitPriceVnd: 100n, costPriceVnd: 90n, vatPercent: 8 }], 'QUOTE');
     expect([r.rows[0].vatPercent, r.ins[0]]).toEqual([10, expect.objectContaining({ vat: 10 })]);
   });
+  // Owner 14/12/2026: "dàn lạnh FXAQ20BVM sao thiếu công suất không được điền vào ô" — dòng bảng giá lưu thiếu cột riêng.
+  it('cột Công suất / Xuất xứ trống ở dòng bảng giá => máy chủ điền từ bảng giá; ô người lập đã gõ thì giữ', () => {
+    const vrvCols = [{ key: 'cong_suat_kw', label: 'Công suất', unit: 'kW' }, { key: 'xuat_xu', label: 'Xuất xứ' }, { key: 'ghi_chu_rieng', label: 'Khác' }];
+    const keys = new Set(vrvCols.map((c) => c.key));
+    const r = parseLines([
+      dto({ quantity: '1', priceKey: K('a') }),
+      dto({ quantity: '1', priceKey: K('b'), extra: { cong_suat_kw: '', xuat_xu: 'Nhật Bản' } }),
+      dto({ quantity: '1', description: 'Gõ tay', unitPriceVnd: '1000' }),
+    ], 'QUOTE', keys, 10);
+    expect(r.errs).toEqual([]);
+    applyPriced(r, [
+      { index: 0, unitPriceVnd: 100n, costPriceVnd: 90n, vatPercent: null, capacityKw: '2.2', origin: 'Thái Lan' },
+      { index: 1, unitPriceVnd: 100n, costPriceVnd: 90n, vatPercent: null, capacityKw: '2.8', origin: 'Thái Lan' },
+    ], 'QUOTE', vrvCols);
+    expect(r.rows[0].extra).toEqual({ cong_suat_kw: '2.2', xuat_xu: 'Thái Lan' });
+    expect(r.rows[1].extra).toEqual({ cong_suat_kw: '2.8', xuat_xu: 'Nhật Bản' });
+    expect(r.rows[2].extra).toEqual({});
+  });
 });

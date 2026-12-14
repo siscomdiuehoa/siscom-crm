@@ -87,6 +87,15 @@ describe('Q10 — tệp Excel báo giá (bộ ghi tự viết)', () => {
     expect(unzip(buildQuoteXlsx(fakeVrv('DRAFT'), 'BG-0099', PNG)).get('xl/worksheets/sheet1.xml')).not.toContain('BẢN NHÁP');
   });
 
+  // Owner 14/12/2026: "công suất, xuất xứ, số lượng cho số nằm ở giữa ô".
+  it('dòng hàng: ô Công suất, Xuất xứ, SL căn giữa', () => {
+    const xfs = [...(/<cellXfs[^>]*>(.*?)<\/cellXfs>/s.exec(files.get('xl/styles.xml')!)![1]).matchAll(/<xf\b[^>]*?(?:\/>|>.*?<\/xf>)/gs)].map((m) => m[0]);
+    const styleOf = (ref: string) => xfs[Number(new RegExp('<c r="' + ref + '" s="(\\d+)"').exec(sheet)![1])];
+    const head = [...cells(sheet).values()].filter((c) => c.t === 'inlineStr');
+    const colOf = (re: RegExp) => /^[A-Z]+/.exec(head.find((c) => re.test(c.text ?? ''))!.ref)![0];
+    const row = /\d+$/.exec(head.find((c) => c.text === 'MODEL-A1')!.ref)![0];
+    for (const col of [colOf(/^Công suất/), colOf(/^Xuất xứ/), colOf(/^SL$/)]) expect(styleOf(col + row)).toContain('horizontal="center"');
+  });
   it('ghi hai lần cùng dữ liệu ra cùng từng byte', () => {
     expect(buildQuoteXlsx(fakeVrv(), 'BG-0099', PNG).equals(buildQuoteXlsx(fakeVrv(), 'BG-0099', PNG))).toBe(true);
   });

@@ -34,12 +34,13 @@ describe('Q9 — định nghĩa PDF báo giá', () => {
     expect(info.margin![3]).toBe(9);
   });
   // Owner 14/12/2026: "text ở ô công suất cho nó ra giữa ô" — cột riêng (Công suất, Xuất xứ...) căn giữa.
-  it('cột riêng của dòng hàng (Công suất, Xuất xứ) căn giữa ô', () => {
+  it('cột riêng của dòng hàng (Công suất, Xuất xứ) và SL căn giữa ô', () => {
     const def = quotePdfDefinition(fakeVrv('SENT'), 'BG-0099', logo, seal);
     const body = tableBodies(def)[0] as Array<Array<{ text?: string; alignment?: string; colSpan?: number }>>;
     const head = body[0].map((c) => String(c.text ?? ''));
-    const extraIdx = head.map((t, i) => (/Công suất|Xuất xứ/.test(t) ? i : -1)).filter((i) => i >= 0);
-    expect(extraIdx.length).toBeGreaterThan(0);
+    // Owner 14/12/2026 (lần 2): thêm cột SL căn giữa.
+    const extraIdx = head.map((t, i) => (/Công suất|Xuất xứ|^SL$/.test(t) ? i : -1)).filter((i) => i >= 0);
+    expect(extraIdx.length).toBe(3);
     const itemRows = body.slice(1).filter((r) => !r[1]?.colSpan && r.length === head.length && String(r[0]?.text ?? '') !== '');
     expect(itemRows.length).toBeGreaterThan(0);
     for (const r of itemRows) for (const i of extraIdx) expect(r[i].alignment).toBe('center');

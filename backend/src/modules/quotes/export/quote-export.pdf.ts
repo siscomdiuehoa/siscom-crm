@@ -61,7 +61,7 @@ export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Bu
     body.push([
       { text: no, alignment: 'center', noWrap: true }, { text: l.description },
       ...cols.map((x) => ({ text: extraOf(l, x.key), alignment: 'center' })),
-      { text: l.unit ?? '', alignment: 'center' }, { text: fmtQty(l.quantity), alignment: 'right', noWrap: true }, { text: fmtVnd(l.unitPriceVnd), alignment: 'right', noWrap: true },
+      { text: l.unit ?? '', alignment: 'center' }, { text: fmtQty(l.quantity), alignment: 'center', noWrap: true }, { text: fmtVnd(l.unitPriceVnd), alignment: 'right', noWrap: true },
       ...(L.vatColumn ? [{ text: l.vatPercent === null ? '' : String(l.vatPercent), alignment: 'center' }] : []),
       { text: fmtVnd(l.amountVnd), alignment: 'right', noWrap: true }, { text: l.note ?? '' },
     ]);

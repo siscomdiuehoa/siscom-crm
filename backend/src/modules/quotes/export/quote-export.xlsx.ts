@@ -142,9 +142,9 @@ export function buildQuoteXlsx(v: ExportVersion, quoteCode: string, logo: Buffer
       sh.text(0, r, L.sectionNumbers ? no : '', S.secC); sh.text(1, r, l.description, S.sec); sh.merge(1, r, last, r, S.sec); r++; continue;
     }
     sh.text(0, r, no, S.tdC); sh.text(1, r, l.description, S.td);
-    cols.forEach((x, i) => sh.text(2 + i, r, extraOf(l, x.key), S.td));
+    cols.forEach((x, i) => sh.text(2 + i, r, extraOf(l, x.key), S.tdC));   // Owner 14/12/2026: Công suất / Xuất xứ / SL căn giữa
     sh.text(cDvt, r, l.unit ?? '', S.tdC);
-    if (isNum(l.quantity)) sh.num(cSl, r, l.quantity!, S.tdNum); else sh.blank(cSl, r, S.tdNum);
+    if (isNum(l.quantity)) sh.num(cSl, r, l.quantity!, S.tdC); else sh.blank(cSl, r, S.tdC);
     if (isInt(l.unitPriceVnd)) sh.num(cGia, r, l.unitPriceVnd!, S.tdMoney); else sh.blank(cGia, r, S.tdMoney);
     if (lineVat) { if (l.vatPercent === 8 || l.vatPercent === 10) sh.num(cVat, r, l.vatPercent, S.tdC); else sh.blank(cVat, r, S.tdC); }
     if (isNum(l.quantity) && isInt(l.unitPriceVnd)) sh.formula(cTien, r, 'ROUND(' + ref(cSl, r) + '*' + ref(cGia, r) + ',0)', l.amountVnd, S.tdMoney);

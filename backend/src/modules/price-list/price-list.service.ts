@@ -87,7 +87,7 @@ function userItem(it: ItemRow, paths: ReadonlyMap<string, NodeRow[]>, factors: R
 
 // ───── Tính giá các dòng báo giá lấy từ bảng giá (gọi từ đường lưu nháp của báo giá, trong transaction của nó) ─────
 export interface PricedLineIn { kind: 'ITEM' | 'SECTION'; priceKey?: string | null }
-export interface PricedLineOut { index: number; unitPriceVnd: bigint; costPriceVnd: bigint; vatPercent: 8 | 10 | null }
+export interface PricedLineOut { index: number; unitPriceVnd: bigint; costPriceVnd: bigint; vatPercent: 8 | 10 | null; capacityKw?: string; origin?: string }
 export interface PriceLineErr { field: string; code: string; message: string }
 export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonly PricedLineIn[]): Promise<{ priced: PricedLineOut[]; errs: PriceLineErr[] }> {
   const want = lines.map((l, index) => ({ l, index })).filter((x) => x.l.kind === 'ITEM' && x.l.priceKey);
@@ -112,7 +112,7 @@ export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonl
     const p = priceOf(it, paths.get(it.nodeId) ?? [], factors);
     if (p.issue === 'NO_FACTOR') { errs.push({ field: at + '.unitPriceVnd', code: 'PRICE_NO_FACTOR', message: 'Dòng ' + (index + 1) + ': model chưa được đặt hệ số giá — báo Quản trị CRM.' }); continue; }
     if (p.sell === null) { errs.push({ field: at + '.unitPriceVnd', code: 'AMOUNT_OUT_OF_RANGE', message: 'Dòng ' + (index + 1) + ': đơn giá tính ra vượt giới hạn.' }); continue; }
-    priced.push({ index, unitPriceVnd: p.sell, costPriceVnd: it.costVnd, vatPercent: vatOf(it.vatPercent) });
+    priced.push({ index, unitPriceVnd: p.sell, costPriceVnd: it.costVnd, vatPercent: vatOf(it.vatPercent), capacityKw: it.capacityKw, origin: it.origin });
   }
   return { priced, errs };
 }
