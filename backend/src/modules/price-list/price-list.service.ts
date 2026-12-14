@@ -36,7 +36,7 @@ export const priceListErrors = {
   readFailed: (code: string) => new DomainException(422, 'PRICE_FILE_' + code, 'Không đọc được tệp (' + code + ').'),
   notXlsx: () => new DomainException(422, 'PRICE_FILE_NOT_XLSX', 'Bảng giá phải là tệp Excel .xlsx.'),
   parse: (code: 'HEADER_NOT_FOUND' | 'NO_ITEMS') => new DomainException(422, 'PRICE_FILE_' + code, code === 'HEADER_NOT_FOUND'
-    ? 'Không thấy hàng tiêu đề có cột "Chi tiết" và cột giá nhập ("Giá mau vào" / "Giá nhập").'
+    ? 'Không thấy hàng tiêu đề có cột "Chi tiết" và cột giá nhập ("Đơn giá, chưa VAT" / "Giá mau vào" / "Giá nhập").'
     : 'Tệp có hàng tiêu đề nhưng không có dòng nào có giá nhập.'),
   badTarget: () => new DomainException(400, 'INVALID_FACTOR_TARGET', 'Đối tượng đặt hệ số không hợp lệ.'),
   badFactor: () => new DomainException(400, 'INVALID_FACTOR', 'Hệ số phải là số lớn hơn 0, tối đa 5 chữ số nguyên và 4 chữ số thập phân (ví dụ 1.15).'),
