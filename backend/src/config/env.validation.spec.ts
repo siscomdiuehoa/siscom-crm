@@ -213,3 +213,29 @@ describe('validateEnv — đọc tệp của khách trong trang Tạo báo giá'
     expect(run({ ...prod, QUOTE_FILE_READER_ENABLED: 'false' }).QUOTE_FILE_READER_ENABLED).toBe(false);
   });
 });
+
+describe('validateEnv — nút Tải bảng giá (PRICE_LIST_UPLOAD_ENABLED, K7)', () => {
+  const prod = { NODE_ENV: 'production', CORS_ORIGINS: 'https://crm.example.test' };
+  const ok = () => ({ ok: true as const });
+  const bad = () => ({ ok: false as const, reason: 'SWAP_ALLOWED' as const });
+  it('mặc định: tắt', () => {
+    expect(run().PRICE_LIST_UPLOAD_ENABLED).toBe(false);
+  });
+  it('từ chối giá trị sai', () => {
+    expect(errorOf({ PRICE_LIST_UPLOAD_ENABLED: 'yes' })).toContain('PRICE_LIST_UPLOAD_ENABLED phải là true hoặc false');
+  });
+  it('ngoài production: bật được, không cần kiểm hệ điều hành', () => {
+    expect(validateEnv({ ...BASE, PRICE_LIST_UPLOAD_ENABLED: 'true' }, bad).PRICE_LIST_UPLOAD_ENABLED).toBe(true);
+  });
+  it('production + đủ điều kiện K7 => bật', () => {
+    expect(validateEnv({ ...BASE, ...prod, PRICE_LIST_UPLOAD_ENABLED: 'true' }, ok).PRICE_LIST_UPLOAD_ENABLED).toBe(true);
+  });
+  it('production + thiếu điều kiện K7 => TẮT (CRM vẫn khởi động, không báo lỗi cấu hình)', () => {
+    const r = validateEnv({ ...BASE, ...prod, PRICE_LIST_UPLOAD_ENABLED: 'true' }, bad);
+    expect(r.PRICE_LIST_UPLOAD_ENABLED).toBe(false);
+    expect(r.PRICE_LIST_UPLOAD_BLOCKED).toBe('SWAP_ALLOWED');
+  });
+  it('không đụng công tắc đọc tệp của khách: production vẫn cấm QUOTE_FILE_READER_ENABLED', () => {
+    expect(errorOf({ ...prod, PRICE_LIST_UPLOAD_ENABLED: 'true', QUOTE_FILE_READER_ENABLED: 'true' })).toContain('QUOTE_FILE_READER_ENABLED');
+  });
+});

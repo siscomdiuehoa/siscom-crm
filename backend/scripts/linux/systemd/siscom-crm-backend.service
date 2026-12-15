@@ -29,6 +29,12 @@ RestartSec=5
 TimeoutStopSec=20
 # Gioi han bo nho de khong lam chet PostgreSQL tren VPS 3 GB.
 MemoryMax=1G
+# K7 (Owner duyet 15/12/2026, nut Tai bang gia): cham tran thi he dieu hanh dung tien trinh ngay, khong day sang swap; tien trinh
+# doc tep tu dat oom_score_adj=1000 nen bi dung truoc; OOMPolicy=continue => systemd KHONG dung ca CRM khi mot tien trinh con bi dung.
+# SISCOM_OOM_POLICY bao cho backend biet (src/config/os-memory-guard.ts); doi OOMPolicy thi doi ca dong nay.
+MemorySwapMax=0
+OOMPolicy=continue
+Environment=SISCOM_OOM_POLICY=continue
 
 # Cung co
 NoNewPrivileges=true

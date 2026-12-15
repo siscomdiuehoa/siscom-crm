@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '../../generated/prisma/client';
 import { ACTOR_PROVIDER, ActorProvider, RequestCtx } from '../../common/auth/actor';
@@ -117,6 +117,9 @@ export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonl
 }
 
 const on = (config: ConfigService | undefined, key: string): boolean => config?.get<unknown>(key) === true;
+// Nút tải tệp: công tắc riêng PRICE_LIST_UPLOAD_ENABLED (production chỉ bật khi đạt K7, env.validation + os-memory-guard), hoặc công tắc
+// đọc tệp của khách QUOTE_FILE_READER_ENABLED (máy dev / bản thử; production cấm).
+const uploadOn = (config: ConfigService | undefined): boolean => on(config, 'PRICE_LIST_UPLOAD_ENABLED') || on(config, 'QUOTE_FILE_READER_ENABLED');
 // Mọi lệnh ghi của MỘT bảng giá (tải tệp, áp dụng, đổi hệ số) xếp hàng bằng khoá tư vấn theo giao dịch. Không dùng SELECT … FOR UPDATE:
 // PostgreSQL đòi quyền UPDATE trên price_list mà role ứng dụng không có (docs/B1.3_S1_APP_GRANTS_V5.sql.txt mục 2g).
 const lockList = (tx: Prisma.TransactionClient, priceListId: string) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'price-list:' + priceListId}, 0))`;
@@ -154,7 +157,8 @@ export async function writePriceDraft(prisma: DraftPrisma, audit: AuditPort, rea
 }
 
 @Injectable()
-export class PriceListService {
+export class PriceListService implements OnModuleInit {
+  private readonly log = new Logger('PriceList');
   constructor(
     private readonly prisma: PrismaService,
     @Inject(ACTOR_PROVIDER) private readonly actors: ActorProvider,
@@ -162,6 +166,12 @@ export class PriceListService {
     @Inject(PRICE_LIST_READER) private readonly reader: PriceFileReadPort,
     @Optional() @Inject(ConfigService) private readonly config: ConfigService | undefined,
   ) {}
+
+  // Bật PRICE_LIST_UPLOAD_ENABLED trên production mà máy chủ chưa đạt K7 => nút tải TẮT; ghi lý do để người vận hành thấy.
+  onModuleInit(): void {
+    const why = this.config?.get<unknown>('PRICE_LIST_UPLOAD_BLOCKED');
+    if (typeof why === 'string' && why) this.log.warn('Nut Tai bang gia TAT: may chu chua dat dieu kien K7 (' + why + ').');
+  }
 
   private admin(ctx: RequestCtx): void { if (this.actors.scopeFor(ctx.actor, 'quote.cost') === null) throw priceListErrors.forbidden(); }
   private user(ctx: RequestCtx): void {
@@ -250,7 +260,7 @@ export class PriceListService {
       code: r.code, name: r.name, template: r.template,
       active: r.versions.find((v) => v.status === 'ACTIVE') ?? null,
       draft: r.versions.find((v) => v.status === 'DRAFT') ?? null,
-      readerEnabled: on(this.config, 'QUOTE_FILE_READER_ENABLED'),
+      readerEnabled: uploadOn(this.config),
     }));
   }
 
@@ -306,7 +316,7 @@ export class PriceListService {
   // Tải tệp => bản NHÁP mới (bản nháp cũ chuyển sang lưu trữ). Bảng giá đang dùng không đổi cho tới khi bấm Áp dụng.
   async upload(ctx: RequestCtx, code: string, file: UploadedPriceFile | undefined, signal?: AbortSignal) {
     this.admin(ctx);
-    if (!on(this.config, 'QUOTE_FILE_READER_ENABLED')) throw priceListErrors.readerOff();
+    if (!uploadOn(this.config)) throw priceListErrors.readerOff();
     const pl = await this.list(code);
     if (!file || !Buffer.isBuffer(file.buffer)) throw priceListErrors.noFile();
     const sourceName = (file.originalname ?? '').normalize('NFC').slice(0, SOURCE_NAME_MAX);

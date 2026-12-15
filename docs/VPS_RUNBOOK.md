@@ -414,3 +414,24 @@ Thiết kế: `docs/P1_ACCOUNT_ADMIN_DESIGN.md`. Mã đã merge **không** tự 
 - Gỡ hẳn (hiếm khi cần, **cần duyệt riêng**): trước hết xoá dòng `ACCT_DATABASE_URL` và khởi động lại dịch vụ (như mục trên), rồi thu hồi quyền + xoá role bằng `backend/docs/B1.5_ACCT_ROLE_ROLLBACK.sql.txt`, rồi gỡ 5 hàm bằng `backend/docs/P1_ACCOUNT_ADMIN_ROLLBACK.sql.txt`. Không đụng dữ liệu nhân viên đã tạo qua trang.
 
 **Theo dõi:** mọi thao tác ghi để lại dòng `audit_log` (`ACCOUNT_CREATE`, `ACCOUNT_ROLE_CHANGE`, `ACCOUNT_PASSWORD_RESET`, `ACCOUNT_DISABLE`, `ACCOUNT_ENABLE`, `EMPLOYEE_UPDATE`) mang tên người bấm; không dòng nào chứa mật khẩu. Kiểm hằng ngày của Owner (ngoài kho) liệt kê các dòng này trong 24 giờ.
+
+## Nút "Tải bảng giá" (K7, Owner duyệt 15/12/2026)
+
+Bộ đọc tệp Excel chạy trong tiến trình con. Giới hạn cứng là của hệ điều hành cho cả dịch vụ `siscom-crm-backend`:
+
+| Điều kiện | Ở đâu | Backend tự kiểm (`src/config/os-memory-guard.ts`) |
+|---|---|---|
+| `MemoryMax` ≤ 2G (đang 1G) | unit systemd | `memory.max` của nhóm tài nguyên |
+| `MemorySwapMax=0` | unit systemd | `memory.swap.max` = 0 |
+| `OOMPolicy=continue` + `Environment=SISCOM_OOM_POLICY=continue` | unit systemd | biến `SISCOM_OOM_POLICY` |
+| Tiến trình con tự đặt `oom_score_adj=1000` | mã (`file-reader/child/oom.ts`) | — |
+| Caddy nhận tới 11 MB chỉ cho `POST /api/v1/price-lists/<mã>/upload` | `caddy/Caddyfile` | — |
+
+Bật `PRICE_LIST_UPLOAD_ENABLED=true` trong `/etc/siscom-crm/backend.env` khi thiếu điều kiện nào thì backend **vẫn khởi động**, nút tải tắt, nhật ký ghi `Nut Tai bang gia TAT: ... (lý do)`.
+
+Diễn tập 15/12/2026 trên VPS (dịch vụ tạm `systemd-run`, cùng các lớp cứng hoá, `MemoryMax=300M`, tiến trình cha giữ 120 MB):
+- `OOMPolicy=continue`: con ăn bộ nhớ bị hệ điều hành dừng (SIGKILL) sau khoảng 0,5 giây; cha vẫn sống; con kế tiếp chạy bình thường. Kiểm K7 trong dịch vụ: đạt.
+- `OOMPolicy=stop` (cấu hình cũ): con bị dừng kéo theo **cả dịch vụ** bị dừng (`Failed with result 'oom-kill'`).
+- Ngoài dịch vụ (shell thường): kiểm K7 không đạt (`NO_MEMORY_MAX`) — đúng.
+
+Áp dụng (root, Owner duyệt riêng): sao lưu `/etc/systemd/system/siscom-crm-backend.service` và `/etc/caddy/Caddyfile`; cài bản của repo; `systemctl daemon-reload`; `caddy validate` rồi `systemctl reload caddy`; thêm `PRICE_LIST_UPLOAD_ENABLED=true` vào backend.env; `systemctl restart siscom-crm-backend`; kiểm `/health`. Lùi: chép lại hai tệp đã sao lưu, bỏ dòng công tắc, reload / restart.
