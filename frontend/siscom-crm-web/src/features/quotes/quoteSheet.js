@@ -110,3 +110,15 @@ export function colMinCh(values, min, max) {
   for (const v of values || []) { const t = v == null ? '' : String(v); if (t.length > n) n = t.length; }
   return Math.min(max, Math.max(min, n));
 }
+
+// Mũi tên trái / phải trong bảng dòng hàng (Owner 15/12/2026): trả -1 (sang ô trái), 1 (sang ô phải) hoặc 0 (để mũi tên di chuyển con trỏ trong ô).
+// Chuyển ô khi cả chữ đang được chọn (vừa vào ô), khi ô trống, hoặc khi con trỏ đã ở mép theo hướng bấm — như Excel; còn lại giữ cách sửa chữ thường.
+export function sideStep(key, value, selStart, selEnd) {
+  const d = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0;
+  if (!d) return 0;
+  const n = String(value == null ? '' : value).length;
+  if (selStart == null || selEnd == null || n === 0) return d;
+  if (selStart === 0 && selEnd === n) return d;
+  if (selStart !== selEnd) return 0;
+  return (d > 0 ? selEnd === n : selStart === 0) ? d : 0;
+}
