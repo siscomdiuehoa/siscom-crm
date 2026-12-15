@@ -20,7 +20,20 @@
 	}
 
 	handle /api/* {
-		request_body {
+		# Nut Tai bang gia (Owner duyet 15/12/2026): CHI duong POST /api/v1/price-lists/<ma>/upload nhan toi 11 MB (backend tu chan 10 MB);
+		# moi duong khac giu 1 MB.
+		@pricelistUpload {
+			method POST
+			path_regexp ^/api/v1/price-lists/[A-Za-z0-9_-]{1,40}/upload$
+		}
+		request_body @pricelistUpload {
+			max_size 11MB
+		}
+		@apiDefault not {
+			method POST
+			path_regexp ^/api/v1/price-lists/[A-Za-z0-9_-]{1,40}/upload$
+		}
+		request_body @apiDefault {
 			max_size 1MB
 		}
 		reverse_proxy 127.0.0.1:3000 {

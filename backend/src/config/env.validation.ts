@@ -1,3 +1,4 @@
+import { osMemoryGuard, type OsGuardResult } from './os-memory-guard';
 import { isTrialDatabaseUrl } from '../modules/ai/guard/approved-external-prompts';
 
 type LogLevelName = 'log' | 'error' | 'warn' | 'debug' | 'verbose' | 'fatal';
@@ -12,7 +13,7 @@ const LEVELS: Record<string, LogLevelName[]> = {
 const DEFAULT_CORS = 'http://localhost:5173,http://127.0.0.1:5173';
 
 // Kiem tra bien moi truong luc khoi dong. Thông báo lỗi chỉ nêu TÊN biến, không bao giờ in giá trị (tránh lộ mật khẩu).
-export function validateEnv(raw: Record<string, unknown>): Record<string, unknown> {
+export function validateEnv(raw: Record<string, unknown>, osGuard: () => OsGuardResult = () => osMemoryGuard()): Record<string, unknown> {
   const errors: string[] = [];
   const str = (k: string): string => (typeof raw[k] === 'string' ? (raw[k] as string).trim() : '');
 
@@ -60,9 +61,20 @@ export function validateEnv(raw: Record<string, unknown>): Record<string, unknow
 
   const ai = validateAiEnv(str, nodeEnv, errors);
 
+  // Nút Tải bảng giá (Owner duyệt 15/12/2026, chỉ trang Bảng giá — Quản trị CRM). Công tắc riêng, mặc định TẮT. Production: chỉ bật khi
+  // đạt K7 (os-memory-guard.ts); thiếu điều kiện thì TẮT kèm lý do — không báo lỗi cấu hình, để CRM vẫn khởi động.
+  const uploadRaw = (str('PRICE_LIST_UPLOAD_ENABLED') || 'false').toLowerCase();
+  if (uploadRaw !== 'true' && uploadRaw !== 'false') errors.push('PRICE_LIST_UPLOAD_ENABLED phải là true hoặc false');
+  let uploadOn = uploadRaw === 'true';
+  let uploadBlocked: string | undefined;
+  if (uploadOn && nodeEnv === 'production') {
+    const g = osGuard();
+    if (!g.ok) { uploadOn = false; uploadBlocked = g.reason; }
+  }
+
   if (errors.length) throw new Error('Cấu hình không hợp lệ:\n - ' + errors.join('\n - '));
 
-  return { ...raw, NODE_ENV: nodeEnv, HOST: host, PORT: port, DATABASE_URL: dbUrl, CORS_ORIGIN_LIST: corsList, LOG_LEVELS: LEVELS[level], ...auth, ...ai };
+  return { ...raw, NODE_ENV: nodeEnv, HOST: host, PORT: port, DATABASE_URL: dbUrl, CORS_ORIGIN_LIST: corsList, LOG_LEVELS: LEVELS[level], ...auth, ...ai, PRICE_LIST_UPLOAD_ENABLED: uploadOn, PRICE_LIST_UPLOAD_BLOCKED: uploadBlocked };
 }
 
 // SISCOM AI R1-3 và R1-4 (docs/SISCOM_AI_ARCHITECTURE_R0.md mục 6). Khoá nhà cung cấp chỉ đọc từ biến môi trường, không lưu ở nơi nào khác.

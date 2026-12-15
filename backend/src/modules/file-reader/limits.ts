@@ -43,4 +43,6 @@ export const CHILD_EXIT = {
   ok: 0,
   rssExceeded: 97,
   badUsage: 64,
+  // K7: Linux mà không tự nâng được oom_score_adj => không đọc tệp (child/oom.ts).
+  oomGuard: 98,
 } as const;

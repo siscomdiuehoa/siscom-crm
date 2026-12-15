@@ -2,12 +2,16 @@ import { writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { CHILD_EXIT, LIMITS } from '../limits';
+import { raiseOomScore } from './oom';
 
 // Tiến trình con của một lượt đọc tệp (mục C.2.1 của tài liệu thiết kế).
 //   - Nội dung tệp vào qua stdin; kết quả ra qua stdout dưới dạng một dòng JSON. Không ghi gì ra đĩa.
 //   - Không nhận biến môi trường nào của backend, không mở cơ sở dữ liệu, không gọi mạng.
 //   - Luồng chính đo bộ nhớ toàn tiến trình (RSS) theo chu kỳ và tự thoát khi vượt trần; việc đọc chạy ở luồng phụ.
 // Đây là lớp giảm thiệt hại, KHÔNG phải giới hạn bộ nhớ cứng (mục C.2.4).
+
+// K7: việc đầu tiên — tự đánh dấu "dừng tôi trước" với hệ điều hành; không được thì thoát, không đọc tệp.
+if (!raiseOomScore()) process.exit(CHILD_EXIT.oomGuard);
 
 const rssCapBytes = Number(process.argv[2]) * 1024 * 1024;
 if (!Number.isFinite(rssCapBytes) || rssCapBytes <= 0) process.exit(CHILD_EXIT.badUsage);
