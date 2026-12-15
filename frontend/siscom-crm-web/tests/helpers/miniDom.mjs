@@ -92,5 +92,7 @@ export function type(el, value) { el.value = value; dispatch(el, 'input'); }
 // Gõ / dán như trình duyệt thật: inputType là loại thao tác (insertText, deleteContentBackward, insertFromPaste...).
 export function typeAs(el, value, inputType) { el.value = value; dispatch(el, 'input', { inputType }); }
 export const submit = (el) => { dispatch(el, "submit"); return true; };
+// Chọn tệp ở ô <input type="file">: gán danh sách tệp rồi phát sự kiện change như trình duyệt.
+export function pickFiles(el, files) { el.files = files; dispatch(el, 'change'); }
 // Phím (keydown) phát từ phần tử, nổi bọt như sự kiện thật; trả về event để kiểm defaultPrevented.
 export const keydown = (el, key, init = {}) => dispatch(el, 'keydown', { key, shiftKey: false, ...init });

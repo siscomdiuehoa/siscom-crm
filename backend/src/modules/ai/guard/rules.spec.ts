@@ -1,6 +1,6 @@
 import { isRestricted } from '../execution/data-policy';
 import { RuleInputGuard } from './input-guard';
-import { INPUT_GUARD_RULES_VERSION, classifyText, normalizeForms } from './rules';
+import { INPUT_GUARD_RULES_VERSION, classifyText, maskCustomerData, normalizeForms } from './rules';
 
 // InputGuard (kế hoạch R1-5b-2, A1): bộ câu dương tính là MỨC SÀN chống hồi quy — mọi câu phải bị nhận diện là Restricted.
 // Bộ câu âm tính đo tỉ lệ chặn nhầm. Cả hai đều là câu giả, không chứa dữ liệu thật. InputGuard là lớp phát hiện, không phải
@@ -466,5 +466,23 @@ describe('InputGuard — "giá đầu vào" (T1)', () => {
   });
   it('phiên bản bộ luật đã tăng sau khi thêm luật', () => {
     expect(INPUT_GUARD_RULES_VERSION).toBe('ig-2026-12-10.2');
+  });
+});
+
+describe('maskCustomerData — che điện thoại, email, mã khách trước khi gửi AI (đọc tệp báo giá, Owner Q5 10/12/2026)', () => {
+  const cases = [
+    'Liên hệ anh Nam 0912 345 678 để khảo sát',
+    'ĐT: +84 912.345.678',
+    'Email: nguyen.van.a@congty-gia.vn',
+    'Khách KH-00123 cần gấp',
+    'Gọi 0283 812 3456 hoặc mail thu@vi-du.com.vn',
+  ];
+  it.each(cases)('sau khi che không còn bị xếp là dữ liệu khách: %s', (s) => {
+    expect(classifyText(s)).toContain('CUSTOMER_DATA');
+    expect(classifyText(maskCustomerData(s))).not.toContain('CUSTOMER_DATA');
+  });
+  it('giữ nguyên phần chữ còn lại và để dấu thay thế dễ đọc', () => {
+    expect(maskCustomerData('Liên hệ 0912345678, email a@b.vn')).toBe('Liên hệ [điện thoại], email [email]');
+    expect(maskCustomerData('Quạt ly tâm 2 cái, ống D300 dài 12 m')).toBe('Quạt ly tâm 2 cái, ống D300 dài 12 m');
   });
 });

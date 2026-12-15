@@ -5,7 +5,7 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import React from 'react';
-import { installDom, text, findAll, byTag, buttonByText, inputByLabel, click, type, typeAs } from './helpers/miniDom.mjs';
+import { installDom, text, findAll, byTag, buttonByText, inputByLabel, click, type, typeAs, pickFiles } from './helpers/miniDom.mjs';
 
 const BASE = 'http://127.0.0.1:3000/api/v1';
 const ON = { VITE_CRM_API_ENABLED: 'true', VITE_CRM_API_BASE: BASE };
@@ -700,6 +700,70 @@ describe('Báo giá — trang "Tạo báo giá"', () => {
       for (const [obj, key, desc] of saved.reverse()) { if (desc) Object.defineProperty(obj, key, desc); else delete obj[key]; }
       if (cookieDesc) Object.defineProperty(doc(), 'cookie', cookieDesc); else delete doc().cookie;
     }
+  });
+
+  // Lỗi 4 (Owner chốt "Theo đề xuất" 11/12/2026): sang tệp thứ hai vẫn giữ Hạng mục / ô / dòng hàng của tệp thứ nhất vì trang chỉ điền chỗ trống.
+  // "Đọc tệp khác" khi còn phần điền từ tệp trước => hỏi: gỡ phần cũ (như Hoàn tác, không hỏi lần hai) hay giữ lại để đọc thêm tệp.
+  // Máy chủ giả của /quote-file: trạng thái bật cả AI; mỗi lần đọc một mã mới; mỗi lần gửi AI trả gợi ý kế tiếp trong `sug`.
+  const fileServer = (sug) => {
+    const base = server(); let reads = 0; let sugs = 0;
+    return async (url, init = {}) => {
+      const p = new URL(url).pathname.replace('/api/v1', '');
+      if (p === '/quote-file/status') return res(200, { data: { enabled: true, ai: true } });
+      if (p === '/quote-file/read') { reads += 1; return res(200, { data: { readId: 'r' + reads, expiresInSec: 900, file: { kind: 'xlsx', blocks: [], warnings: [] }, contacts: { phones: [], emails: [] }, texts: [] } }); }
+      if (p === '/quote-file/suggest') return res(200, { data: sug[sugs++] });
+      return base(url, init);
+    };
+  };
+  const readAndSend = async (d, name) => {
+    const input = findAll(d, (e) => e.tagName === 'INPUT' && e.attributes.type === 'file')[0]; assert.ok(input, 'có ô chọn tệp');
+    await doAct(() => pickFiles(input, [new File(['x'], name)]));
+    const ok = findAll(d, (e) => e.tagName === 'INPUT' && e.attributes.type === 'checkbox')[0]; ok.checked = true; await doAct(() => click(ok));
+    await press(d, /^Gửi cho AI$/);
+  };
+  const descs = (d) => findAll(d, (e) => (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA') && /^Dòng \d+: Nội dung$/.test(e.attributes['aria-label'] || '')).map((e) => e.value).filter(Boolean);
+  it('AI đọc tệp: "Đọc tệp khác" hỏi gỡ phần điền từ tệp trước — gỡ thì tệp mới điền Hạng mục, Dự án, dòng hàng mới; giữ thì phần cũ còn nguyên', async () => {
+    const SUG = [
+      { itemName: 'Cửa gió tệp một', head: { projectName: 'Nhà xưởng một' }, lines: [{ kind: 'ITEM', description: 'Cửa gió tệp một', unit: 'cái', quantity: '2' }], issues: [] },
+      { itemName: 'Quạt tệp hai', head: { projectName: 'Nhà xưởng hai' }, lines: [{ kind: 'ITEM', description: 'Quạt tệp hai', unit: 'bộ', quantity: '1' }], issues: [] },
+    ];
+    const m = await openPage(fileServer(SUG));
+    try {
+      const d = m.container;
+      await readAndSend(d, 'tep-mot.xlsx');
+      assert.equal(inputByLabel(d, /^Hạng mục/).value, 'Cửa gió tệp một');
+      assert.deepEqual(descs(d), ['Cửa gió tệp một']);
+      // Gỡ phần cũ rồi đọc tệp hai.
+      await press(d, /^Đọc tệp khác$/);
+      const ask = m.dialogs.at(-1); assert.ok(ask && /tệp trước/.test(ask.description), 'hỏi gỡ phần điền từ tệp trước');
+      await doAct(() => ask.onConfirm());
+      assert.equal(m.dialogs.length, 1, 'gỡ không hỏi lần hai');
+      assert.equal(inputByLabel(d, /^Hạng mục/).value, '');
+      assert.deepEqual(descs(d), []);
+      await readAndSend(d, 'tep-hai.xlsx');
+      assert.equal(inputByLabel(d, /^Hạng mục/).value, 'Quạt tệp hai');
+      assert.equal(inputByLabel(d, /^Dự án/).value, 'Nhà xưởng hai');
+      assert.deepEqual(descs(d), ['Quạt tệp hai']);
+      // Giữ phần cũ: không gỡ gì, khung về bước chọn tệp.
+      await press(d, /^Đọc tệp khác$/);
+      await doAct(() => m.dialogs.at(-1).onCancel());
+      assert.equal(inputByLabel(d, /^Hạng mục/).value, 'Quạt tệp hai');
+      assert.deepEqual(descs(d), ['Quạt tệp hai']);
+      assert.ok(findAll(d, (e) => e.tagName === 'INPUT' && e.attributes.type === 'file')[0], 'về bước chọn tệp');
+    } finally { await m.unmount(); }
+  });
+  it('AI đọc tệp: AI chỉ điền Hạng mục (không ô, không dòng) => khung vẫn báo đã điền và "Đọc tệp khác" vẫn hỏi gỡ', async () => {
+    const m = await openPage(fileServer([{ itemName: 'Chỉ hạng mục', head: {}, lines: [], issues: [] }]));
+    try {
+      const d = m.container;
+      await readAndSend(d, 'tep-mot.xlsx');
+      assert.equal(inputByLabel(d, /^Hạng mục/).value, 'Chỉ hạng mục');
+      assert.match(text(d), /Đã điền từ tệp: Hạng mục/);
+      await press(d, /^Đọc tệp khác$/);
+      assert.equal(m.dialogs.length, 1, 'hỏi gỡ phần điền từ tệp trước');
+      await doAct(() => m.dialogs[0].onConfirm());
+      assert.equal(inputByLabel(d, /^Hạng mục/).value, '');
+    } finally { await m.unmount(); }
   });
 
 describe('Tạo báo giá — khối câu chào / điều khoản: bố cục và ghi nhớ theo loại báo giá (mục 29)', () => {

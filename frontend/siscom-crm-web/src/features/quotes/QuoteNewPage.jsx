@@ -7,6 +7,7 @@ import { CustomerPicker } from '../opportunities/OpportunitiesPage.jsx';
 import { canCreate, todayVN, typeRequiresProject } from '../opportunities/opportunitiesModel.js';
 import { scopeOfUi } from '../opportunities/OpportunityActions.jsx';
 import { QuoteEditor } from './QuoteEditor.jsx';
+import { QuoteAiFilePanel } from './QuoteAiFilePanel.jsx';
 import { quoteCan } from './QuotesTab.jsx';
 import { SHEET_ROWS } from './quoteSheet.js';
 import { validateDraft } from './quotesModel.js';
@@ -44,6 +45,12 @@ export function QuoteNewPage({ ui }) {
   const [tpl, setTpl] = React.useState({ status: 'loading', items: [], error: null });
   const [mine, setMine] = React.useState({ status: 'idle', items: [], error: null });   // cơ hội đang mở của khách mà mình lập báo giá được
   const [errs, setErrs] = React.useState({});
+  // AI đọc tệp (Owner chốt 10/12/2026): mỗi lần điền là một đối tượng mới; aiUndo tăng = Hoàn tác; aiResult = ô / dòng vừa điền (để khung báo lại).
+  const [aiFill, setAiFill] = React.useState(null);
+  const [aiUndo, setAiUndo] = React.useState(0);
+  const [aiResult, setAiResult] = React.useState(null);
+  const [aiItem, setAiItem] = React.useState(null);        // Hạng mục AI vừa điền (để tô viền / Hoàn tác)
+  const [aiNewCust, setAiNewCust] = React.useState(false); // chế độ khách mới do ô Công ty AI điền bật lên
 
   // ───── Trạng thái lưu (kế hoạch BIZ-02 mục 3.4): editing · sending · uncertain · unverified · saved ─────
   const [qs, setQs] = React.useState(() => initialQuickState(newClientQuoteId()));
@@ -241,6 +248,33 @@ export function QuoteNewPage({ ui }) {
   const allFill = React.useMemo(() => (quoterFill || prefill || noteFill ? { ...(quoterFill || {}), ...(prefill || {}), ...(noteFill || {}) } : null), [quoterFill, prefill, noteFill]);
   // Khách mới không cần qua ô tìm (Owner 04/12/2026): chưa chọn khách mà gõ thẳng vào ô Công ty => coi là khách mới (cần quyền thêm khách).
   // Người dùng vẫn quay lại ô tìm được bằng nút "Chọn khách có sẵn".
+  // AI đọc tệp (Owner chốt 10/12/2026): gợi ý của AI -> chỉ điền chỗ còn trống. Hạng mục là ô của trang; ô Công ty AI điền vào khi chưa
+  // chọn khách thì coi như khách mới (giống gõ tay). Đổi loại báo giá luôn hỏi trước (dựng lại bảng dòng hàng). Không tự lưu.
+  const applySuggestion = (d) => {
+    setAiFill({ head: (d && d.head) || {}, lines: (d && d.lines) || [] });
+    const item = d && typeof d.itemName === 'string' ? d.itemName.trim().slice(0, 120) : '';
+    if (item && !String(f.itemName || '').trim()) {
+      setF((x) => ({ ...x, itemName: item })); setAiItem(item); clear('itemName');
+      setAiResult((prev) => ({ keys: [], lineCount: 0, ...(prev || {}), item: true }));   // khung báo "đã điền Hạng mục" và biết còn phần điền từ tệp
+    }
+  };
+  const onAiFilled = (r) => {
+    setAiResult((prev) => ({ ...(prev || {}), keys: Array.from(new Set(((prev && prev.keys) || []).concat(r.keys))), lineCount: ((prev && prev.lineCount) || 0) + r.lineCount }));
+    const co = aiFill && aiFill.head ? String(aiFill.head.clientCompany || '').trim() : '';
+    if (r.keys.includes('clientCompany') && co && !cust && !newCust && mayNewCust && !locked) { setNewCust({ name: co }); setAiNewCust(true); clear('customerId'); }
+  };
+  // Hoàn tác phần điền từ tệp. undoAi(true): gỡ ngay, không hỏi — khung đọc tệp đã hỏi khi bấm "Đọc tệp khác" (lỗi 4, Owner chốt 11/12/2026).
+  const undoAiNow = () => {
+    setAiUndo((n) => n + 1); setAiResult(null);
+    if (aiItem) setF((x) => (x.itemName === aiItem ? { ...x, itemName: '' } : x));
+    setAiItem(null);
+  };
+  const undoAi = (now) => (now === true ? undoAiNow() : ui.confirm({ title: 'Hoàn tác phần điền từ tệp?', description: 'Các ô điền từ tệp trở về trống và các dòng hàng điền từ tệp bị bỏ (kể cả khi bạn đã sửa trong dòng đó). Ô bạn đã sửa tay và những gì bạn gõ ở chỗ khác được giữ.',
+    icon: 'undo-2', confirmLabel: 'Hoàn tác', cancelLabel: 'Giữ nguyên', onConfirm: undoAiNow }));
+  // Biểu mẫu báo lại các ô đầu trang đã gỡ: ô Công ty do AI điền được gỡ thì tắt luôn chế độ khách mới mà nó đã bật.
+  const onAiUndone = (keys) => { if (aiNewCust && keys.includes('clientCompany')) setNewCust(null); setAiNewCust(false); };
+  const switchTemplate = (id) => ui.confirm({ title: 'Đổi Loại báo giá?', description: 'Bảng dòng hàng sẽ được dựng lại theo cột của loại mới — các dòng đã nhập hoặc AI đã điền sẽ mất. Sau đó bấm "Gửi cho AI" để AI điền lại.',
+    icon: 'triangle-alert', confirmLabel: 'Đổi loại', cancelLabel: 'Giữ loại hiện tại', onConfirm: () => { setF((x) => ({ ...x, templateId: id })); clear('templateId'); setAiResult((prev) => (prev ? { ...prev, lineCount: 0 } : prev)); } });
   const onHead = (k, val) => { if (k === 'clientCompany' && !cust && !newCust && mayNewCust && !locked && String(val || '').trim()) { setNewCust({ name: String(val) }); clear('customerId'); } };
   const saveState = (autoWait && (qs.phase === 'uncertain' || qs.phase === 'sending')) ? (
     <div role="status" style={warnRow}><Icon name="refresh-cw" size={14} />Chưa nhận được phản hồi của máy chủ — đang gửi lại đúng nội dung vừa rồi (cùng mã, không tạo trùng)…</div>
@@ -329,15 +363,17 @@ export function QuoteNewPage({ ui }) {
     <div style={{ display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14, alignItems: 'start', paddingBottom: 12, borderBottom: '1px solid var(--border-subtle)' }}>
       <Select label="Loại báo giá" required value={f.templateId} onChange={set('templateId')} error={errs.templateId} disabled={locked || tpl.status !== 'ready'}
         hint="Quyết định các cột riêng của bảng dòng hàng. Đổi loại sẽ xoá các dòng đã nhập." options={tpl.items.map((x) => ({ value: x.id, label: x.name }))} />
-      <Input label="Hạng mục" required maxLength={120} placeholder="Ví dụ: Ống gió vải tầng 3" value={f.itemName} onChange={set('itemName')} error={errs.itemName} disabled={locked} hint="Tên việc báo giá; dùng trong tên tệp và làm tiêu đề cơ hội mới." />
+      <Input label="Hạng mục" required maxLength={120} placeholder="Ví dụ: Ống gió vải tầng 3" value={f.itemName} onChange={set('itemName')} error={errs.itemName} disabled={locked} className={aiItem && f.itemName === aiItem ? 'sg-control--ai' : undefined} hint={aiItem && f.itemName === aiItem ? 'Điền từ tệp của khách — kiểm lại' : 'Tên việc báo giá; dùng trong tên tệp và làm tiêu đề cơ hội mới.'} />
     </div>
   );
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {head}
+      {draft ? <QuoteAiFilePanel ui={ui} disabled={locked} result={aiResult} onFill={(fill) => setAiFill({ ...fill })} onUndo={undoAi}
+        templates={tpl.items} templateId={f.templateId} columns={template ? template.columns : []} onSuggest={applySuggestion} onTemplate={switchTemplate} /> : null}
       {draft ? (
         <QuoteEditor ui={ui} q={null} v={draft} submit={submit} busy={qs.phase === 'sending'} locked={locked} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} linesTop={linesTop}
-          minRows={ui.mobile ? 0 : SHEET_ROWS} onHead={onHead}
+          minRows={ui.mobile ? 0 : SHEET_ROWS} onHead={onHead} aiFill={aiFill} aiUndo={aiUndo} onAiFilled={onAiFilled} onAiUndone={onAiUndone}
           notesNote="Bốn ô trên được ghi nhớ riêng cho loại báo giá đang chọn: bạn sửa rồi lưu báo giá thì lần sau lập báo giá cùng loại sẽ tự điền lại như vậy."
           quoterNote="Tự điền theo tài khoản đang đăng nhập, sửa được. Chức vụ, điện thoại, email bạn sửa ở đây sẽ được ghi nhớ làm mặc định cho các báo giá sau."
           autoFillNote="Các ô dưới đây IN TRÊN tờ báo giá. Chọn khách có sẵn thì các ô tự điền — sửa được khi tờ báo giá cần ghi khác hồ sơ. Ngày báo giá mặc định là hôm nay, hiệu lực tự cộng theo loại báo giá — đều sửa được. Ô để trống ở khối người báo giá (cuối trang) sẽ được điền từ hồ sơ của bạn khi lưu." />

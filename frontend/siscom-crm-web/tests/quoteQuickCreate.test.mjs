@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import './quoteQuickCreateUi.test.mjs'; // phần giao diện: chạy kèm trong CI
 import './quoteQuickSave.test.mjs';   // BIZ-02 PR B: lưu một lần bằng POST /quotes/quick (phần thuần + chốt rời trang)
+import './quoteAiFill.test.mjs';     // AI đọc tệp trong trang Tạo báo giá: điền ô trống, chèn dòng, tóm tắt tệp
 import { NEW_OPPORTUNITY, EMPTY_QUICK, validateQuick, eligibleOpportunities } from '../src/features/quotes/quoteQuickCreate.js';
 import { SHEET_ROWS, isBlankLine, padLines, stripBlank, starterOf, starterLines, insertAbovePinned, remapLineErrors, parseGrid, pasteGrid } from '../src/features/quotes/quoteSheet.js';
 

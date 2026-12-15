@@ -194,3 +194,22 @@ describe('validateEnv — gõ tự do tới AI thật trên bản thử (T1)', (
     expect(msg).not.toContain('unit-test-only');
   });
 });
+
+// Đọc tệp báo giá (Owner chốt 10/12/2026): công tắc riêng, mặc định TẮT ở mọi môi trường (thiết kế C.2.4a). Bật ở production
+// cần K7 + Owner duyệt riêng, nên production bị từ chối khi bật.
+describe('validateEnv — đọc tệp của khách trong trang Tạo báo giá', () => {
+  it('mặc định: tắt', () => {
+    expect(run().QUOTE_FILE_READER_ENABLED).toBe(false);
+  });
+  it('nhận true ngoài production', () => {
+    expect(run({ QUOTE_FILE_READER_ENABLED: 'true' }).QUOTE_FILE_READER_ENABLED).toBe(true);
+  });
+  it('từ chối giá trị sai', () => {
+    expect(errorOf({ QUOTE_FILE_READER_ENABLED: '1' })).toContain('QUOTE_FILE_READER_ENABLED phải là true hoặc false');
+  });
+  it('production: không được bật', () => {
+    const prod = { NODE_ENV: 'production', CORS_ORIGINS: 'https://crm.example.test' };
+    expect(errorOf({ ...prod, QUOTE_FILE_READER_ENABLED: 'true' })).toContain('QUOTE_FILE_READER_ENABLED');
+    expect(run({ ...prod, QUOTE_FILE_READER_ENABLED: 'false' }).QUOTE_FILE_READER_ENABLED).toBe(false);
+  });
+});

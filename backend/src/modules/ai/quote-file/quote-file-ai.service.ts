@@ -1,0 +1,92 @@
+import { Injectable, Logger } from '@nestjs/common';
+import type { RequestCtx } from '../../../common/auth/actor';
+import { DomainException } from '../../../common/errors/domain.exception';
+import { QuoteFileService } from '../../quote-file';
+import { AiChatService } from '../ai-chat.service';
+import { buildSendPlan, parseSelection, type PlanCounts, type PlanError } from './gate';
+import { buildPrompts, parseContext, type PromptContext } from './prompt';
+import { mergeReplies, parseReply, type AiReply, type Suggestion } from './reply';
+import type { SendUnit } from './gate';
+
+// "AI đọc tệp trong trang Tạo báo giá" — phần 2 (Owner "Theo đề xuất" 10/12/2026; chỉ bản thử). Bản trích lấy từ module đọc tệp
+// (của chính người gọi), qua cổng kiểm Phần C, chia thành các tin, mỗi tin hỏi Agent bán hàng trong MỘT cuộc trò chuyện mới qua
+// AiChatService.sendMessage — tức là đi qua đủ bộ chạy Agent (quyền, bộ chặn đầu vào, cổng gửi ra ngoài, hạn mức, nhật ký lượt).
+// Không lưu gì của tệp ngoài những gì bộ chạy Agent vốn lưu cho một lượt hỏi. Log chỉ ghi số đếm.
+
+const PLAN_MESSAGES: Record<PlanError, string> = {
+  NOT_CONFIRMED: 'Hãy xác nhận đây là tệp yêu cầu báo giá của khách trước khi gửi cho AI.',
+  INTERNAL_DOCUMENT: 'Tệp có dấu hiệu tài liệu nội bộ ("nội bộ", "không phổ biến", "confidential"…) nên không được gửi cho AI.',
+  LOCKED_COLUMN: 'Có cột không được phép gửi cho AI (cột giá, cột ẩn hoặc cột nhạy cảm).',
+  UNKNOWN_ITEM: 'Lựa chọn không khớp với tệp đã đọc. Hãy đọc lại tệp.',
+  NOTHING_TO_SEND: 'Không còn nội dung nào được phép gửi cho AI. Hãy chọn thêm đoạn chữ hoặc cột.',
+};
+const badRequest = () => new DomainException(400, 'BAD_REQUEST', 'Dữ liệu gửi lên không đúng dạng.');
+
+export interface PreviewResult {
+  units: { no: number; section: string; kind: SendUnit['kind']; text: string }[];
+  counts: PlanCounts;
+  messages: number;
+  truncated: boolean;
+}
+export type SuggestResult = Suggestion & { counts: PlanCounts; messages: number; failedMessages: number; truncated: boolean };
+
+@Injectable()
+export class QuoteFileAiService {
+  private readonly log = new Logger('QuoteFileAi');
+  private readonly busy = new Set<string>();
+
+  constructor(
+    private readonly files: QuoteFileService,
+    private readonly chat: AiChatService,
+  ) {}
+
+  private prepare(ctx: RequestCtx, body: unknown, preview: boolean) {
+    const b = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+    const sel = parseSelection(b?.selection);
+    const pctx: PromptContext | null = parseContext(b?.context ?? {});
+    if (!b || !sel || !pctx) throw badRequest();
+    const ex = this.files.extractFor(ctx, b.readId);
+    // Xem trước bỏ qua bước xác nhận (chỉ để người dùng thấy đúng phần sẽ gửi); gửi thật thì bắt buộc.
+    const plan = buildSendPlan(ex, preview ? { ...sel, confirmRfq: true } : sel);
+    if (!plan.ok) throw new DomainException(422, `QUOTE_FILE_${plan.code}`, PLAN_MESSAGES[plan.code]);
+    return { plan, prompts: buildPrompts(plan.units, pctx), pctx };
+  }
+
+  preview(ctx: RequestCtx, body: unknown): PreviewResult {
+    const { plan, prompts } = this.prepare(ctx, body, true);
+    const units = prompts.messages.flatMap((m) => m.units).map((u) => ({ no: u.no, section: u.section, kind: u.kind, text: u.text }));
+    return { units, counts: plan.counts, messages: prompts.messages.length, truncated: prompts.truncated };
+  }
+
+  async suggest(ctx: RequestCtx, body: unknown): Promise<SuggestResult> {
+    const me = ctx.actor.employeeId;
+    if (this.busy.has(me)) throw new DomainException(429, 'QUOTE_FILE_AI_IN_PROGRESS', 'AI đang đọc tệp trước. Chờ xong rồi thử lại.');
+    this.busy.add(me);
+    try {
+      const { plan, prompts, pctx } = this.prepare(ctx, body, false);
+      const parts: { units: SendUnit[]; reply: AiReply }[] = [];
+      let failed = 0;
+      for (const m of prompts.messages) {
+        let text: string;
+        try {
+          const conv = await this.chat.createConversation(ctx, 'sales');
+          text = (await this.chat.sendMessage(ctx, conv.id, m.text)).text;
+        } catch (e) {
+          // Phần đầu lỗi: trả đúng lỗi của bộ chạy Agent (quyền, hạn mức, quá nhiều lượt…). Phần sau lỗi: dừng, trả phần đã có.
+          if (!parts.length) throw e;
+          failed = prompts.messages.length - parts.length;
+          break;
+        }
+        const reply = parseReply(text);
+        if (reply) parts.push({ units: m.units, reply });
+        else failed++;
+      }
+      if (!parts.length) throw new DomainException(502, 'AI_REPLY_INVALID', 'AI trả lời không đúng dạng. Hãy thử lại.');
+      const s = mergeReplies(parts, pctx);
+      this.log.log(`gợi ý từ tệp: tin=${prompts.messages.length} lỗi=${failed} hàng=${plan.counts.rows} đoạn=${plan.counts.texts} dòng=${s.lines.length} cảnh_báo=${s.issues.length} req=${ctx.requestId ?? '-'}`);
+      return { ...s, counts: plan.counts, messages: prompts.messages.length, failedMessages: failed, truncated: prompts.truncated };
+    } finally {
+      this.busy.delete(me);
+    }
+  }
+}

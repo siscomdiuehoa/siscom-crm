@@ -283,6 +283,8 @@ textarea.sg-input{resize:vertical;min-height:72px}
 .sg-sheet tbody td .sg-control{border:0;border-radius:0;background:transparent;box-shadow:none;padding:0 8px;height:34px}
 .sg-sheet tbody td .sg-control:focus-within{box-shadow:inset 0 0 0 2px var(--primary)}
 .sg-sheet tbody td .sg-control--error{box-shadow:inset 0 0 0 2px var(--error)}
+.sg-control--ai{border-color:rgba(6,182,212,.85);background:rgba(6,182,212,.06)}
+.sg-sheet tbody td .sg-control--ai{box-shadow:inset 0 0 0 1.5px rgba(6,182,212,.85);background:rgba(6,182,212,.06)}
 .sg-sheet tbody td [role=alert]{padding:0 8px 4px}
 .sg-sheet tbody tr:hover td{background:var(--primary-soft)}.sg-sheet tbody tr:hover td:first-child{background:var(--surface-sunken)}
 .sg-sheet tbody td .sg-input{width:0}.sg-sheet thead th{min-width:64px}
