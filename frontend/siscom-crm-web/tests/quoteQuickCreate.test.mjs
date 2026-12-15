@@ -7,7 +7,7 @@ import './quoteQuickCreateUi.test.mjs'; // phần giao diện: chạy kèm trong
 import './quoteQuickSave.test.mjs';   // BIZ-02 PR B: lưu một lần bằng POST /quotes/quick (phần thuần + chốt rời trang)
 import './quoteAiFill.test.mjs';     // AI đọc tệp trong trang Tạo báo giá: điền ô trống, chèn dòng, tóm tắt tệp
 import { NEW_OPPORTUNITY, EMPTY_QUICK, validateQuick, eligibleOpportunities } from '../src/features/quotes/quoteQuickCreate.js';
-import { SHEET_ROWS, isBlankLine, padLines, stripBlank, starterOf, starterLines, insertAbovePinned, remapLineErrors, parseGrid, pasteGrid, colMinCh } from '../src/features/quotes/quoteSheet.js';
+import { SHEET_ROWS, isBlankLine, padLines, stripBlank, starterOf, starterLines, insertAbovePinned, remapLineErrors, parseGrid, pasteGrid, colMinCh, sideStep } from '../src/features/quotes/quoteSheet.js';
 
 const META = { types: [{ id: 't-supply', label: 'Cung cấp thiết bị, vật tư', requiresProject: false }, { id: 't-build', label: 'Thi công', requiresProject: true }] };
 const form = (over = {}) => ({ ...EMPTY_QUICK, customerId: 'c1', templateId: 'tpl1', itemName: '  Ống gió vải xưởng A ', target: NEW_OPPORTUNITY, typeId: 't-supply', ...over });
@@ -368,5 +368,29 @@ describe('Bảng dòng hàng — độ rộng cột theo nội dung (Owner 11/12
     assert.equal(colMinCh(['1', '20'], 6, 30), 6);
     assert.equal(colMinCh(['x'.repeat(80)], 6, 30), 30);
     assert.equal(colMinCh([null, undefined, 12345], 4, 30), 5);
+  });
+});
+
+// Owner 15/12/2026: mũi tên trái / phải chuyển sang ô bên cạnh trong bảng dòng hàng (lên / xuống đã có).
+describe('sideStep — mũi tên trái/phải giữa các ô', () => {
+  it('cả chữ đang được chọn (vừa vào ô) => chuyển ô ngay', () => {
+    assert.equal(sideStep('ArrowRight', 'RXMQ5BVM', 0, 8), 1);
+    assert.equal(sideStep('ArrowLeft', 'RXMQ5BVM', 0, 8), -1);
+  });
+  it('con trỏ ở cuối => phải sang ô sau; ở đầu => trái sang ô trước', () => {
+    assert.equal(sideStep('ArrowRight', 'abc', 3, 3), 1);
+    assert.equal(sideStep('ArrowLeft', 'abc', 0, 0), -1);
+  });
+  it('con trỏ giữa chữ => để mũi tên di chuyển con trỏ như thường', () => {
+    assert.equal(sideStep('ArrowRight', 'abc', 1, 1), 0);
+    assert.equal(sideStep('ArrowLeft', 'abc', 2, 2), 0);
+    assert.equal(sideStep('ArrowLeft', 'abc', 3, 3), 0);
+    assert.equal(sideStep('ArrowRight', 'abc', 0, 0), 0);
+  });
+  it('ô trống => chuyển ô; phím khác => 0; thiếu vị trí con trỏ => chuyển ô', () => {
+    assert.equal(sideStep('ArrowRight', '', 0, 0), 1);
+    assert.equal(sideStep('ArrowLeft', '', 0, 0), -1);
+    assert.equal(sideStep('Tab', 'abc', 3, 3), 0);
+    assert.equal(sideStep('ArrowRight', 'abc', null, null), 1);
   });
 });
