@@ -3,7 +3,7 @@
 // đánh số tờ in kiểu Excel ("-" / I. / 1 / model không số). Mọi số liệu là giả.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { insertModel, removeLineAt, plNumbers, roman, plExtra, needsPositions, pickTyped, replaceTyped, accDefaults, accChoose, syncAccessories, accFromLines, accChoices, accRuleText, outdoorSystems, pickVariant, variantCandidates, swapLine, lineModel } from '../src/features/quotes/priceListModel.js';
+import { parseProfitFactor, profitUnitPrice, applyProfitFactor, PROFIT_FACTOR_DEFAULT, insertModel, removeLineAt, plNumbers, roman, plExtra, needsPositions, pickTyped, replaceTyped, accDefaults, accChoose, syncAccessories, accFromLines, accChoices, accRuleText, outdoorSystems, pickVariant, variantCandidates, swapLine, lineModel } from '../src/features/quotes/priceListModel.js';
 import { toSaveBody, fromVersion, validateDraft } from '../src/features/quotes/quotesModel.js';
 
 const K = (c) => c.repeat(64);
@@ -277,26 +277,27 @@ describe('Bảng giá — dàn lạnh trùng mã ở hệ VRV-S và hệ VRV', (
     assert.deepEqual([...outdoorSystems(add([], RX5))], [SYS.key]);
     assert.deepEqual([...outdoorSystems(add(add([], RX5), RXV))].sort(), [SYS.key, SYS2.key].sort());
   });
-  it('pickVariant: chưa có dàn nóng => bản của hệ sau (VRV); có dàn nóng VRV-S => bản VRV-S; có dàn nóng VRV => bản VRV; có cả hai => null', () => {
+  // Owner 14/12/2026: "Đơn giá dàn lạnh em lấy theo VRV không cần theo dàn nóng VRV S" — thay quy tắc theo dàn nóng của 12/12.
+  it('pickVariant: mã có ở 2 hệ => LUÔN bản hệ VRV (không phải hệ mini VRV-S), dù báo giá có dàn nóng nào', () => {
     assert.equal(pickVariant([FX20, FX20V], []), FX20V);
-    assert.equal(pickVariant([FX20, FX20V], add([], RX5)), FX20);
+    assert.equal(pickVariant([FX20, FX20V], add([], RX5)), FX20V);
     assert.equal(pickVariant([FX20V, FX20], add([], RXV)), FX20V);
-    assert.equal(pickVariant([FX20, FX20V], add(add([], RX5), RXV)), null);
-    assert.equal(pickVariant([FX20], add([], RXV)), FX20);
+    assert.equal(pickVariant([FX20, FX20V], add(add([], RX5), RXV)), FX20V);
+    assert.equal(pickVariant([FX20], add([], RX5)), FX20);
   });
-  it('pickTyped: gõ mã có ở 2 hệ => chọn theo dàn nóng đang có', () => {
+  it('pickTyped: gõ mã có ở 2 hệ => bản hệ VRV, kể cả khi đã có dàn nóng VRV-S', () => {
     assert.equal(pickTyped([FX20, FX20V], 'fx20', []), FX20V);
-    assert.equal(pickTyped([FX20, FX20V], 'FX20', add([], RX5)), FX20);
+    assert.equal(pickTyped([FX20, FX20V], 'FX20', add([], RX5)), FX20V);
   });
   it('dàn nóng ở trên cùng: gõ dàn lạnh trước rồi thêm dàn nóng VRV => dàn nóng nằm trên dàn lạnh', () => {
     const lines = add(add([], FX20V, '2'), RXV);
     assert.deepEqual(shape(lines), ['S1:Hệ thống VRV', 'S2:Dàn nóng VRV 6A, Model:', 'I:RXV8', 'S2:Dàn lạnh hệ VRV:', 'S3:Loại Treo tường, Model:', 'I:FX20']);
   });
-  it('variantCandidates: dòng dàn lạnh thuộc hệ chưa có dàn nóng (cần xem lại bản); dòng dưới "Dàn nóng" không tính', () => {
-    const lines = add(add([], FX20, '2'), RXV);   // dàn lạnh bản VRV-S nhưng dàn nóng là VRV
-    const idx = variantCandidates(lines);
-    assert.deepEqual(idx.map((i) => lines[i].priceKey), [FX20.key]);
-    assert.deepEqual(variantCandidates(add(add([], RX5), FX20)), []);
+  it('variantCandidates: mọi dòng dàn lạnh của bảng giá (cần xem có bản hệ VRV không); dòng dưới "Dàn nóng" không tính', () => {
+    const lines = add(add([], FX20, '2'), RXV);
+    assert.deepEqual(variantCandidates(lines).map((i) => lines[i].priceKey), [FX20.key]);
+    const l2 = add(add([], RX5), FX20);   // dàn nóng VRV-S + dàn lạnh bản VRV-S => vẫn phải xem lại (đổi sang bản VRV)
+    assert.deepEqual(variantCandidates(l2).map((i) => l2[i].priceKey), [FX20.key]);
   });
   it('swapLine: đổi dòng sang bản kia, giữ SL / ghi chú; dòng cha của bản cũ không còn hàng thì bỏ', () => {
     const lines = add(add([], FX20, '2'), RXV).map((l) => (l.priceKey === FX20.key ? { ...l, note: 'tầng 2' } : l));
@@ -327,5 +328,43 @@ describe('Giá vốn từ bảng giá (Owner 12/12/2026)', () => {
     const lines = insertModel([], { ...RX5, costVnd: '750000' }, COLS).lines;
     const b = toSaveBody({ ...fromVersion({ versionNo: 1, status: 'DRAFT', vatMode: 'QUOTE', costVisible: true, columns: [], lines: [] }), lines });
     for (const l of b.lines) assert.equal('costPriceVnd' in l, false);
+  });
+});
+
+// Owner 14/12/2026: báo giá VRV Daikin — nhân viên nhập hệ số lợi nhuận (mặc định 1,02; không dưới 1; =1 để xem tổng giá mua vào).
+describe('Bảng giá — hệ số lợi nhuận', () => {
+  it('đọc hệ số: nhận dấu phẩy hoặc chấm, 1 → 99,9999; dưới 1 / sai mẫu => null', () => {
+    assert.equal(PROFIT_FACTOR_DEFAULT, '1,02');
+    assert.equal(parseProfitFactor('1,02'), '1.02');
+    assert.equal(parseProfitFactor(' 1.05 '), '1.05');
+    assert.equal(parseProfitFactor('1'), '1');
+    for (const bad of ['0,99', '0', '100', '1,00001', 'abc', '', null]) assert.equal(parseProfitFactor(bad), null, String(bad));
+  });
+  it('đơn giá = giá nhập × hệ số, làm tròn LÊN nghìn; hệ số 1 => đúng giá nhập (giống máy chủ)', () => {
+    assert.equal(profitUnitPrice('10.000.000', '1.02'), '10.200.000');
+    assert.equal(profitUnitPrice('1.234.567', '1.02'), '1.260.000');
+    assert.equal(profitUnitPrice('1.234.567', '1'), '1.234.567');
+    assert.equal(profitUnitPrice('', '1.02'), '');
+  });
+  it('applyProfitFactor: chỉ dòng model bảng giá có giá vốn được tính lại; dòng gõ tay giữ; không đổi gì => trả đúng mảng cũ', () => {
+    const pl = { ...manual, description: 'RX5', priceKey: K('a'), costPriceVnd: '1.000.000', unitPriceVnd: '1.150.000' };
+    const lines = [pl, manual];
+    const out = applyProfitFactor(lines, '1,02');
+    assert.equal(out[0].unitPriceVnd, '1.020.000');
+    assert.equal(out[1], manual);
+    assert.equal(applyProfitFactor(out, '1,02'), out);
+    assert.equal(applyProfitFactor(lines, '0,5'), lines);   // hệ số sai => không tính lại
+  });
+  it('lưu: mọi dòng model bảng giá gửi priceFactor; đọc lại: lấy hệ số của dòng bảng giá đầu, chưa có => 1,02; dưới 1 => lỗi ô hệ số', () => {
+    const f = { vatMode: 'QUOTE', vatPercent: 10, costVisible: true, profitFactor: '1,05', lines: [{ ...manual, description: 'RX5', priceKey: K('a'), costPriceVnd: '1.000.000', quantity: '1' }, manual] };
+    const b = toSaveBody(f, 3);
+    assert.equal(b.lines[0].priceFactor, '1.05');
+    assert.equal('priceFactor' in b.lines[1], false);
+    assert.equal('profitFactor' in b, false);
+    const v = { vatMode: 'QUOTE', lines: [{ kind: 'ITEM', description: 'RX5', priceKey: K('a'), priceFactor: '1.1', quantity: '1', unitPriceVnd: '1100000', vatPercent: 10 }] };
+    assert.equal(fromVersion(v).profitFactor, '1,1');
+    assert.equal(fromVersion({ vatMode: 'QUOTE', lines: [] }).profitFactor, '1,02');
+    assert.ok(validateDraft({ ...f, profitFactor: '0,98' }).profitFactor);
+    assert.equal(validateDraft(f).profitFactor, undefined);
   });
 });

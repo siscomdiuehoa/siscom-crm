@@ -2,7 +2,7 @@
 // Tiền và số lượng luôn là CHUỖI (API trả chuỗi vì tổng có thể vượt số nguyên an toàn của JavaScript); mọi phép tính dùng BigInt, không Number.
 // Tạm tính ở đây CHỈ để người soạn thấy ngay; số chính thức luôn là số máy chủ trả về sau khi lưu (máy chủ bỏ qua mọi tổng của trình duyệt).
 
-import { plNumbers } from './priceListModel.js';
+import { parseProfitFactor, plNumbers, profitFactorText } from './priceListModel.js';
 import { SALE_KEYS, normParam, pricingOf, validatePricing, regroupable, oneCharEdit } from './quotePricing.js';
 
 const QTY_RE = /^([0-9]{1,6})(?:\.([0-9]{1,3}))?$/;
@@ -91,6 +91,7 @@ export function validateDraft(f) {
   const lines = f.lines || [];
   if (lines.length > MAX_LINES) { e.lines = 'Tối đa ' + MAX_LINES + ' dòng mỗi phiên bản.'; return e; }
   if (f.vatMode === 'QUOTE' && f.vatPercent !== 8 && f.vatPercent !== 10 && lines.some((l) => l.kind === 'ITEM')) e.vatPercent = 'Chọn mức VAT cho cả báo giá.';
+  if (f.profitFactor !== undefined && parseProfitFactor(f.profitFactor) === null) e.profitFactor = 'Hệ số lợi nhuận từ 1 trở lên, tối đa 4 chữ số thập phân (ví dụ 1,02).';
   lines.forEach((l, i) => {
     const k = 'lines[' + i + '].';
     if (!String(l.description || '').trim()) e[k + 'description'] = 'Nhập nội dung dòng.';
@@ -120,6 +121,7 @@ export function toSaveBody(f, version) {
     if (l.kind !== 'ITEM') return { kind: 'SECTION', description: String(l.description || '').trim(), ...(txt(l.note) ? { note: txt(l.note) } : {}), ...pl, ...(l.sectionLevel ? { sectionLevel: l.sectionLevel } : {}) };
     const o = { kind: 'ITEM', description: String(l.description || '').trim(), unit: String(l.unit || '').trim(), quantity: normQty(l.quantity), ...(l.priceKey ? pl : { unitPriceVnd: normVnd(l.unitPriceVnd) }) };
     if (f.vatMode === 'LINE') o.vatPercent = l.vatPercent;
+    if (l.priceKey && f.profitFactor !== undefined && parseProfitFactor(f.profitFactor) !== null) o.priceFactor = parseProfitFactor(f.profitFactor);   // Owner 14/12/2026
     if (f.costVisible && !l.priceKey) o.costPriceVnd = String(l.costPriceVnd || '').trim() === '' ? null : normVnd(l.costPriceVnd);
     if (txt(l.note)) o.note = txt(l.note);
     const extra = Object.fromEntries(Object.entries(l.extra || {}).filter(([, v]) => String(v == null ? '' : v).trim() !== '').map(([k, v]) => [k, String(v).trim()]));
@@ -147,6 +149,8 @@ export function fromVersion(v) {
     projectName: v.projectName || '', quoterName: q.name || '', quoterTitle: q.title || '', quoterPhone: q.phone || '', quoterEmail: q.email || '',
     intro: v.intro || '', terms: v.terms || '', paymentInfo: v.paymentInfo || '', note: v.note || '',
     pricing: pricingOf(v),
+    // Hệ số lợi nhuận của báo giá bảng giá (Owner 14/12/2026): lấy từ dòng model bảng giá đầu tiên; chưa có => 1,02.
+    profitFactor: profitFactorText(((v.lines || []).find((l) => l.kind === 'ITEM' && l.priceKey && l.priceFactor) || {}).priceFactor),
     lines: (v.lines || []).map((l) => ({
       kind: l.kind, description: l.description || '', unit: l.unit || '', note: l.note || '', extra: { ...(l.extra || {}) },
       quantity: l.quantity == null ? '' : fmtQty(l.quantity).replace(/\./g, ''), unitPriceVnd: l.unitPriceVnd == null ? '' : liveVnd(l.unitPriceVnd),
@@ -233,6 +237,19 @@ export function printLayout(v, quoteCode = '') {
     columns, landscape: columns.length > 3, vatColumn: v.vatMode === 'LINE' && vatRows.length === 2, vatRows, draft: v.status === 'DRAFT', rows,
     codeLabel: (v.codeSnapshot || quoteCode) + (v.versionNo > 1 ? ' (v' + v.versionNo + ')' : ''),
   };
+}
+
+// ───── Q9 / Q10: tải PDF / Excel của một phiên bản đã lưu (docs/QUOTES_DESIGN.md mục 35) ─────
+// Máy chủ dựng tệp (không giá vốn), ghi nhật ký, đặt tên tệp theo mẫu đã chốt. Giao diện chỉ nhận tệp và lưu xuống máy.
+export const EXPORT_FORMATS = [
+  { format: 'pdf', label: 'Xuất PDF', icon: 'file-text' },
+  { format: 'xlsx', label: 'Xuất Excel', icon: 'file-spreadsheet' },
+];
+// Tên tệp từ Content-Disposition của máy chủ; chỉ nhận tên an toàn (A–Z a–z 0–9 _ - . và đuôi .pdf / .xlsx), không thì dùng tên dự phòng.
+export function exportFileName(disposition, fallback) {
+  const m = /filename="([A-Za-z0-9_.-]{1,140})"/.exec(String(disposition || ''));
+  const n = m ? m[1] : '';
+  return n && !n.includes('..') && /\.(pdf|xlsx)$/.test(n) ? n : fallback;
 }
 
 // ───── Q8b: "Loại báo giá" (#/quotes/templates) và "Mặc định của tôi" (#/quotes/my-defaults) — mục 4.1, 9, 10, 23 ─────

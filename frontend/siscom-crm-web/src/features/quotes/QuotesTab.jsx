@@ -46,7 +46,8 @@ function CreateDialog({ ui, o, onClose }) {
   );
 }
 
-function SendDialog({ ui, q, v, onClose, onDone }) {
+// note: dòng nhắc thêm (trang báo giá: gửi theo bản ĐÃ LƯU). Dùng ở tab Báo giá của cơ hội và trang báo giá.
+export function SendDialog({ ui, q, v, onClose, onDone, note = null }) {
   const ctl = ui.customerApi.quotes; const s = useCustomerApiState(ctl); const busy = !!s.busy;
   const [f, setF] = React.useState({ quoteDate: v.quoteDate || todayYmd(), validUntil: v.validUntil || '' });
   const [errs, setErrs] = React.useState({}); const [error, setError] = React.useState(null);
@@ -62,6 +63,7 @@ function SendDialog({ ui, q, v, onClose, onDone }) {
       footer={<><Button variant="secondary" onClick={onClose} disabled={busy}>Huỷ</Button><Button loading={busy} onClick={submit}>Đánh dấu đã gửi</Button></>}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <p style={{ margin: 0, font: 'var(--type-sm)', color: 'var(--text-2)' }}>Sau khi đánh dấu, phiên bản này bị khoá: không sửa được, tải lại luôn ra đúng nội dung lúc gửi. Cần đổi giá thì tạo bản mới.</p>
+        {note ? <p role="note" style={{ margin: 0, font: 'var(--type-sm)', color: 'var(--warning-text)' }}>{note}</p> : null}
         {error ? <ApiErrorBox error={error} /> : null}
         <Input label="Ngày báo giá" required type="date" value={f.quoteDate} onChange={set('quoteDate')} error={errs.quoteDate} disabled={busy} />
         <Input label="Hạn hiệu lực" required type="date" value={f.validUntil} onChange={set('validUntil')} error={errs.validUntil} disabled={busy} />

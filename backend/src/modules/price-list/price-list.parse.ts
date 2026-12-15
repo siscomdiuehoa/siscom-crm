@@ -6,7 +6,7 @@ import type { Cell, Extract, Row, TableBlock } from '../file-reader';
 
 // Bảng giá (docs/PRICE_LIST_DESIGN.md mục 2.2) — HÀM THUẦN: bản trích của tệp Excel giá nhập => cây dòng cha (cấp 1..3) + model.
 // Không gọi mạng / DB. Không bao giờ đưa số giá vào `skipped` hay thông báo lỗi.
-//   Hàng tiêu đề: hàng đầu tiên có ô "Chi tiết" VÀ một ô giá nhập ("Giá mau vào" / "Giá nhập" / "Giá mua vào" / "Giá gốc").
+//   Hàng tiêu đề: hàng đầu tiên có ô "Chi tiết" VÀ một ô giá nhập ("Đơn giá, chưa VAT" — ưu tiên, Owner 14/12/2026 — / "Giá mau vào" / "Giá nhập" / "Giá mua vào" / "Giá gốc").
 //   Model: ô giá nhập là số nguyên 1..999 999 999 999. Ô giá nhập = 0 hoặc trống => dòng chữ.
 //   Dòng chữ: cột STT "-" => cấp 1 (hệ thống); số La Mã (I, II., I.0…) => cấp 2 (nhóm); giá trị khác => cấp 3 (loại); trống => bỏ qua NO_STT.
 //   Cha của dòng chữ = dòng cấp nhỏ hơn gần nhất phía trên; model gắn vào dòng chữ gần nhất phía trên (sâu nhất đang mở).
@@ -44,7 +44,7 @@ export function extractModel(text: string): string {
 interface Cols { stt: number; desc: number; kw: number | null; origin: number | null; vat: number | null; qty: number | null; cost: number }
 function findHeader(rows: readonly Row[]): { at: number; cols: Cols } | null {
   for (let i = 0; i < rows.length; i++) {
-    let stt: number | null = null; let desc: number | null = null; let kw: number | null = null; let origin: number | null = null; let vat: number | null = null; let qty: number | null = null; let cost: number | null = null;
+    let stt: number | null = null; let desc: number | null = null; let kw: number | null = null; let origin: number | null = null; let vat: number | null = null; let qty: number | null = null; let cost: number | null = null; let net: number | null = null;
     for (const c of rows[i].cells) {
       const h = normalizeForMatch(c.text);
       if (!h) continue;
@@ -54,8 +54,11 @@ function findHeader(rows: readonly Row[]): { at: number; cols: Cols } | null {
       else if ((h.startsWith('nuoc san xuat') || h.startsWith('xuat xu')) && origin === null) origin = c.col;
       else if (/^vat ?%?$|^thue (suat )?(gtgt|vat)/.test(h) && vat === null) vat = c.col;
       else if ((h === 'so luong' || h === 'sl') && qty === null) qty = c.col;
+      else if (/^don gia\W*chua vat/.test(h) && net === null) net = c.col;
       else if (COST_HEADERS.includes(h) && cost === null) cost = c.col;
     }
+    // Owner 14/12/2026: có cột "Đơn giá, chưa VAT" thì giá nhập lấy ở cột đó (ô công thức dùng giá trị Excel đã tính); không có thì "Giá mau vào" / "Giá nhập".
+    if (net !== null) cost = net;
     if (desc !== null && cost !== null) return { at: i, cols: { stt: stt ?? 0, desc, kw, origin, vat, qty, cost } };
   }
   return null;

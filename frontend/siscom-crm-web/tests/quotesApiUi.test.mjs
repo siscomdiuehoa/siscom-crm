@@ -4,6 +4,7 @@
 import { describe, it, before, after } from 'node:test';
 import './quotesListPrintUi.test.mjs'; // Q8a: chạy kèm trong CI (không đổi danh sách tệp của CI)
 import './quoteQuickCreate.test.mjs'; // "Tạo báo giá" một bước (mục 27): chạy kèm trong CI
+import './quoteExport.test.mjs'; // Q9 / Q10 xuất PDF / Excel (mục 35): chạy kèm trong CI
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import React from 'react';
@@ -30,7 +31,7 @@ const version = (no, status, extra = {}) => ({
   client: { name: 'Chị B', contact: null, company: 'Công ty A', phone: null, email: null, address: null }, projectName: null, quoter: { name: 'Tôi', title: null, phone: null, email: null },
   intro: 'Kính gửi', terms: 'Điều khoản', paymentInfo: '', subtotalVnd: '0', base8Vnd: '0', base10Vnd: '0', vat8Vnd: '0', vat10Vnd: '0', totalVnd: '0', note: null, rejectReason: null,
   createdBy: { id: 'e-me', code: 'NV-1', fullName: 'Tôi' }, createdAt: '2026-11-25T01:00:00.000Z', updatedAt: '2026-11-25T01:00:00.000Z', sentBy: null, sentAt: null, decidedBy: null, decidedAt: null,
-  suggestedFileName: '20261120_BG-0002_CongTyA_HangMuc_NHAP', costVisible: true, lines: [], margin: { itemLines: 0, costedLines: 0, costedAmountVnd: '0', costVnd: '0', grossProfitVnd: '0' }, ...extra,
+  suggestedFileName: '20261120_BG-0002_CongTyA_HangMuc', costVisible: true, lines: [], margin: { itemLines: 0, costedLines: 0, costedAmountVnd: '0', costVnd: '0', grossProfitVnd: '0' }, ...extra,
 });
 const DETAIL = (versions, extra = {}) => ({ ...head(Q2, 'BG-0002'), versions, can: { update: true, send: true, decide: true, delete: true, export: true }, ...extra });
 
@@ -303,5 +304,50 @@ describe('Báo giá Q7 — giao diện', () => {
     assert.equal(findAll(m.container, (e) => e.tagName === 'TABLE').length, 0);
     assert.equal(findAll(m.container, (e) => e.attributes['data-line-card'] === '1').length, 1);
     await m.unmount();
+  });
+  // Q9 / Q10: nút "Xuất PDF" / "Xuất Excel" ở trang báo giá — chỉ khi máy chủ báo can.export; bấm => GET …/export?format=…, lưu tệp theo tên máy chủ đặt.
+  it('Xuất Excel / Xuất PDF: có quyền => hiện 2 nút, bấm tải đúng phiên bản; không có quyền => không có nút', async () => {
+    const sent = DETAIL([version(1, 'SENT')]);
+    const base = server({ detail: sent });
+    const saved = [];
+    const origUrl = globalThis.URL.createObjectURL; const origRevoke = globalThis.URL.revokeObjectURL;
+    globalThis.URL.createObjectURL = (b) => { saved.push(b); return 'blob:x'; }; globalThis.URL.revokeObjectURL = () => {};
+    const origCreate = doc().createElement; const clicked = [];
+    doc().createElement = function (tag) { const e = origCreate.call(this, tag); if (String(tag).toLowerCase() === 'a' && typeof e.click !== 'function') e.click = () => clicked.push(e.download); return e; };
+    const f = async (url, init = {}) => {
+      if (/\/export\?format=/.test(url)) { base.calls.push({ p: new URL(url).pathname.replace('/api/v1', '') + new URL(url).search, method: 'GET' }); return { ok: true, status: 200, blob: async () => ({ kind: 'tệp' }), headers: { get: (n) => (n === 'Content-Disposition' ? 'attachment; filename="20261120_BG-0002_CongTyA_HangMuc.xlsx"' : null) } }; }
+      return base(url, init);
+    };
+    try {
+      const m = await mount(f, viewEl);
+      assert.ok(buttonByText(m.container, /^Xuất PDF$/), 'có nút Xuất PDF');
+      await press(m.container, /^Xuất Excel$/);
+      assert.ok(base.calls.some((c) => c.p === '/quotes/' + Q2 + '/versions/1/export?format=xlsx'), 'gọi đúng đường tải');
+      assert.equal(saved.length, 1);
+      assert.deepEqual(clicked, ['20261120_BG-0002_CongTyA_HangMuc.xlsx']);
+      assert.match(m.toasts.map((t) => t.message).join(' '), /20261120_BG-0002_CongTyA_HangMuc\.xlsx/);
+      await m.unmount();
+      const no = await mount(server({ detail: DETAIL([version(1, 'SENT')], { can: { update: false, send: false, decide: false, delete: false, export: false } }) }), viewEl);
+      assert.equal(buttonByText(no.container, /^Xuất (PDF|Excel)$/), undefined);
+      await no.unmount();
+    } finally { globalThis.URL.createObjectURL = origUrl; globalThis.URL.revokeObjectURL = origRevoke; doc().createElement = origCreate; }
+  });
+  // Owner 14/12/2026: nút "Đánh dấu đã gửi" ngay trang báo giá (cạnh Xuất PDF / Excel) — gửi bản đã lưu, xong đọc lại báo giá.
+  it('trang báo giá: bản nháp + có quyền gửi => nút "Đánh dấu đã gửi" => POST /send đúng phiên bản, đọc lại; không có quyền => không có nút', async () => {
+    const f = server(); const m = await mount(f, viewEl);
+    await press(m.container, /^Đánh dấu đã gửi$/);
+    const dlg = modal(doc().body);
+    assert.match(text(dlg), /bản đã lưu/i);
+    await fill(dlg, /Ngày báo giá/, '2026-11-25');
+    await fill(dlg, /Hạn hiệu lực/, '2026-12-10');
+    const gets = f.calls.filter((c) => c.method === 'GET' && c.p === '/quotes/' + Q2).length;
+    await press(dlg, /^Đánh dấu đã gửi$/);
+    assert.deepEqual(f.writes().map((c) => [c.method, c.p, c.body]), [['POST', '/quotes/' + Q2 + '/versions/1/send', { version: 2, quoteDate: '2026-11-25', validUntil: '2026-12-10' }]]);
+    assert.ok(f.calls.filter((c) => c.method === 'GET' && c.p === '/quotes/' + Q2).length > gets, 'đọc lại báo giá sau khi gửi');
+    assert.equal(modal(doc().body), undefined);
+    await m.unmount();
+    const no = await mount(server({ detail: DETAIL([version(1, 'DRAFT')], { can: { update: true, send: false, decide: false, delete: false, export: true } }) }), viewEl);
+    assert.equal(buttonByText(no.container, /^Đánh dấu đã gửi$/), undefined);
+    await no.unmount();
   });
 });

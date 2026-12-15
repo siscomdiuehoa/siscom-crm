@@ -1,7 +1,7 @@
 // Báo giá Q7 — controller trên API /quotes (không React / DOM / bộ nhớ trình duyệt). Mẫu của opportunitiesUi.js / accountsUi.js.
 // Mọi dữ liệu chỉ từ máy chủ; thao tác ghi thành công => trả lại chi tiết máy chủ gửi về (không tự sửa); lỗi => báo, không thử lại ngầm.
 // Tiền / số lượng luôn là chuỗi; máy chủ tự tính mọi tổng (thân yêu cầu không có trường tổng nào).
-import { toMyDefaultsBody, toSaveBody, toTemplateBody, validateDraft, validateMyDefaults, validateTemplateForm } from './quotesModel.js';
+import { exportFileName, toMyDefaultsBody, toSaveBody, toTemplateBody, validateDraft, validateMyDefaults, validateTemplateForm } from './quotesModel.js';
 
 const enc = encodeURIComponent;
 export const QUOTE_VERSION_CONFLICT = 'VERSION_CONFLICT';
@@ -97,6 +97,14 @@ export function createQuotesController(repo, describe, hooks = {}) {
     priceApply(code, id) { return ctl.pl('POST', '/price-lists/' + enc(code) + '/versions/' + enc(id) + '/apply'); },
     priceFactor(code, targetKey, factor) { return ctl.pl('PUT', '/price-lists/' + enc(code) + '/factors', { targetKey, factor }); },
     priceFactorLog(code) { return ctl.pl('GET', '/price-lists/' + enc(code) + '/factor-log'); },
+    // Q9 / Q10: tải PDF / Excel của phiên bản đã lưu => { ok, blob, fileName } | { ok: false, error }. Không phải thao tác ghi dữ liệu báo giá.
+    async exportFile(q, no, format) {
+      if (typeof repo.quoteExport !== 'function') return { ok: false, error: { kind: 'config', title: 'Chưa bật tải tệp báo giá', message: 'Chế độ này chưa tải được tệp.' } };
+      try {
+        const r = await repo.quoteExport(q.id, no, format);
+        return { ok: true, blob: r.blob, fileName: exportFileName(r.disposition, q.code + '_v' + no + '.' + format) };
+      } catch (e) { return { ok: false, error: err(e) }; }
+    },
     // ───── Ghi ─────
     // BIZ-02 PR B: lưu MỘT lần từ trang "Tạo báo giá" (POST /quotes/quick, mục 34). body dựng sẵn ở quoteQuickCreate.buildQuickBody; lần gửi lại
     // dùng đúng bản chụp. Thành công => { ok, data, replayed }; lỗi => như mọi thao tác ghi. Không thử lại ngầm ở đây (trang quyết định, Q3).

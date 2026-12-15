@@ -1,0 +1,31 @@
+-- SISCOM CRM - ROLLBACK he so loi nhuan theo dong (20261214000000_quote_line_price_factor). VIET SAN, KHONG TU CHAY.
+-- CHI dung tren BAN SAO THU (siscom_crm_restore_* / siscom_crm_test_*). Ap len siscom_crm_dev/staging/production: CAM, tru khi co phe duyet RIENG.
+-- Uu tien lui ma: ban cu khong doc / ghi cot price_factor; cot NULL thua khong anh huong. Chay TRUOC PRICE_LIST_ROLLBACK.
+-- MOT transaction. Tu choi khi con dong co price_factor (tranh mat he so cua bao gia da lap). Chay bang CHU SO HUU BANG.
+\set ON_ERROR_STOP on
+\set ON_ERROR_ROLLBACK off
+\pset pager off
+SET client_encoding TO 'UTF8';
+BEGIN;
+DO $$ BEGIN
+  IF current_database() !~ '^siscom_crm_(restore|test)_[0-9]{8}_[0-9]{6}$' THEN
+    RAISE EXCEPTION 'TU CHOI: % khong phai ban sao thu hop le cho rollback.', current_database();
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261214000000_quote_line_price_factor') THEN
+    RAISE EXCEPTION 'TU CHOI: chua ap 20261214000000_quote_line_price_factor (khong co gi de rollback).';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name > '20261214000000_quote_line_price_factor') THEN
+    RAISE EXCEPTION 'TU CHOI: con migration moi hon chua rollback - rollback chung truoc.';
+  END IF;
+END $$;
+LOCK TABLE public.quote_line IN ACCESS EXCLUSIVE MODE;
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM public.quote_line WHERE price_factor IS NOT NULL) THEN
+    RAISE EXCEPTION 'TU CHOI: con dong quote_line co price_factor - lui ma truoc, khong go cot.';
+  END IF;
+END $$;
+ALTER TABLE public.quote_line DROP CONSTRAINT ck_ql_price_factor;
+ALTER TABLE public.quote_line DROP COLUMN price_factor;
+DELETE FROM public._prisma_migrations WHERE migration_name = '20261214000000_quote_line_price_factor';
+COMMIT;
+SELECT 'ROLLBACK 20261214000000_quote_line_price_factor: DAT' AS ket_qua;

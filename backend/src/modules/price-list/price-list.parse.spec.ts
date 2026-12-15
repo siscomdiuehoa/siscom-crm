@@ -4,7 +4,7 @@ import { storedAccessories, readStoredAccessories } from './price-list.accessory
 
 // Bảng giá giả dựng theo BỐ CỤC tệp giá VRV thật (trang "Detail 1"): cột A STT (giá trị đã tính của công thức), B Chi tiết,
 // C Công suất (kW), I Nước sản xuất, Q giá nhập. MỌI số và tên ở đây là giả.
-const C = { A: 0, B: 1, C: 2, E: 4, F: 5, H: 7, I: 8, Q: 16, R: 17, U: 20 };
+const C = { A: 0, B: 1, C: 2, E: 4, F: 5, H: 7, I: 8, J: 9, Q: 16, R: 17, U: 20 };
 type V = string | number | boolean | { f: string };
 function cell(col: number, v: V): Cell {
   if (typeof v === 'object') return { col, text: '0', rawType: 'number', raw: 0, flags: ['FORMULA'], formula: v.f };
@@ -19,7 +19,10 @@ function extractOf(rows: Row[], extra: Partial<TableBlock> = {}): Extract {
   const block: TableBlock = { id: 's1', type: 'table', source: { sheet: 'Detail 1' }, columnCount: 20, headerRows: [], columns: [], rows, ...extra };
   return { version: 1, kind: 'xlsx', sha256: 'x', warnings: [], blocks: [block] };
 }
-const HEADER = row(21, { A: 'STT', B: 'Chi tiết', C: 'Công suất\n(kW)', E: 'Số\nlượng', F: 'Đơn giá, \nchưa VAT\n(VND)', I: 'Nước sản xuất/\nNhập khẩu từ', Q: 'Giá mau vào', R: 'Hệ số' });
+// Tệp cũ: chỉ có cột giá nhập "Giá mau vào" (không có cột "Đơn giá, chưa VAT") => giá nhập lấy ở Q.
+const HEADER = row(21, { A: 'STT', B: 'Chi tiết', C: 'Công suất\n(kW)', E: 'Số\nlượng', I: 'Nước sản xuất/\nNhập khẩu từ', Q: 'Giá mau vào', R: 'Hệ số' });
+// Tệp của Owner: có cả "Đơn giá, chưa VAT" (F) — Owner 14/12/2026: giá nhập lấy ở cột F.
+const HEADER_F = row(21, { A: 'STT', B: 'Chi tiết', C: 'Công suất\n(kW)', E: 'Số\nlượng', F: 'Đơn giá, \nchưa VAT\n(VND)', I: 'Nước sản xuất/\nNhập khẩu từ', J: 'Đơn giá, \ncó VAT (VND)', Q: 'Giá mau vào', R: 'Hệ số' });
 const SAMPLE = [
   row(1, { A: 'VRV A', B: 'bảng phụ phía trên tiêu đề — bỏ qua' }),
   HEADER,
@@ -119,6 +122,24 @@ describe('Bảng giá — đọc trang tính giá nhập thành cây dòng cha +
     if (!r.ok) throw new Error('parse');
     expect(r.items.map((i) => [i.model, i.costVnd])).toEqual([['A1', 12500000n]]);
     expect(r.skipped.map((s) => [s.row, s.reason])).toEqual([[24, 'BAD_COST'], [25, 'BAD_COST'], [26, 'BAD_COST']]);
+  });
+});
+
+describe('Bảng giá — cột giá nhập "Đơn giá, chưa VAT" (Owner 14/12/2026)', () => {
+  it('có cột "Đơn giá, chưa VAT" => giá nhập lấy ở cột đó (kể cả ô công thức đã có giá trị), bỏ qua "Giá mau vào" và "Đơn giá, có VAT"', () => {
+    const r = parsePriceSheet(extractOf([HEADER_F, row(22, { A: '-', B: 'Hệ thống' }), row(23, { A: 'I.0', B: 'Dàn nóng, Model:' }),
+      row(24, { B: 'RXT4A', F: { f: 'ROUNDUP(Q24*$R$23,-3)' }, J: 777, Q: 100 }), row(25, { B: 'RXT5B', F: 2200000, J: 2420000, Q: 2000000 }), row(26, { B: 'RXT6C', Q: 3000000 })]));
+    if (!r.ok) throw new Error('parse');
+    expect(r.items.map((i) => [i.model, i.costVnd])).toEqual([['RXT5B', 2200000n]]);
+  });
+  it('ô công thức cột F mang giá trị Excel đã tính => đọc được giá trị đó', () => {
+    const fcell = { col: 5, text: '1.100.000', rawType: 'number', raw: 1100000, flags: ['FORMULA'], formula: 'ROUNDUP(Q24*$R$23,-3)' };
+    const ex = extractOf([HEADER_F, row(22, { A: '-', B: 'Hệ thống' }), row(24, { B: 'RXT4A', Q: 1000000 })]);
+    const blk = ex.blocks[0] as { rows: { n: number; cells: unknown[] }[] };
+    blk.rows.find((x) => x.n === 24)!.cells.push(fcell);
+    const r = parsePriceSheet(ex);
+    if (!r.ok) throw new Error('parse');
+    expect(r.items.map((i) => [i.model, i.costVnd])).toEqual([['RXT4A', 1100000n]]);
   });
 });
 

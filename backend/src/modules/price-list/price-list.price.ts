@@ -29,6 +29,24 @@ export function sellPrice(costVnd: bigint, factorScaled: bigint): bigint | null 
   return v > PRICE_MAX ? null : v;
 }
 
+// ───── Hệ số lợi nhuận của báo giá (Owner 14/12/2026, PRICE_LIST_DESIGN mục 2.4) ─────
+// Nhân viên nhập trên báo giá (mặc định 1,02), THAY cho hệ số Quản trị khi tính đơn giá dòng bảng giá. Không dưới 1; đúng 1 => đơn giá = giá nhập
+// (để xuất ra xem tổng giá mua vào). Lưu ở quote_line.price_factor numeric(6,4). Không bao giờ gửi cho AI (QĐ-11).
+export const PROFIT_FACTOR_DEFAULT = '1.02';
+export const PROFIT_FACTOR_PATTERN = /^\d{1,2}(\.\d{1,4})?$/;
+// Hệ số lợi nhuận => số nguyên nhân 10^4; null nếu sai mẫu hoặc dưới 1.
+export function parseProfitFactor(s: unknown): bigint | null {
+  if (typeof s !== 'string' || !PROFIT_FACTOR_PATTERN.test(s)) return null;
+  const [i, f = ''] = s.split('.');
+  const v = BigInt(i) * SCALE + BigInt((f + '0000').slice(0, 4));
+  return v >= SCALE ? v : null;
+}
+// Đơn giá theo hệ số lợi nhuận: hệ số đúng 1 => đúng giá nhập; còn lại = làm tròn LÊN hàng nghìn (như sellPrice). null nếu vượt trần.
+export function profitPrice(costVnd: bigint, factorScaled: bigint): bigint | null {
+  if (factorScaled === SCALE) return costVnd > PRICE_MAX ? null : costVnd;
+  return sellPrice(costVnd, factorScaled);
+}
+
 export type FactorSource = 'ITEM' | 'NODE' | 'ALL';
 // nodeKeys: khoá các dòng cha của model, từ SÂU NHẤT lên gốc.
 export function resolveFactor(factors: ReadonlyMap<string, string>, itemKey: string, nodeKeys: readonly string[]): { factor: string; source: FactorSource } | null {

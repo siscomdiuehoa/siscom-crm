@@ -18,6 +18,45 @@ export function roman(n) {
   return s;
 }
 
+// ───── Hệ số lợi nhuận (Owner 14/12/2026): nhân viên nhập trên báo giá, mặc định 1,02, không dưới 1; =1 để xem tổng giá mua vào. ─────
+// Đơn giá dòng bảng giá = giá nhập × hệ số, làm tròn LÊN nghìn (hệ số đúng 1 => đúng giá nhập) — giống máy chủ (price-list.price.ts profitPrice).
+// Ô hiện dấu phẩy thập phân; gửi máy chủ dạng chấm. Máy chủ tính lại khi lưu.
+export const PROFIT_FACTOR_DEFAULT = '1,02';
+const PF_SCALE = 10000n;
+// Chữ trong ô => chuỗi gửi máy chủ ('1.05'); null nếu sai mẫu hoặc dưới 1.
+export function parseProfitFactor(s) {
+  const t = String(s == null ? '' : s).trim().replace(',', '.');
+  if (!/^\d{1,2}(\.\d{1,4})?$/.test(t)) return null;
+  const [i, f = ''] = t.split('.');
+  return BigInt(i) * PF_SCALE + BigInt((f + '0000').slice(0, 4)) >= PF_SCALE ? t : null;
+}
+export const profitFactorText = (s) => (s == null || s === '' ? PROFIT_FACTOR_DEFAULT : String(s).replace('.', ','));
+const groupVnd = (n) => n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+// Giá nhập (chuỗi có dấu chấm) × hệ số (dạng chấm) => đơn giá đã nhóm nghìn; '' nếu chưa có giá nhập.
+export function profitUnitPrice(cost, factor) {
+  const c = String(cost == null ? '' : cost).replace(/\D/g, '');
+  const pf = parseProfitFactor(factor);
+  if (!c || pf === null) return '';
+  const [i, f = ''] = pf.split('.');
+  const scaled = BigInt(i) * PF_SCALE + BigInt((f + '0000').slice(0, 4));
+  if (scaled === PF_SCALE) return groupVnd(BigInt(c));
+  const denom = PF_SCALE * 1000n;
+  return groupVnd(((BigInt(c) * scaled + denom - 1n) / denom) * 1000n);
+}
+// Tính lại đơn giá các dòng model bảng giá theo hệ số; hệ số sai hoặc không có gì đổi => trả đúng mảng cũ.
+export function applyProfitFactor(lines, factorText) {
+  const pf = parseProfitFactor(factorText);
+  if (pf === null) return lines;
+  let changed = false;
+  const out = (lines || []).map((l) => {
+    if (!l || l.kind !== 'ITEM' || !l.priceKey || !String(l.costPriceVnd || '').trim()) return l;
+    const p = profitUnitPrice(l.costPriceVnd, pf);
+    if (!p || p === l.unitPriceVnd) return l;
+    changed = true; return { ...l, unitPriceVnd: p };
+  });
+  return changed ? out : lines;
+}
+
 // Cột riêng của loại báo giá nhận kW / xuất xứ (tìm theo tên cột, không phân biệt dấu).
 export function plExtra(cols, item) {
   const out = {};
@@ -77,7 +116,7 @@ export function insertModel(lines, item, cols, pos) {
 // Chữ người lập gõ trong ô Nội dung => model của kết quả tìm: trùng đúng mã (bỏ khoảng trắng, không phân biệt hoa thường) trước;
 // chỉ một kết quả => chính nó; nhiều kết quả mà không trùng mã nào => null (người lập chọn trong ô "Thêm model").
 const codeOf = (s) => String(s == null ? '' : s).replace(/\s+/g, '').toUpperCase();
-// Mã có ở nhiều hệ (dàn lạnh VRV-S / VRV — Owner 12/12/2026) => chọn theo dàn nóng đang có trên báo giá (pickVariant; `lines` tuỳ chọn).
+// Mã có ở nhiều hệ (dàn lạnh VRV-S / VRV) => bản hệ VRV (pickVariant, Owner 14/12/2026; `lines` giữ để tương thích).
 export function pickTyped(items, text, lines = []) {
   const t = codeOf(text); const list = Array.isArray(items) ? items : [];
   if (!t) return null;
@@ -87,9 +126,9 @@ export function pickTyped(items, text, lines = []) {
 }
 export const sameCode = (a, b) => !!codeOf(a) && codeOf(a) === codeOf(b);
 
-// ───── Dàn lạnh trùng mã ở hai hệ (Owner 12/12/2026) ─────
-// Tệp có hệ "mini VRV-S" và hệ "VRV" cùng nhiều mã dàn lạnh nhưng giá khác nhau. Bản của một hệ chỉ dùng khi báo giá có dàn nóng của hệ đó;
-// chưa có dàn nóng nào => bản của hệ SAU trong tệp (hệ VRV). Dàn nóng = model dưới dòng cha cấp 2 có nhãn bắt đầu "Dàn nóng".
+// ───── Dàn lạnh trùng mã ở hai hệ ─────
+// Tệp có hệ "mini VRV-S" và hệ "VRV" cùng nhiều mã dàn lạnh nhưng giá khác nhau. Owner 14/12/2026: "Đơn giá dàn lạnh em lấy theo VRV
+// không cần theo dàn nóng VRV S" => LUÔN lấy bản hệ VRV (thay quy tắc theo dàn nóng của 12/12). Dàn nóng = model dưới dòng cha cấp 2 "Dàn nóng".
 const isOutdoorLabel = (s) => /^dan nong\b/.test(fold(oneLine(s)));
 export const isOutdoorItem = (item) => (item && item.path || []).some((n) => n.level === 2 && isOutdoorLabel(n.label));
 // Mỗi dòng: { sys: khoá dòng cha cấp 1, outdoor } với dòng model của bảng giá; null với dòng khác.
@@ -105,20 +144,19 @@ export function outdoorSystems(lines) {
   for (const p of places(lines)) if (p && p.outdoor && p.sys) out.add(p.sys);
   return out;
 }
-// cands: các model cùng mã (kết quả tìm). Đúng một hệ có dàn nóng => bản của hệ đó; không hệ nào => bản đứng sau cùng trong tệp; nhiều => null.
-export function pickVariant(cands, lines) {
+// Hệ "mini VRV-S" nhận ra theo nhãn dòng cha cấp 1 ("mini" hoặc "VRV-S").
+const isMiniSystem = (it) => /\bmini\b|\bvrv ?-? ?s\b/.test(fold(oneLine(((it && it.path || [])[0] || {}).label || '')));
+// cands: các model cùng mã (kết quả tìm) => bản không thuộc hệ mini VRV-S; còn nhiều (hoặc không nhận ra) => bản đứng sau cùng trong tệp (hệ VRV).
+export function pickVariant(cands) {
   const list = Array.isArray(cands) ? cands : [];
   if (list.length <= 1) return list[0] || null;
-  const has = outdoorSystems(lines);
-  const hit = list.filter((it) => has.has(((it.path || [])[0] || {}).key));
-  if (hit.length === 1) return hit[0];
-  if (hit.length > 1) return null;
-  return list.reduce((a, b) => (b.seq > a.seq ? b : a));
+  const big = list.filter((it) => !isMiniSystem(it));
+  return (big.length ? big : list).reduce((a, b) => (b.seq > a.seq ? b : a));
 }
-// Chỉ số các dòng dàn lạnh (không dưới "Dàn nóng") thuộc hệ chưa có dàn nóng — cần xem lại có bản của hệ khác hợp hơn không.
+// Chỉ số mọi dòng dàn lạnh của bảng giá (không dưới "Dàn nóng") — cần xem có bản hệ VRV khác bản đang dùng không.
 export function variantCandidates(lines) {
-  const has = outdoorSystems(lines); const out = [];
-  places(lines).forEach((p, i) => { if (p && !p.outdoor && !has.has(p.sys)) out.push(i); });
+  const out = [];
+  places(lines).forEach((p, i) => { if (p && !p.outdoor) out.push(i); });
   return out;
 }
 // Đổi dòng i sang bản `item` (chèn đúng chỗ của bản mới), giữ SL / ghi chú / SL gõ tay; bản mới đã có trên báo giá => cộng SL vào dòng đó.

@@ -9,7 +9,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { ReadOutcome } from '../file-reader';
 import { parsePriceSheet } from './price-list.parse';
 import { readStoredAccessories, storedAccessories } from './price-list.accessory';
-import { FACTOR_ALL, factorKeyOfItem, factorKeyOfNode, isFactorTarget, parseFactor, resolveFactor, sellPrice } from './price-list.price';
+import { FACTOR_ALL, factorKeyOfItem, factorKeyOfNode, isFactorTarget, parseFactor, parseProfitFactor, PROFIT_FACTOR_DEFAULT, profitPrice, resolveFactor, sellPrice } from './price-list.price';
 
 // Bảng giá (docs/PRICE_LIST_DESIGN.md). QĐ-11: giá nhập (price_item.cost_vnd) và hệ số (price_factor*) là Restricted, không bao giờ tới AI.
 // Hệ số chỉ trả cho người có quote.cost. Giá nhập: Owner 12/12/2026 cho người lập báo giá (quote.create) thấy để cân đối giá bán —
@@ -36,7 +36,7 @@ export const priceListErrors = {
   readFailed: (code: string) => new DomainException(422, 'PRICE_FILE_' + code, 'Không đọc được tệp (' + code + ').'),
   notXlsx: () => new DomainException(422, 'PRICE_FILE_NOT_XLSX', 'Bảng giá phải là tệp Excel .xlsx.'),
   parse: (code: 'HEADER_NOT_FOUND' | 'NO_ITEMS') => new DomainException(422, 'PRICE_FILE_' + code, code === 'HEADER_NOT_FOUND'
-    ? 'Không thấy hàng tiêu đề có cột "Chi tiết" và cột giá nhập ("Giá mau vào" / "Giá nhập").'
+    ? 'Không thấy hàng tiêu đề có cột "Chi tiết" và cột giá nhập ("Đơn giá, chưa VAT" / "Giá mau vào" / "Giá nhập").'
     : 'Tệp có hàng tiêu đề nhưng không có dòng nào có giá nhập.'),
   badTarget: () => new DomainException(400, 'INVALID_FACTOR_TARGET', 'Đối tượng đặt hệ số không hợp lệ.'),
   badFactor: () => new DomainException(400, 'INVALID_FACTOR', 'Hệ số phải là số lớn hơn 0, tối đa 5 chữ số nguyên và 4 chữ số thập phân (ví dụ 1.15).'),
@@ -86,8 +86,8 @@ function userItem(it: ItemRow, paths: ReadonlyMap<string, NodeRow[]>, factors: R
 }
 
 // ───── Tính giá các dòng báo giá lấy từ bảng giá (gọi từ đường lưu nháp của báo giá, trong transaction của nó) ─────
-export interface PricedLineIn { kind: 'ITEM' | 'SECTION'; priceKey?: string | null }
-export interface PricedLineOut { index: number; unitPriceVnd: bigint; costPriceVnd: bigint; vatPercent: 8 | 10 | null }
+export interface PricedLineIn { kind: 'ITEM' | 'SECTION'; priceKey?: string | null; priceFactor?: string | null }
+export interface PricedLineOut { index: number; unitPriceVnd: bigint; costPriceVnd: bigint; vatPercent: 8 | 10 | null; capacityKw?: string; origin?: string }
 export interface PriceLineErr { field: string; code: string; message: string }
 export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonly PricedLineIn[]): Promise<{ priced: PricedLineOut[]; errs: PriceLineErr[] }> {
   const want = lines.map((l, index) => ({ l, index })).filter((x) => x.l.kind === 'ITEM' && x.l.priceKey);
@@ -100,19 +100,18 @@ export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonl
   }
   const keys = [...new Set(want.map((x) => x.l.priceKey as string))];
   const items = await tx.priceItem.findMany({ where: { versionId: active.id, itemKey: { in: keys } }, select: { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true, vatPercent: true } });
-  const nodes = await tx.priceNode.findMany({ where: { versionId: active.id }, select: { id: true, parentId: true, seq: true, level: true, label: true, nodeKey: true } });
-  const paths = pathsOf(nodes);
-  const factors = await factorMap(tx, pl.id);
   const byKey = new Map(items.map((i) => [i.itemKey, i]));
   const priced: PricedLineOut[] = [];
   for (const { l, index } of want) {
     const it = byKey.get(l.priceKey as string);
     const at = 'lines[' + index + ']';
     if (!it) { errs.push({ field: at + '.priceKey', code: 'PRICE_ITEM_NOT_FOUND', message: 'Dòng ' + (index + 1) + ': model không còn trong bảng giá đang dùng — xoá dòng rồi thêm lại.' }); continue; }
-    const p = priceOf(it, paths.get(it.nodeId) ?? [], factors);
-    if (p.issue === 'NO_FACTOR') { errs.push({ field: at + '.unitPriceVnd', code: 'PRICE_NO_FACTOR', message: 'Dòng ' + (index + 1) + ': model chưa được đặt hệ số giá — báo Quản trị CRM.' }); continue; }
-    if (p.sell === null) { errs.push({ field: at + '.unitPriceVnd', code: 'AMOUNT_OUT_OF_RANGE', message: 'Dòng ' + (index + 1) + ': đơn giá tính ra vượt giới hạn.' }); continue; }
-    priced.push({ index, unitPriceVnd: p.sell, costPriceVnd: it.costVnd, vatPercent: vatOf(it.vatPercent) });
+    // Owner 14/12/2026: đơn giá = giá nhập × hệ số lợi nhuận của báo giá (thay hệ số Quản trị), mặc định 1.02.
+    const pf = parseProfitFactor(l.priceFactor ?? PROFIT_FACTOR_DEFAULT);
+    if (pf === null) { errs.push({ field: at + '.priceFactor', code: 'PRICE_FACTOR_TOO_LOW', message: 'Dòng ' + (index + 1) + ': hệ số lợi nhuận không được nhỏ hơn 1.' }); continue; }
+    const sell = profitPrice(it.costVnd, pf);
+    if (sell === null) { errs.push({ field: at + '.unitPriceVnd', code: 'AMOUNT_OUT_OF_RANGE', message: 'Dòng ' + (index + 1) + ': đơn giá tính ra vượt giới hạn.' }); continue; }
+    priced.push({ index, unitPriceVnd: sell, costPriceVnd: it.costVnd, vatPercent: vatOf(it.vatPercent), capacityKw: it.capacityKw, origin: it.origin });
   }
   return { priced, errs };
 }
@@ -121,6 +120,38 @@ const on = (config: ConfigService | undefined, key: string): boolean => config?.
 // Mọi lệnh ghi của MỘT bảng giá (tải tệp, áp dụng, đổi hệ số) xếp hàng bằng khoá tư vấn theo giao dịch. Không dùng SELECT … FOR UPDATE:
 // PostgreSQL đòi quyền UPDATE trên price_list mà role ứng dụng không có (docs/B1.3_S1_APP_GRANTS_V5.sql.txt mục 2g).
 const lockList = (tx: Prisma.TransactionClient, priceListId: string) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'price-list:' + priceListId}, 0))`;
+
+export interface PriceDraftInput { pl: { id: string; code: string }; buffer: Buffer; sourceName: string; actorEmployeeId: string; requestId?: string; signal?: AbortSignal }
+export interface PriceDraftResult { versionId: string; nodeCount: number; itemCount: number; skippedCount: number }
+type DraftPrisma = Pick<PrismaService, '$transaction'>;
+// Đọc tệp => bản NHÁP mới (bản nháp cũ chuyển sang lưu trữ). Dùng chung cho nút tải trên web và lệnh nạp trên VPS (cli/price-list-import.ts).
+// Nhật ký chỉ ghi số đếm — không ghi giá nhập.
+export async function writePriceDraft(prisma: DraftPrisma, audit: AuditPort, reader: PriceFileReadPort, input: PriceDraftInput): Promise<PriceDraftResult> {
+  const { pl } = input;
+  const out = await reader.read(input.buffer, { signal: input.signal });
+  if (!out.ok) throw priceListErrors.readFailed(out.code);
+  if (out.extract.kind !== 'xlsx') throw priceListErrors.notXlsx();
+  const r = parsePriceSheet(out.extract);
+  if (!r.ok) throw priceListErrors.parse(r.code);
+  const nodeIds = r.nodes.map(() => randomUUID());
+  const created = await prisma.$transaction(async (tx) => {
+    await lockList(tx, pl.id);
+    await tx.priceListVersion.updateMany({ where: { priceListId: pl.id, status: 'DRAFT' }, data: { status: 'ARCHIVED' } });
+    const v = await tx.priceListVersion.create({
+      data: { priceListId: pl.id, status: 'DRAFT', sourceName: input.sourceName, nodeCount: r.nodes.length, itemCount: r.items.length, skipped: r.skipped as unknown as Prisma.InputJsonValue, accessories: storedAccessories(r) as unknown as Prisma.InputJsonValue, createdById: input.actorEmployeeId },
+      select: { id: true },
+    });
+    // Node cha luôn đứng trước node con (thứ tự đọc) => chèn theo thứ tự là đủ cho khoá ngoại parent_id.
+    await tx.priceNode.createMany({ data: r.nodes.map((n, i) => ({ id: nodeIds[i], versionId: v.id, parentId: n.parentIndex === null ? null : nodeIds[n.parentIndex], seq: n.seq, level: n.level, label: n.label, nodeKey: n.key })) });
+    await tx.priceItem.createMany({ data: r.items.map((it) => ({ versionId: v.id, nodeId: nodeIds[it.nodeIndex], seq: it.seq, itemKey: it.key, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, costVnd: it.costVnd, vatPercent: it.vatPercent })) });
+    await audit.record(tx, {
+      action: 'price_list.upload', entityType: 'price_list_version', entityId: v.id, entityCode: pl.code, summary: 'Tải bảng giá ' + pl.code + ' (bản nháp)',
+      changes: { nodeCount: r.nodes.length, itemCount: r.items.length, skippedCount: r.skipped.length, accessoryCount: r.accessories.length }, actorEmployeeId: input.actorEmployeeId, requestId: input.requestId,
+    });
+    return v;
+  }, { timeout: 30000 });
+  return { versionId: created.id, nodeCount: r.nodes.length, itemCount: r.items.length, skippedCount: r.skipped.length };
+}
 
 @Injectable()
 export class PriceListService {
@@ -278,30 +309,9 @@ export class PriceListService {
     if (!on(this.config, 'QUOTE_FILE_READER_ENABLED')) throw priceListErrors.readerOff();
     const pl = await this.list(code);
     if (!file || !Buffer.isBuffer(file.buffer)) throw priceListErrors.noFile();
-    const out = await this.reader.read(file.buffer, { signal });
-    if (!out.ok) throw priceListErrors.readFailed(out.code);
-    if (out.extract.kind !== 'xlsx') throw priceListErrors.notXlsx();
-    const r = parsePriceSheet(out.extract);
-    if (!r.ok) throw priceListErrors.parse(r.code);
     const sourceName = (file.originalname ?? '').normalize('NFC').slice(0, SOURCE_NAME_MAX);
-    const nodeIds = r.nodes.map(() => randomUUID());
-    const created = await this.prisma.$transaction(async (tx) => {
-      await lockList(tx, pl.id);
-      await tx.priceListVersion.updateMany({ where: { priceListId: pl.id, status: 'DRAFT' }, data: { status: 'ARCHIVED' } });
-      const v = await tx.priceListVersion.create({
-        data: { priceListId: pl.id, status: 'DRAFT', sourceName, nodeCount: r.nodes.length, itemCount: r.items.length, skipped: r.skipped as unknown as Prisma.InputJsonValue, accessories: storedAccessories(r) as unknown as Prisma.InputJsonValue, createdById: ctx.actor.employeeId },
-        select: { id: true },
-      });
-      // Node cha luôn đứng trước node con (thứ tự đọc) => chèn theo thứ tự là đủ cho khoá ngoại parent_id.
-      await tx.priceNode.createMany({ data: r.nodes.map((n, i) => ({ id: nodeIds[i], versionId: v.id, parentId: n.parentIndex === null ? null : nodeIds[n.parentIndex], seq: n.seq, level: n.level, label: n.label, nodeKey: n.key })) });
-      await tx.priceItem.createMany({ data: r.items.map((it) => ({ versionId: v.id, nodeId: nodeIds[it.nodeIndex], seq: it.seq, itemKey: it.key, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, costVnd: it.costVnd, vatPercent: it.vatPercent })) });
-      await this.audit.record(tx, {
-        action: 'price_list.upload', entityType: 'price_list_version', entityId: v.id, entityCode: pl.code, summary: 'Tải bảng giá ' + pl.code + ' (bản nháp)',
-        changes: { nodeCount: r.nodes.length, itemCount: r.items.length, skippedCount: r.skipped.length, accessoryCount: r.accessories.length }, actorEmployeeId: ctx.actor.employeeId, requestId: ctx.requestId,
-      });
-      return v;
-    }, { timeout: 30000 });
-    return this.version(ctx, code, created.id);
+    const r = await writePriceDraft(this.prisma, this.audit, this.reader, { pl, buffer: file.buffer, sourceName, actorEmployeeId: ctx.actor.employeeId, requestId: ctx.requestId, signal });
+    return this.version(ctx, code, r.versionId);
   }
 
   async apply(ctx: RequestCtx, code: string, versionId: string) {

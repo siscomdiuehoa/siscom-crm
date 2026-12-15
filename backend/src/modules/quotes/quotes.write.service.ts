@@ -5,6 +5,7 @@ import { AUDIT_PORT, AuditPort } from '../../common/audit/audit.port';
 import { DomainException } from '../../common/errors/domain.exception';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OppRef, readsFull, ScopeOf } from '../opportunities/opportunities.access';
+import { parseProfitFactor, PROFIT_FACTOR_DEFAULT } from '../price-list/price-list.price';
 import { priceQuoteLines, type PricedLineOut } from '../price-list/price-list.service';
 import { allowsQuoteWrite, hasPriceListLines, QuoteWriteCode, readsQuotesOf, seesCost, seesVersionCost } from './quotes.access';
 import { quoteDbError, quoteErrors } from './quotes.errors';
@@ -77,6 +78,15 @@ export function parseLines(lines: readonly QuoteLineDto[], vatMode: VatMode, col
       rows.push({ lineNo, kind: 'SECTION', description: l.description, unit: '', note: text(l.note) ?? null, extra: {}, priceKey, sectionLevel: level });
       return;
     }
+    // Hệ số lợi nhuận (Owner 14/12/2026): chỉ dòng bảng giá; không gửi => 1.02; dưới 1 / sai mẫu => lỗi. Không lặp lại giá trị trong lỗi.
+    const pfSent = l.priceFactor !== undefined && l.priceFactor !== null;
+    let priceFactor: string | null = null;
+    if (priceKey === null) {
+      if (pfSent) errs.push({ field: f + '.priceFactor', code: 'PRICE_FACTOR_NOT_ALLOWED', message: 'Dòng ' + lineNo + ': hệ số lợi nhuận chỉ dùng cho dòng lấy từ bảng giá.' });
+    } else if (!pfSent) priceFactor = PROFIT_FACTOR_DEFAULT;
+    else if (typeof l.priceFactor !== 'string' || !/^\d{1,2}(\.\d{1,4})?$/.test(l.priceFactor)) errs.push({ field: f + '.priceFactor', code: 'INVALID_PRICE_FACTOR', message: 'Dòng ' + lineNo + ': hệ số lợi nhuận phải là số thập phân, tối đa 2 chữ số nguyên và 4 chữ số thập phân.' });
+    else if (parseProfitFactor(l.priceFactor) === null) errs.push({ field: f + '.priceFactor', code: 'PRICE_FACTOR_TOO_LOW', message: 'Dòng ' + lineNo + ': hệ số lợi nhuận không được nhỏ hơn 1.' });
+    else priceFactor = l.priceFactor;
     const q = parseQuantity(l.quantity);
     if (q === null) errs.push({ field: f + '.quantity', code: 'QUANTITY_PRECISION', message: 'Dòng ' + lineNo + ': số lượng phải là chuỗi số > 0, tối đa 6 chữ số nguyên và 3 chữ số thập phân.' });
     // Dòng lấy từ bảng giá: đơn giá + giá vốn do máy chủ tính sau (applyPriced) — bỏ qua giá trị gửi lên.
@@ -97,14 +107,28 @@ export function parseLines(lines: readonly QuoteLineDto[], vatMode: VatMode, col
     }
     const vat = (vatMode === 'QUOTE' ? topVat : lineVat) ?? 10;
     ins.push({ kind: 'ITEM', q: q ?? 1n, price: price ?? 0n, vat, cost });
-    rows.push({ lineNo, kind: 'ITEM', description: l.description, unit: l.unit ?? '', note: text(l.note) ?? null, extra: extra as Prisma.InputJsonValue, quantity: q === null ? null : qtyText(q), unitPriceVnd: fromList ? null : price, vatPercent: vat, costPriceVnd: cost, priceKey });
+    rows.push({ lineNo, kind: 'ITEM', description: l.description, unit: l.unit ?? '', note: text(l.note) ?? null, extra: extra as Prisma.InputJsonValue, quantity: q === null ? null : qtyText(q), unitPriceVnd: fromList ? null : price, vatPercent: vat, costPriceVnd: cost, priceKey, priceFactor });
   });
   return { ins, rows, errs };
 }
 const PRICE_KEY = /^[0-9a-f]{64}$/;
 // Bảng giá: ghi đơn giá + giá vốn do máy chủ tính (priceQuoteLines) vào dòng đã đọc — cả dữ liệu ghi lẫn đầu vào bộ tính tiền.
 // VAT theo dòng: model có mức VAT trong bảng giá => dùng mức đó (ghi đè mức gửi lên); VAT cho cả báo giá => bỏ qua mức của model.
-export function applyPriced(parsed: ParsedLines, priced: readonly PricedLineOut[], vatMode: VatMode): void {
+// Cột riêng nhận kW / xuất xứ của loại báo giá (tìm theo tên cột, không phân biệt dấu) — giống plExtra ở giao diện.
+const foldText = (s: unknown): string => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
+function listColumns(columns: unknown): { capacity: string[]; origin: string[] } {
+  const out = { capacity: [] as string[], origin: [] as string[] };
+  for (const c of Array.isArray(columns) ? columns : []) {
+    if (typeof c !== 'object' || c === null) continue;
+    const key = String((c as { key?: unknown }).key ?? ''); if (!key) continue;
+    const n = foldText((c as { label?: unknown }).label) + ' ' + foldText(key);
+    if (/kw|cong suat/.test(n)) out.capacity.push(key); else if (/xuat xu|nuoc san xuat|origin/.test(n)) out.origin.push(key);
+  }
+  return out;
+}
+// Owner 14/12/2026: dòng bảng giá lưu thiếu Công suất / Xuất xứ => điền từ bảng giá; ô người lập đã gõ (khác trống) thì giữ.
+export function applyPriced(parsed: ParsedLines, priced: readonly PricedLineOut[], vatMode: VatMode, columns: unknown = []): void {
+  const lc = listColumns(columns);
   for (const p of priced) {
     const row = parsed.rows[p.index];
     const inp = parsed.ins[p.index];
@@ -114,6 +138,10 @@ export function applyPriced(parsed: ParsedLines, priced: readonly PricedLineOut[
     const vat = vatMode === 'LINE' && p.vatPercent !== null ? p.vatPercent : inp.vat;
     row.vatPercent = vat;
     parsed.ins[p.index] = { ...inp, price: p.unitPriceVnd, cost: p.costPriceVnd, vat };
+    const extra = { ...((row.extra ?? {}) as Record<string, string>) };
+    const fill = (keys: string[], v: string | undefined) => { const t = (v ?? '').trim(); if (t) for (const k of keys) if (!String(extra[k] ?? '').trim()) extra[k] = t; };
+    fill(lc.capacity, p.capacityKw); fill(lc.origin, p.origin);
+    row.extra = extra as Prisma.InputJsonValue;
   }
 }
 // Bản chép cấu hình tính giá (mục 28) => giá trị ghi vào cột JSONB cho phép NULL (Prisma cần Prisma.DbNull thay cho null).
@@ -295,9 +323,9 @@ export class QuotesWriteService {
       errs.push(...parsed.errs);
       // Bảng giá: dòng có priceKey lấy đơn giá + giá vốn do máy chủ tính từ bảng giá đang dùng của loại báo giá (giá nhập × hệ số).
       if (!parsed.errs.length) {
-        const pr = await priceQuoteLines(tx, q.templateId, dto.lines);
+        const pr = await priceQuoteLines(tx, q.templateId, dto.lines.map((l, i) => ({ kind: l.kind, priceKey: l.priceKey, priceFactor: (parsed.rows[i] as { priceFactor?: string | null } | undefined)?.priceFactor ?? null })));
         errs.push(...pr.errs);
-        applyPriced(parsed, pr.priced, cur.vatMode as VatMode);
+        applyPriced(parsed, pr.priced, cur.vatMode as VatMode, cur.columns);
       }
       // Mục 28: chỉ ba ô factor / exchangeRate / calcUsdPerM2, gộp lên bản chép của phiên bản; không gửi => giữ nguyên.
       const priced = dto.pricing === undefined ? null : mergeDraftPricing(cur.pricing, dto.pricing);

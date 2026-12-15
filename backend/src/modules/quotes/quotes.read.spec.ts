@@ -80,10 +80,13 @@ describe('Báo giá — giá vốn [QB23]', () => {
     expect(JSON.stringify(o)).not.toMatch(/cost|250000/i);
     expect([o.quantity, o.unitPriceVnd, o.amountVnd]).toEqual(['2.5', '333333', '833333']);
   });
-  it('dạng CÓ giá vốn: đúng thêm MỘT khoá costPriceVnd; chưa nhập => null', () => {
-    expect(Object.keys(toLineWithCost(line)).sort()).toEqual(['amountVnd', 'costPriceVnd', 'description', 'extra', 'kind', 'lineNo', 'note', 'priceKey', 'quantity', 'sectionLevel', 'unit', 'unitPriceVnd', 'vatPercent']);
+  // Owner 14/12/2026: thêm priceFactor (hệ số lợi nhuận) — đi cùng giá vốn vì hệ số + đơn giá suy ra giá nhập; dạng không giá vốn KHÔNG có.
+  it('dạng CÓ giá vốn: thêm đúng HAI khoá costPriceVnd + priceFactor; chưa nhập => null', () => {
+    expect(Object.keys(toLineWithCost(line)).sort()).toEqual(['amountVnd', 'costPriceVnd', 'description', 'extra', 'kind', 'lineNo', 'note', 'priceFactor', 'priceKey', 'quantity', 'sectionLevel', 'unit', 'unitPriceVnd', 'vatPercent']);
     expect(toLineWithCost(line).costPriceVnd).toBe('250000');
     expect(toLineWithCost({ ...line, costPriceVnd: null }).costPriceVnd).toBeNull();
+    expect(toLineWithCost({ ...line, priceFactor: { toString: () => '1.02' } }).priceFactor).toBe('1.02');
+    expect(Object.keys(toLine({ ...line, priceFactor: { toString: () => '1.02' } }))).not.toContain('priceFactor');
   });
   const emp = { id: 'e', code: 'NV-0001', fullName: 'Người lập' };
   const version: VersionDetailRow = {
@@ -119,7 +122,7 @@ describe('Báo giá — giá vốn [QB23]', () => {
   });
   it('tên tệp gợi ý lấy từ chính phiên bản: mã, số phiên bản, công ty khách, hạng mục', () => {
     expect(toVersionDetail(version, 'BG-0012', '2026-11-24', false).suggestedFileName).toBe('20261120_BG-0012_v2_CongTyThu_OngGioVai');
-    expect(toVersionDetail({ ...version, status: 'DRAFT', quoteDate: null, versionNo: 1 }, 'BG-0012', '2026-11-24', false).suggestedFileName).toBe('20261124_BG-0012_CongTyThu_OngGioVai_NHAP');
+    expect(toVersionDetail({ ...version, status: 'DRAFT', quoteDate: null, versionNo: 1 }, 'BG-0012', '2026-11-24', false).suggestedFileName).toBe('20261124_BG-0012_CongTyThu_OngGioVai');
   });
   it('danh sách: không có khoá giá vốn, không có dòng hàng', () => {
     const row = { id: 'q', code: 'BG-0012', itemName: 'x', isPrimary: true, version: 3, createdAt: new Date(), updatedAt: new Date(), template: { id: 't', code: 'chung', name: 'Chung' },
@@ -178,11 +181,11 @@ describe('Báo giá — "hết hiệu lực" tính lúc đọc', () => {
 describe('Báo giá Q4 — route và ràng buộc tĩnh', () => {
   const dir = __dirname;
   const src = readFileSync(join(dir, 'quotes.controller.ts'), 'utf8');
-  it('tập route cố định: 6 route GET (Q4) + 6 route ghi (Q5a) + 4 route gửi / kết quả / đang theo đuổi (Q5b) + 3 route loại báo giá / mặc định (Q6) + 2 route mặc định theo loại (mục 29); chưa có xuất tệp', () => {
+  it('tập route cố định: 6 route GET (Q4) + 6 route ghi (Q5a) + 4 route gửi / kết quả / đang theo đuổi (Q5b) + 3 route loại báo giá / mặc định (Q6) + 2 route mặc định theo loại (mục 29) + 1 route tải PDF / Excel (Q9 / Q10, mục 35)', () => {
     expect([...src.matchAll(/@(Get|Post|Put|Patch|Delete)\(([^)]*)\)/g)].map((m) => m[1] + ' ' + m[2])).toEqual([
       'Get ', "Get 'defaults'", 'Post ', 'Get ', "Get 'templates'", "Get 'my-defaults'", "Get 'company-seal'",
       "Post 'templates'", "Patch 'templates/:templateId'", "Put 'my-defaults'",
-      "Get 'my-template-defaults/:templateId'", "Put 'my-template-defaults/:templateId'", "Get ':id'",
+      "Get 'my-template-defaults/:templateId'", "Put 'my-template-defaults/:templateId'", "Get ':id'", "Get ':id/versions/:no/export'",
       "Patch ':id'", "Delete ':id'", "Post ':id/versions'", "Put ':id/versions/:no'", "Delete ':id/versions/:no'",
       "Post ':id/primary'", "Post ':id/versions/:no/send'", "Post ':id/versions/:no/accept'", "Post ':id/versions/:no/reject'",
     ]);

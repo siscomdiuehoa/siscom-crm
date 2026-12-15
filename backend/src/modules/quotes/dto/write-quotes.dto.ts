@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsNotEmpty, IsObject, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 import { SkipIfBlank, SkipIfUndefined, Trim } from '../../customers/dto/dto-helpers';
 
 // Báo giá Q5a — thân yêu cầu ghi (docs/QUOTES_DESIGN.md mục 6, 7.3, 9). ValidationPipe toàn cục: whitelist + forbidNonWhitelisted
@@ -82,6 +82,10 @@ export class QuoteLineDto {
   // Dòng hàng có priceKey: máy chủ tự tính đơn giá + giá vốn, đơn giá / giá vốn gửi lên bị bỏ qua.
   @SkipIfNil() @IsString({ message: 'priceKey phải là chuỗi' })
   priceKey?: string | null;
+
+  // Hệ số lợi nhuận của dòng bảng giá (Owner 14/12/2026): chuỗi thập phân 1 – 99.9999, không gửi => 1.02; chỉ dòng có priceKey. Kiểm ở service.
+  @IsOptional()
+  priceFactor?: string | null;
 
   // Cấp dòng tiêu đề lấy từ bảng giá: 1 hệ thống, 2 nhóm, 3 loại (dùng để đánh số khi in). Chỉ dòng SECTION; kiểm ở service.
   @SkipIfNil() @IsInt({ message: 'sectionLevel phải là số nguyên' })

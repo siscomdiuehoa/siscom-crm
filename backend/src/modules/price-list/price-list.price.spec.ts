@@ -1,4 +1,21 @@
-import { factorKeyOfItem, factorKeyOfNode, parseFactor, resolveFactor, sellPrice } from './price-list.price';
+import { factorKeyOfItem, factorKeyOfNode, parseFactor, parseProfitFactor, profitPrice, PROFIT_FACTOR_DEFAULT, resolveFactor, sellPrice } from './price-list.price';
+
+// Owner 14/12/2026: báo giá VRV Daikin — nhân viên nhập hệ số lợi nhuận (mặc định 1,02, không dưới 1; =1 để xem tổng giá mua vào).
+describe('Bảng giá — hệ số lợi nhuận của báo giá', () => {
+  it('mặc định 1.02; nhận 1 → 99.9999 (tối đa 4 chữ số thập phân); dưới 1, sai mẫu => null', () => {
+    expect(PROFIT_FACTOR_DEFAULT).toBe('1.02');
+    expect(parseProfitFactor('1')).toBe(10_000n);
+    expect(parseProfitFactor('1.02')).toBe(10_200n);
+    expect(parseProfitFactor('99.9999')).toBe(999_999n);
+    for (const bad of ['0.99', '0', '100', '1.00001', '1,02', ' 1.02', '-1', 'abc', '']) expect([bad, parseProfitFactor(bad)]).toEqual([bad, null]);
+  });
+  it('đơn giá = giá nhập × hệ số, làm tròn LÊN hàng nghìn; hệ số đúng 1 => đúng giá nhập (xem tổng giá mua vào)', () => {
+    expect(profitPrice(10_000_000n, parseProfitFactor('1.02')!)).toBe(10_200_000n);
+    expect(profitPrice(1_234_567n, parseProfitFactor('1.02')!)).toBe(1_260_000n);
+    expect(profitPrice(1_234_567n, parseProfitFactor('1')!)).toBe(1_234_567n);
+    expect(profitPrice(999_999_999_999n, parseProfitFactor('1.5')!)).toBeNull();
+  });
+});
 
 // Bảng giá — giá bán = ROUNDUP(giá nhập × hệ số, -3) của Excel (làm tròn LÊN hàng nghìn), tính bằng BigInt. Mọi số là giả.
 describe('Bảng giá — hệ số và giá bán', () => {

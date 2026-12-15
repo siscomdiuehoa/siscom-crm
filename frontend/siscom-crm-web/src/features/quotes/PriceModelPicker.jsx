@@ -1,16 +1,17 @@
 import React from 'react';
 import { Input } from '../../ds/index.js';
 import { fmtVnd } from './quotesModel.js';
+import { profitUnitPrice } from './priceListModel.js';
 
 // Bảng giá (docs/PRICE_LIST_DESIGN.md mục 4): ô "Thêm model" của màn hình soạn báo giá. Gõ từ 2 ký tự => tối đa 20 gợi ý từ bảng giá đang dùng
-// (mã, dòng cha gần nhất, kW, GIÁ BÁN — không bao giờ có giá nhập / hệ số). Chọn => onPick(item); màn hình soạn tự chèn dòng cha và đưa con trỏ vào ô SL.
+// (mã, dòng cha gần nhất, kW, GIÁ BÁN = giá nhập × hệ số lợi nhuận của báo giá — Owner 14/12/2026). Chọn => onPick(item); màn hình soạn tự chèn dòng cha và đưa con trỏ vào ô SL.
 const MIN = 2;
 const box = { display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px', borderRadius: 10, background: 'var(--surface-sunken)' };
 const list = { listStyle: 'none', margin: 0, padding: 0, maxHeight: 320, overflowY: 'auto', border: '1px solid var(--border-subtle)', borderRadius: 8, background: 'var(--surface-1, var(--surface))' };
 const opt = (active) => ({ display: 'flex', gap: 10, alignItems: 'baseline', width: '100%', textAlign: 'left', padding: '6px 10px', border: 0, cursor: 'pointer', background: active ? 'var(--surface-sunken)' : 'transparent', color: 'inherit', font: 'var(--type-sm)' });
 const parentOf = (it) => { const p = it.path || []; return p.length ? p[p.length - 1].label.replace(/\s+/g, ' ') : ''; };
 
-export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListName }) {
+export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListName, profitFactor }) {
   const ctl = ui.customerApi.quotes;
   const [q, setQ] = React.useState('');
   const [st, setSt] = React.useState({ items: [], loading: false, error: null, term: '' });
@@ -37,6 +38,8 @@ export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListNa
     else if (e.key === 'Enter') { e.preventDefault(); pick(st.items[active]); }
     else if (e.key === 'Escape') setQ('');
   };
+  // Owner 14/12/2026: giá gợi ý = giá nhập × hệ số lợi nhuận đang nhập trên báo giá (không còn hệ số Quản trị).
+  const priceOf = (it) => { const p = it.costVnd ? profitUnitPrice(it.costVnd, profitFactor) : ''; return p || (it.unitPriceVnd ? fmtVnd(it.unitPriceVnd) : ''); };
   const term = q.trim();
   return (
     <div style={box} aria-label="Thêm model từ bảng giá">
@@ -54,7 +57,7 @@ export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListNa
                   <b style={{ minWidth: 120 }}>{it.model}</b>
                   <span style={{ flex: 1, minWidth: 0, color: 'var(--text-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{parentOf(it)}</span>
                   <span style={{ whiteSpace: 'nowrap', color: 'var(--text-3)' }}>{it.capacityKw ? it.capacityKw + ' kW' : ''}</span>
-                  <span style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', minWidth: 110, textAlign: 'right', color: it.unitPriceVnd ? 'inherit' : 'var(--warning-text, var(--text-3))' }}>{it.unitPriceVnd ? fmtVnd(it.unitPriceVnd) : 'chưa đặt hệ số'}</span>
+                  <span style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', minWidth: 110, textAlign: 'right' }}>{priceOf(it)}</span>
                 </button>
               </li>
             ))}

@@ -6,7 +6,8 @@ Mọi số liệu trong tài liệu, bài kiểm và dữ liệu mẫu là số 
 ## 1. Mục tiêu và phạm vi
 
 - Người lập báo giá gõ mã model; CRM tự chèn các dòng cha (hệ thống → nhóm → loại) phía trên, theo đúng thứ tự trong tệp giá.
-- Đơn giá do máy chủ tính từ giá nhập và hệ số. Trình duyệt không bao giờ nhận hệ số, trừ người có quyền `quote.cost`. Giá nhập:
+- Đơn giá do máy chủ tính từ giá nhập và hệ số lợi nhuận nhân viên nhập trên báo giá (Owner 14/12/2026, mục 2.4). Trình duyệt không nhận
+  hệ số Quản trị, trừ người có quyền `quote.cost`. Giá nhập:
   Owner chốt 12/12/2026 cho Kinh doanh và Kế toán thấy để cân đối giá bán (mục 5). Giá nhập và hệ số không bao giờ gửi cho AI (QĐ-11).
 - Bảng giá cập nhật bằng cách tải tệp Excel lên. CRM tạo bản nháp, Quản trị xem chênh lệch rồi bấm **Áp dụng**.
 - Tờ in đánh số giống Excel: `-` cho hệ thống, `I.` `II.` cho nhóm, `1` `2` cho loại; dòng model không có số.
@@ -50,11 +51,29 @@ kèm danh sách bảng được đọc `B1.3_S1_APP_SELECT_ALLOWLIST.sql.txt` v�
 Lệnh ghi của một bảng giá xếp hàng bằng `pg_advisory_xact_lock` theo từng bảng giá, không dùng `SELECT … FOR UPDATE`
 (lệnh đó đòi quyền UPDATE trên `price_list`).
 
+### 2.5 Nạp bảng giá trên VPS (Owner 14/12/2026)
+
+Production chưa bật bộ đọc tệp trên web (`QUOTE_FILE_READER_ENABLED`, chờ K7). Trong lúc đó nạp bằng lệnh trên máy chủ, chạy bằng root:
+`backend/scripts/linux/price-list-import.sh <MA_BANG_GIA> <tep.xlsx> <ma nhan vien Quan tri CRM>`. Cả tiến trình chạy trong một scope systemd
+có giới hạn bộ nhớ cứng (`MemoryMax`, mặc định 1G, không swap) — tệp độc hại bị giết, máy chủ không ảnh hưởng. Lệnh dùng chung
+`writePriceDraft` với nút tải trên web, ghi bằng tài khoản ứng dụng, chỉ tạo **bản nháp**; người đứng tên phải có `quote.cost`.
+Chỉ in số đếm, không in giá. Quản trị vào trang Bảng giá xem rồi bấm Áp dụng như bình thường.
+
 ### 2.4 Tính giá
 
 `đơn giá = làm tròn lên hàng nghìn (giá nhập × hệ số)`, tính bằng số nguyên lớn: hệ số lưu ×10⁴, không qua số thực.
-Hệ số dùng là hệ số gần model nhất: riêng model → dòng cha gần nhất → hệ số chung. Không có hệ số thì model hiện
-"chưa đặt hệ số" và không thêm vào báo giá được. Đơn giá vượt 999.999.999.999 đ cũng bị từ chối.
+**Hệ số lợi nhuận của báo giá (Owner 14/12/2026 — thay hệ số Quản trị khi tính đơn giá dòng báo giá).** Báo giá có bảng giá có một ô
+"Hệ số lợi nhuận" cho cả báo giá, nhân viên tự nhập, mặc định **1,02**, **không dưới 1**; nhập đúng 1 thì đơn giá = giá nhập (để xuất ra
+xem tổng giá mua vào). Ô nhận dấu phẩy hoặc chấm, tối đa 2 chữ số nguyên và 4 chữ số thập phân. Trình duyệt tính lại đơn giá ngay khi
+gõ; khi lưu máy chủ tính lại `đơn giá = làm tròn lên hàng nghìn (giá nhập × hệ số lợi nhuận)` (hệ số đúng 1 thì giữ nguyên giá nhập).
+Hệ số lưu trên từng dòng model bảng giá ở cột `quote_line.price_factor numeric(6,4)` (migration `20261214000000_quote_line_price_factor`,
+CHECK: chỉ dòng hàng có `price_key`, ≥ 1); không gửi thì máy chủ dùng 1.02. Mở lại báo giá: ô lấy hệ số của dòng model bảng giá đầu tiên.
+Lỗi: `INVALID_PRICE_FACTOR` (sai mẫu), `PRICE_FACTOR_TOO_LOW` (dưới 1), `PRICE_FACTOR_NOT_ALLOWED` (dòng gõ tay gửi hệ số).
+Hệ số lợi nhuận đi cùng giá vốn (chỉ dạng dòng CÓ giá vốn trả `priceFactor`), không bao giờ gửi AI (QĐ-11). Đã gửi thì dòng bị khoá như mọi cột khác.
+Hệ số Quản trị (trang Bảng giá, gần model nhất: riêng model → dòng cha → chung) nay chỉ còn để tham khảo trên trang Bảng giá;
+không còn chặn thêm model vào báo giá (`PRICE_NO_FACTOR` không còn phát sinh khi lưu). Đơn giá vượt 999.999.999.999 đ vẫn bị từ chối.
+Khi lưu nháp, ô Công suất / Xuất xứ còn trống của dòng bảng giá được máy chủ điền từ bảng giá đang dùng
+(cột nhận ra theo tên, giống giao diện); ô người lập đã gõ thì giữ (Owner 14/12/2026, dòng FXAQ20BVM lưu thiếu công suất).
 
 ### 2.5 Hàng đi kèm (Owner chốt 6 câu ngày 11/12/2026)
 
@@ -81,7 +100,7 @@ Hệ số dùng là hệ số gần model nhất: riêng model → dòng cha g�
 ## 4. Ô "Thêm model" trong trang báo giá
 
 - Hiện khi loại báo giá đang chọn có bảng giá đang dùng.
-- Tìm từ 2 ký tự, tối đa 20 kết quả; mỗi kết quả có model, dòng cha gần nhất, kW, giá bán. API tìm trả giá bán và giá nhập (Owner 12/12/2026), không trả hệ số. Dòng chèn vào có sẵn giá vốn = giá nhập để người lập xem lãi gộp ngay khi soạn.
+- Tìm từ 2 ký tự, tối đa 20 kết quả; mỗi kết quả có model, dòng cha gần nhất, kW, giá bán. API tìm trả giá bán và giá nhập (Owner 12/12/2026), không trả hệ số; giá hiện trong danh sách = giá nhập × hệ số lợi nhuận đang nhập (mục 2.4). Dòng chèn vào có sẵn giá vốn = giá nhập để người lập xem lãi gộp ngay khi soạn.
 - Chọn model: chèn các dòng cha còn thiếu và dòng model, đúng thứ tự theo số hàng trong tệp, đặt trước các dòng gõ tay ở cuối;
   điền kW / xuất xứ vào cột riêng của loại báo giá (tìm theo tên cột); con trỏ nhảy tới ô số lượng.
   Model đã có thì không thêm lần nữa. Thứ tự của các dòng đã có lấy qua `POST /price-lists/positions`.
@@ -92,24 +111,24 @@ Hệ số dùng là hệ số gần model nhất: riêng model → dòng cha g�
 - Đơn giá và giá vốn của dòng model chỉ đọc. Xoá model cuối cùng của một dòng cha thì bỏ luôn dòng cha đó.
   Dòng gõ tay không giữ dòng cha của bảng giá lại (nó được đánh số như một "loại" ngang hàng, mục 6).
 
-### 4.1 Dàn lạnh có ở hai hệ (Owner 12/12/2026)
+### 4.1 Dàn lạnh có ở hai hệ (Owner 12/12/2026, đổi 14/12/2026)
 
-- Nhiều mã dàn lạnh có ở cả hệ "mini VRV-S" và hệ "VRV", giá khác nhau. Bản của một hệ chỉ dùng khi báo giá có dàn nóng của hệ đó
-  (dàn nóng = model dưới dòng cha cấp 2 có nhãn bắt đầu "Dàn nóng"). Chưa có dàn nóng nào thì dùng bản của hệ đứng sau trong tệp (hệ VRV).
-  Báo giá có dàn nóng của cả hai hệ: gõ mã thì CRM báo để người lập chọn trong ô "Thêm model".
-- Thêm hoặc bỏ dàn nóng thì dàn lạnh đang có tự đổi sang bản đúng hệ (giữ SL, ghi chú). Mở lại báo giá đã lưu thì không tự đổi.
+- Nhiều mã dàn lạnh có ở cả hệ "mini VRV-S" và hệ "VRV", giá khác nhau. **Owner 14/12/2026: "Đơn giá dàn lạnh em lấy theo VRV
+  không cần theo dàn nóng VRV S"** — gõ mã hoặc chọn trong "Thêm model" luôn lấy bản hệ VRV (dòng cha cấp 1 không có "mini" / "VRV-S";
+  không nhận ra thì bản đứng sau trong tệp), dù báo giá có dàn nóng hệ nào. Thay quy tắc "theo dàn nóng" của 12/12.
+- Báo giá cũ còn dàn lạnh bản VRV-S: khi thêm hoặc bỏ dàn nóng, dòng đó tự đổi sang bản hệ VRV (giữ SL, ghi chú). Mở lại báo giá đã lưu thì không tự đổi.
 - Thứ tự dòng luôn theo tệp: trong mỗi hệ, dàn nóng đứng trên dàn lạnh.
 
 ## 5. Lưu báo giá và quyền giá vốn
 
 - Khi lưu, dòng có `priceKey` bị bỏ qua đơn giá và giá vốn trình duyệt gửi; máy chủ tra bảng giá đang dùng của loại báo giá rồi điền
   đơn giá và giá vốn (= giá nhập). Loại báo giá tính VAT theo từng dòng: model có mức VAT trong bảng giá thì máy chủ dùng mức đó
-  (bỏ qua mức gửi lên); VAT cho cả báo giá thì mức của model bị bỏ qua. Lỗi: `PRICE_LIST_MISSING`, `PRICE_ITEM_NOT_FOUND`, `PRICE_NO_FACTOR`, `AMOUNT_OUT_OF_RANGE`.
+  (bỏ qua mức gửi lên); VAT cho cả báo giá thì mức của model bị bỏ qua. Lỗi: `PRICE_LIST_MISSING`, `PRICE_ITEM_NOT_FOUND`, `PRICE_FACTOR_TOO_LOW`, `AMOUNT_OUT_OF_RANGE` (mục 2.4).
 - Bản nháp lưu lại sau khi áp dụng bảng giá mới sẽ nhận giá mới; bản đã gửi không đổi.
 - Phiên bản có dòng từ bảng giá: **Owner chốt 12/12/2026 — Kinh doanh và Kế toán thấy giá vốn để cân đối giá bán.** Mọi người đã đọc
   được phiên bản (`quote.read` + phạm vi cơ hội, xét trước: Quản trị CRM, Kinh doanh phụ trách cơ hội, Kế toán) thấy giá vốn từng dòng
   và lãi gộp tạm tính của cả phiên bản, kể cả giá vốn dòng gõ tay trong phiên bản đó. Kỹ thuật viên không có `quote.read` nên không thấy.
-  Hệ số vẫn chỉ `quote.cost` (trang Bảng giá). Bản in / PDF gửi khách không có cột giá vốn. Phiên bản không có dòng từ bảng giá: giữ
+  Hệ số Quản trị vẫn chỉ `quote.cost` (trang Bảng giá); hệ số lợi nhuận của báo giá (mục 2.4) theo quyền giá vốn này. Bản in / PDF gửi khách không có cột giá vốn. Phiên bản không có dòng từ bảng giá: giữ
   quy tắc QB23 (người tạo phiên bản hoặc `quote.cost`). **Lưu ý:** cấp `quote.read` cho vai trò mới thì vai trò đó cũng thấy giá nhập.
 
 ## 6. Số thứ tự và bản in
