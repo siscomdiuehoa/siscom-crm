@@ -53,7 +53,8 @@ export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Bu
   // Owner 14/12/2026: tiêu đề bảng và 7 cột số liệu của dòng hàng căn giữa theo chiều dọc (như Excel); Nội dung bám trên.
   const th = (t: string) => ({ text: t, bold: true, alignment: 'center', fillColor: '#f0f0f0', verticalAlignment: 'middle' });
   const mid = { verticalAlignment: 'middle' } as const;
-  const head = [th('TT'), th('Nội dung công việc'), ...cols.map((x) => th(x.label + (x.unit ? ' (' + x.unit + ')' : ''))), th('ĐVT'), th('SL'), th('Đơn giá'), ...(L.vatColumn ? [th('VAT %')] : []), th('Thành tiền'), th('Ghi chú')];
+  const H = L.labels;
+  const head = [th(H.tt), th(H.description), ...cols.map((x) => th(x.label + (x.unit ? ' (' + x.unit + ')' : ''))), th(H.unit), th(H.quantity), th(H.unit_price), ...(L.vatColumn ? [th(H.vat)] : []), th(H.amount), th(H.note)];
   const body: object[][] = [head];
   for (const { line: l, no } of L.rows) {
     if (l.kind !== 'ITEM') {

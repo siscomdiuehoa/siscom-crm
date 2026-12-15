@@ -10,6 +10,7 @@ import { quoteDbError, quoteErrors } from './quotes.errors';
 import { TEMPLATE_SELECT, TemplateRow, toTemplate } from './quotes.mapper';
 import { parsePricing, PricingConfig, pricingKey, pricingOf } from './quotes.pricing';
 import { parseStarter, StarterConfig, starterKey, starterOf } from './quotes.starter';
+import { fixedLabelsKey, fixedLabelsOf, parseFixedLabels } from './quotes.labels';
 import { QuotesService } from './quotes.service';
 import type { CreateTemplateDto, MyDefaultsDto, MyTemplateDefaultsDto, TemplateColumnDto, UpdateTemplateDto } from './dto/write-quotes.dto';
 
@@ -82,6 +83,8 @@ export class QuotesSetupService {
     if (priced) errs.push(...priced.errs);
     const started = dto.starter === undefined || dto.starter === null ? null : parseStarter(dto.starter);
     if (started) errs.push(...started.errs);
+    const labeled = parseFixedLabels(dto.fixedLabels);
+    errs.push(...labeled.errs);
     if (errs.length) throw quoteErrors.validation(errs);
     const pricing = priced ? priced.pricing : null;
     const starter = started ? started.starter : null;
@@ -92,7 +95,7 @@ export class QuotesSetupService {
       const row = (await tx.quoteTemplate.create({
         data: {
           code: dto.code, name: dto.name, title: dto.title, intro: dto.intro ?? '', defaultTerms: dto.defaultTerms ?? '', defaultValidDays: dto.defaultValidDays ?? 15,
-          defaultVat: dto.defaultVat ?? 10, vatMode: dto.vatMode ?? 'QUOTE', columns, pricing: pricingJson(pricing), starter: starterJson(starter), isActive: dto.isActive ?? true, sortOrder: dto.sortOrder ?? 0,
+          defaultVat: dto.defaultVat ?? 10, vatMode: dto.vatMode ?? 'QUOTE', columns, pricing: pricingJson(pricing), starter: starterJson(starter), fixedLabels: labeled.labels as Prisma.InputJsonValue, isActive: dto.isActive ?? true, sortOrder: dto.sortOrder ?? 0,
           createdById: ctx.actor.employeeId, updatedById: ctx.actor.employeeId,
         },
         select: TEMPLATE_SELECT,
@@ -128,19 +131,22 @@ export class QuotesSetupService {
       const priced = wanted === null ? null : parsePricing(wanted, keysOf(next.columns));
       // Hàng mặc định: không gửi = giữ bản đang lưu (không kiểm lại — không phụ thuộc cột), null = bỏ.
       const started = dto.starter === undefined || dto.starter === null ? null : parseStarter(dto.starter);
-      const errs = [...(priced?.errs ?? []), ...(started?.errs ?? [])];
+      // Tên cột cố định: không gửi = giữ bản đang lưu, null / {} = về tên mặc định.
+      const labeled = dto.fixedLabels === undefined ? { labels: fixedLabelsOf(row.fixedLabels), errs: [] } : parseFixedLabels(dto.fixedLabels);
+      const errs = [...(priced?.errs ?? []), ...(started?.errs ?? []), ...labeled.errs];
       if (errs.length) throw quoteErrors.validation(errs);
       const pricing = priced ? priced.pricing : null;
       const starter = dto.starter === undefined ? starterOf(row.starter) : started ? started.starter : null;
       const changed: string[] = (Object.keys(next) as Array<keyof typeof next>).filter((k) => (k === 'columns' ? colsKey(next[k]) !== colsKey(row[k]) : next[k] !== row[k]));
       if (pricingKey(pricing) !== pricingKey(row.pricing)) changed.push('pricing');
       if (starterKey(starter) !== starterKey(row.starter)) changed.push('starter');
+      if (fixedLabelsKey(labeled.labels) !== fixedLabelsKey(row.fixedLabels)) changed.push('fixedLabels');
       if (changed.length === 0) return toTemplate(row);
       if (row.isActive && !next.isActive && (await tx.quoteTemplate.count({ where: { isActive: true, id: { not: id } } })) === 0) throw quoteErrors.templateLastActive();
 
       const upd = await tx.quoteTemplate.updateMany({
         where: { id, version: row.version },
-        data: { ...next, vatMode: next.vatMode as 'QUOTE' | 'LINE', columns: next.columns as Prisma.InputJsonValue, pricing: pricingJson(pricing), starter: starterJson(starter), version: { increment: 1 }, updatedById: ctx.actor.employeeId },
+        data: { ...next, vatMode: next.vatMode as 'QUOTE' | 'LINE', columns: next.columns as Prisma.InputJsonValue, pricing: pricingJson(pricing), starter: starterJson(starter), fixedLabels: labeled.labels as Prisma.InputJsonValue, version: { increment: 1 }, updatedById: ctx.actor.employeeId },
       });
       if (upd.count !== 1) throw quoteErrors.versionConflict(row.version);
       await this.audit.record(tx, {

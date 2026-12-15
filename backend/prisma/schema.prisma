@@ -680,6 +680,7 @@ model QuoteTemplate {
   columns          Json         @default("[]")
   pricing          Json?
   starter          Json?
+  fixedLabels      Json         @default("{}") @map("fixed_labels")
   isActive         Boolean      @default(true) @map("is_active")
   sortOrder        Int          @default(0) @map("sort_order") @db.SmallInt
   version          Int          @default(1)
@@ -768,6 +769,7 @@ model QuoteVersion {
   title                 String             @db.VarChar(200)
   columns               Json
   pricing               Json?
+  fixedLabels           Json               @default("{}") @map("fixed_labels")
   vatMode               QuoteVatMode       @map("vat_mode")
   quoteDate             DateTime?          @map("quote_date") @db.Date
   validUntil            DateTime?          @map("valid_until") @db.Date

@@ -72,6 +72,16 @@ describe('Q9 — định nghĩa PDF báo giá', () => {
     const modelB2 = body.find((r) => r[1].text === 'MODEL-B2')!;
     expect(modelB2.map((c) => c.text)).toEqual(['', 'MODEL-B2', '9.0', 'Việt Nam', 'Bộ', '1,5', '3.333.333', '10', '5.000.000', '']);
   });
+  // Mục 37 (Owner 15/12/2026): tên cột cố định lấy từ bản chép của phiên bản; khoá vắng giữ tên mặc định.
+  it('tên cột cố định đã đổi của phiên bản thay tên mặc định ở hàng tiêu đề bảng', () => {
+    const v = { ...fakeVrv(), fixedLabels: { tt: 'STT', description: 'Chi tiết', quantity: 'Số lượng', vat: 'Thuế' } };
+    const [body] = tableBodies(quotePdfDefinition(v, 'BG-0099', logo, null));
+    expect(body[0].map((c) => c.text)).toEqual(['STT', 'Chi tiết', 'Công suất (kW)', 'Xuất xứ', 'ĐVT', 'Số lượng', 'Đơn giá', 'Thuế', 'Thành tiền', 'Ghi chú']);
+  });
+  it('bố cục siscom-pl2 (bảng giá, mục 36) vẫn in số thứ tự kiểu bảng giá ở dòng tiêu đề như siscom-pl1', () => {
+    const [body] = tableBodies(quotePdfDefinition({ ...fakeVrv(), printTemplate: 'siscom-pl2' }, 'BG-0099', logo, null));
+    expect(body.slice(1).map((r) => r[0].text)).toEqual(['-', 'I.', '', 'II.', '1', '', '', '2']);
+  });
   it('bố cục siscom-v1 (không phải bảng giá): dòng tiêu đề để trống ô TT, dòng hàng đánh số 1, 2', () => {
     const v = { ...fakeVrv(), printTemplate: 'siscom-v1', lines: [sec(1, 'Nhóm thử', null), item(2, { description: 'A', amountVnd: '0' }), item(3, { description: 'B', amountVnd: '0' })] as ExportLine[] };
     const [body] = tableBodies(quotePdfDefinition(v, 'BG-0099', logo, null));

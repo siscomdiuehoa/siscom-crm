@@ -2,7 +2,7 @@ import React from 'react';
 import { Badge, Button, Checkbox, EmptyState, IconButton, Input, Select, Tabs } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import {
-  MAX_TEMPLATE_COLUMNS, TEMPLATE_VAT_MODES, TEMPLATE_VAT_RATES, moveItem, myDefaultsForm, previewHeaders, quotesSubnav, templateForm,
+  DEFAULT_FIXED_LABELS, FIXED_LABEL_KEYS, FIXED_LABEL_MAX, MAX_TEMPLATE_COLUMNS, TEMPLATE_VAT_MODES, TEMPLATE_VAT_RATES, moveItem, myDefaultsForm, previewHeaders, quotesSubnav, templateForm,
 } from './quotesModel.js';
 
 // Báo giá Q8b: "Loại báo giá" (#/quotes/templates — người có quote.template) và "Mặc định của tôi" (#/quotes/my-defaults — người có quote.create).
@@ -40,6 +40,9 @@ function TemplateForm({ ui, t, onDone, onReload }) {
   const setText = (k) => (e) => set(k)(e.target.value);
   const setCols = (fn) => setF((x) => ({ ...x, columns: fn(x.columns) }));
   const setCol = (i, k) => (e) => { const v = e.target.value; setCols((cs) => cs.map((c, j) => (j === i ? { ...c, [k]: v } : c))); };
+  const setLabel = (k) => (e) => { const v = e.target.value; setF((x) => ({ ...x, fixedLabels: { ...x.fixedLabels, [k]: v } })); };
+  // Cột VAT % chỉ có khi tính VAT theo từng dòng.
+  const labelKeys = FIXED_LABEL_KEYS.filter((k) => k !== 'vat' || f.vatMode === 'LINE');
   const full = f.columns.length >= MAX_TEMPLATE_COLUMNS;
   const save = async () => {
     if (saving) return;
@@ -99,6 +102,17 @@ function TemplateForm({ ui, t, onDone, onReload }) {
             })}
           </ol>
         ) : <div style={{ color: 'var(--text-3)', font: 'var(--type-sm)' }}>Chưa có cột riêng — bảng hàng chỉ gồm các cột chung.</div>}
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <h3 style={{ margin: 0, font: 'var(--type-h4)' }}>Tên cột cố định</h3>
+        <div style={note}>Đổi tên hiển thị của các cột chung cho loại báo giá này (màn hình soạn, bản in, PDF, Excel). Để trống = giữ tên mặc định. Thứ tự cột không đổi.</div>
+        <div data-fixed-labels="true" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 8 }}>
+          {labelKeys.map((k) => (
+            <Input key={k} size="sm" label={DEFAULT_FIXED_LABELS[k]} aria-label={'Tên cột ' + DEFAULT_FIXED_LABELS[k]} placeholder={DEFAULT_FIXED_LABELS[k]} maxLength={FIXED_LABEL_MAX}
+              value={f.fixedLabels[k]} onChange={setLabel(k)} error={errors['fixedLabels.' + k]} disabled={saving} />
+          ))}
+        </div>
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

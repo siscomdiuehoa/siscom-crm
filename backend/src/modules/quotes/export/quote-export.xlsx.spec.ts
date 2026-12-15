@@ -81,6 +81,15 @@ describe('Q10 — tệp Excel báo giá (bộ ghi tự viết)', () => {
     expect(texts).toEqual(expect.arrayContaining(['Công suất (kW)', 'Xuất xứ', 'VAT %', '14.0', 'Thái Lan']));
   });
 
+  // Mục 37 (Owner 15/12/2026): hàng tiêu đề bảng dùng tên cột cố định của phiên bản.
+  it('tên cột cố định đã đổi của phiên bản có ở hàng tiêu đề; tên mặc định của cột đó không còn', () => {
+    const t = [...cells(unzip(buildQuoteXlsx({ ...fakeVrv(), fixedLabels: { tt: 'STT', description: 'Chi tiết', quantity: 'Số lượng' } }, 'BG-0099', PNG)).get('xl/worksheets/sheet1.xml')!).values()]
+      .filter((c) => c.t === 'inlineStr').map((c) => c.text);
+    expect(t).toEqual(expect.arrayContaining(['STT', 'Chi tiết', 'Số lượng', 'ĐVT', 'Đơn giá', 'Thành tiền']));
+    expect(t).not.toContain('Nội dung công việc');
+    expect(t).not.toContain('TT');
+  });
+
   // Owner 14/12/2026: "bỏ cái dòng nháp đi" — tệp Excel không có dòng "BẢN NHÁP" ở cả bản nháp lẫn bản đã gửi (bản nháp vẫn có _NHAP ở tên tệp).
   it('không có dòng "BẢN NHÁP" ở đầu trang tính, kể cả bản nháp', () => {
     expect(sheet).not.toContain('BẢN NHÁP');

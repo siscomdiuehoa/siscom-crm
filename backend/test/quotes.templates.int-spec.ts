@@ -297,6 +297,68 @@ describe('Hàng mặc định của loại báo giá (mục 32) — máy chủ c
   });
 });
 
+// Mục 37 (Owner 15/12/2026): tên cột cố định theo loại báo giá; phiên bản giữ bản chép lúc lập / tạo bản mới.
+describe('Tên cột cố định của loại báo giá (mục 36)', () => {
+  const LABELS = { tt: 'STT', description: 'Chi tiết', quantity: 'Số lượng' };
+  it('thêm kèm fixedLabels: 201, trả đúng tên đã đổi (gộp khoảng trắng, bỏ ô rỗng); không gửi => {}', async () => {
+    const r = await a('crmAdmin').post(T, body({ fixedLabels: { ...LABELS, description: '  Chi   tiết ', unit: '', note: null } }));
+    expect(r.status).toBe(201);
+    expect(r.body.data.fixedLabels).toEqual(LABELS);
+    expect((await a('crmAdmin').post(T, body())).body.data.fixedLabels).toEqual({});
+  });
+  it('khoá lạ / không phải chữ / quá 40 ký tự / không phải đối tượng => 400, không ghi gì', async () => {
+    for (const bad of [{ cost: 'x' }, { tt: 5 }, { amount: 'ư'.repeat(41) }, ['STT'], 'STT']) {
+      const r = await a('crmAdmin').post(T, body({ fixedLabels: bad }));
+      expect(err(r)).toEqual({ s: 400, code: 'VALIDATION_FAILED' });
+    }
+  });
+  it('sửa: đặt tên, gửi lại y hệt (không tăng version), không gửi => giữ, null => về mặc định; nhật ký chỉ ghi "(đã thay đổi)"', async () => {
+    const c = (await a('crmAdmin').post(T, body())).body.data;
+    t.audit.entries.length = 0;
+    const r1 = await a('crmAdmin').patch(T + '/' + c.id, { version: 1, fixedLabels: LABELS });
+    expect({ v: r1.body.data.version, l: r1.body.data.fixedLabels }).toEqual({ v: 2, l: LABELS });
+    expect((await a('crmAdmin').patch(T + '/' + c.id, { version: 2, fixedLabels: { quantity: 'Số lượng', tt: 'STT', description: 'Chi tiết' } })).body.data.version).toBe(2);
+    expect((await a('crmAdmin').patch(T + '/' + c.id, { version: 2, title: 'ĐỔI TIÊU ĐỀ' })).body.data.fixedLabels).toEqual(LABELS);
+    expect(t.audit.entries.map((e) => [e.action, e.changes])).toEqual([['quote.template.update', { fixedLabels: '(đã thay đổi)' }], ['quote.template.update', { title: '(đã thay đổi)' }]]);
+    const r4 = await a('crmAdmin').patch(T + '/' + c.id, { version: 3, fixedLabels: null });
+    expect({ v: r4.body.data.version, l: r4.body.data.fixedLabels }).toEqual({ v: 4, l: {} });
+    expect(err(await a('salesA').patch(T + '/' + c.id, { version: 4, fixedLabels: LABELS }))).toEqual({ s: 403, code: 'FORBIDDEN' });
+  });
+  it('báo giá đã lập giữ tên lúc lập; phiên bản MỚI lấy tên đang dùng của loại', async () => {
+    const c = (await a('crmAdmin').post(T, body({ fixedLabels: LABELS }))).body.data;
+    const o = await newOpp();
+    const q = (await a('salesA').post('/api/v1/opportunities/' + o.id + '/quotes', { templateId: c.id, itemName: 'Giữ tên cột' })).body.data;
+    expect((await a('crmAdmin').patch(T + '/' + c.id, { version: 1, fixedLabels: { tt: 'Số TT' } })).status).toBe(200);
+    expect((await a('salesA').get('/api/v1/quotes/' + q.id)).body.data.versions[0].fixedLabels).toEqual(LABELS);
+    const h1 = (await a('salesA').get('/api/v1/quotes/' + q.id)).body.data;
+    const saved = await a('salesA').put('/api/v1/quotes/' + q.id + '/versions/1', { version: h1.version, vatPercent: 8, lines: [{ kind: 'ITEM', description: 'Hàng thử', unit: 'cái', quantity: '1', unitPriceVnd: '1000' }] });
+    expect(saved.status).toBe(200);
+    const v1 = await prisma.quoteVersion.findFirstOrThrow({ where: { quoteId: q.id, versionNo: 1 }, select: { id: true, createdById: true } });
+    const today = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z');
+    await prisma.quoteVersion.update({ where: { id: v1.id }, data: { status: 'SENT', quoteDate: today, validUntil: today, sentById: v1.createdById, sentAt: new Date() } });
+    const head = (await a('salesA').get('/api/v1/quotes/' + q.id)).body.data;
+    expect((await a('salesA').post('/api/v1/quotes/' + q.id + '/versions', { version: head.version })).status).toBe(201);
+    const vs = (await a('salesA').get('/api/v1/quotes/' + q.id)).body.data.versions;
+    expect(vs.map((v: { fixedLabels: unknown }) => v.fixedLabels)).toEqual([LABELS, { tt: 'Số TT' }]);
+  });
+  it('DB (CHECK ck_qt_fixed_labels / ck_qv_fixed_labels) chặn tên sai ghi thẳng bằng SQL', async () => {
+    const c = (await a('crmAdmin').post(T, body({ fixedLabels: LABELS }))).body.data;
+    const bads = [{ cost: 'x' }, { tt: '' }, { tt: ' STT' }, { tt: 'STT ' }, { tt: 'a\nb' }, { tt: 5 }, { tt: 'ư'.repeat(41) }, ['x'], 'x'];
+    for (const bad of bads) {
+      const e = await caught(prisma.$executeRaw`UPDATE quote_template SET fixed_labels = ${JSON.stringify(bad)}::jsonb WHERE id = ${c.id}::uuid`);
+      expect(String((e as { message?: string }).message)).toMatch(/ck_qt_fixed_labels|23514/);
+    }
+    const o = await newOpp();
+    const q = (await a('salesA').post('/api/v1/opportunities/' + o.id + '/quotes', { templateId: c.id, itemName: 'CHECK phiên bản' })).body.data;
+    for (const bad of [{ cost: 'x' }, { tt: '' }, ['x']]) {
+      const e = await caught(prisma.$executeRaw`UPDATE quote_version SET fixed_labels = ${JSON.stringify(bad)}::jsonb WHERE quote_id = ${q.id}::uuid`);
+      expect(String((e as { message?: string }).message)).toMatch(/ck_qv_fixed_labels|23514/);
+    }
+    expect(await prisma.$executeRaw`UPDATE quote_template SET fixed_labels = ${JSON.stringify({ amount: 'ư'.repeat(40) })}::jsonb WHERE id = ${c.id}::uuid`).toBe(1);
+    expect((await a('crmAdmin').get(T + '?all=1')).body.data.items.find((x: { id: string }) => x.id === c.id).fixedLabels).toEqual({ amount: 'ư'.repeat(40) });
+  });
+});
+
 describe('PUT /quotes/my-defaults — mặc định cá nhân [QB15] (C12)', () => {
   it('lưu của CHÍNH MÌNH (không có tham số nhân viên); đọc lại đúng; người khác không thấy; lưu lại thay toàn bộ', async () => {
     const r = await a('salesA').put(MY, { quoterTitle: 'Trưởng nhóm', quoterPhone: '0903000111', quoterEmail: 'a@vidu.vn', paymentInfo: 'TK 0001 - Ngân hàng thử' });

@@ -10,6 +10,7 @@ import { priceQuoteLines, type PricedLineOut } from '../price-list/price-list.se
 import { allowsQuoteWrite, hasPriceListLines, QuoteWriteCode, readsQuotesOf, seesCost, seesVersionCost } from './quotes.access';
 import { quoteDbError, quoteErrors } from './quotes.errors';
 import { TEMPLATE_SELECT, TemplateRow } from './quotes.mapper';
+import { fixedLabelsOf } from './quotes.labels';
 import { computeTotals, LineIn, MoneyError, parseQuantity, parseVnd, qtyText, VatMode } from './quotes.money';
 import { mergeDraftPricing, pricingOf } from './quotes.pricing';
 import { CURRENT_PRINT_TEMPLATE, PRICE_LIST_PRINT_TEMPLATE, QuotesService } from './quotes.service';
@@ -257,7 +258,7 @@ export class QuotesWriteService {
       await tx.quoteVersion.create({
         data: {
           quoteId: q.id, versionNo: 1, codeSnapshot: q.code, itemName: dto.itemName, printTemplate, templateName: t.name, title: t.title,
-          columns: t.columns as Prisma.InputJsonValue, pricing: pricingJson(t.pricing), vatMode: t.vatMode as VatMode,
+          columns: t.columns as Prisma.InputJsonValue, pricing: pricingJson(t.pricing), fixedLabels: fixedLabelsOf(t.fixedLabels) as Prisma.InputJsonValue, vatMode: t.vatMode as VatMode,
           quoteDate: new Date(p.quoteDate + 'T00:00:00.000Z'), validUntil: new Date(p.validUntil + 'T00:00:00.000Z'),
           clientName: p.client.name, clientContact: p.client.contact, clientCompany: p.client.company, clientPhone: p.client.phone, clientEmail: p.client.email, clientAddress: p.client.address,
           projectName: p.projectName, quoterName: p.quoter.name || '—', quoterTitle: p.quoter.title, quoterPhone: p.quoter.phone, quoterEmail: p.quoter.email,
@@ -380,10 +381,12 @@ export class QuotesWriteService {
       const withCost = seesVersionCost(actor, scopeOf, src.createdById, hasPriceListLines(s.lines));
       const no = src.versionNo + 1;
       const printTemplate = await this.printTemplateOf(tx, q.templateId);
+      // Tên cột cố định (mục 36): bản mới lấy tên ĐANG DÙNG của loại báo giá (Owner 15/12/2026: đổi tên áp dụng cho báo giá / phiên bản mới).
+      const tl = await tx.quoteTemplate.findUnique({ where: { id: q.templateId }, select: { fixedLabels: true } });
       const created = await tx.quoteVersion.create({
         data: {
           quoteId: q.id, versionNo: no, codeSnapshot: q.code, itemName: q.itemName, printTemplate, templateName: s.templateName, title: s.title,
-          columns: s.columns as Prisma.InputJsonValue, pricing: pricingJson(s.pricing), vatMode: s.vatMode, quoteDate: s.quoteDate, validUntil: s.validUntil,
+          columns: s.columns as Prisma.InputJsonValue, pricing: pricingJson(s.pricing), fixedLabels: fixedLabelsOf(tl?.fixedLabels) as Prisma.InputJsonValue, vatMode: s.vatMode, quoteDate: s.quoteDate, validUntil: s.validUntil,
           clientName: s.clientName, clientContact: s.clientContact, clientCompany: s.clientCompany, clientPhone: s.clientPhone, clientEmail: s.clientEmail, clientAddress: s.clientAddress,
           projectName: s.projectName, quoterName: s.quoterName, quoterTitle: s.quoterTitle, quoterPhone: s.quoterPhone, quoterEmail: s.quoterEmail,
           intro: s.intro, terms: s.terms, paymentInfo: s.paymentInfo, note: s.note,

@@ -243,6 +243,11 @@ class TemplateFieldsDto {
   @SkipIfNil() @IsObject({ message: 'starter phải là đối tượng { rows, lines } hoặc null' })
   starter?: Record<string, unknown> | null;
 
+  // Tên cột cố định (mục 36): { tt|description|unit|quantity|unit_price|vat|amount|note: tên }. Thêm: không gửi / null = tên mặc định.
+  // Sửa: không gửi = giữ nguyên, null hoặc {} = về tên mặc định; ô rỗng = tên mặc định cột đó. Khoá lạ / quá 40 ký tự kiểm ở service (quotes.labels.ts).
+  @SkipIfNil() @IsObject({ message: 'fixedLabels phải là đối tượng { cột: tên } hoặc null' })
+  fixedLabels?: Record<string, unknown> | null;
+
   @SkipIfUndefined() @IsBoolean({ message: 'isActive phải là true hoặc false' })
   isActive?: boolean;
 

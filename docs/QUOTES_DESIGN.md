@@ -1047,3 +1047,60 @@ Chỉ giao diện: không migration, không đổi quyền, không thư viện m
 **Tài nguyên.** `backend/assets/` (phông Arimo + giấy phép, logo) nằm trong thư mục backend nên đi theo bản phát hành như mã nguồn. Bản dựng tìm thư mục này theo đường dẫn tương đối, đúng cả khi chạy từ `src` (bài kiểm) lẫn từ `dist`.
 
 **Kiểm thử.** `quote-export.xlsx.spec.ts` (8 ca: cấu trúc gói, công thức tính lại khớp giá trị lưu và tổng CRM, chống chèn công thức, đánh số, nháp, cùng từng byte, không giá vốn, VAT theo báo giá), `quote-export.pdf.spec.ts` (định nghĩa tài liệu + dựng PDF thật trong tiến trình Node con: có phông Arimo, cùng từng byte, 300 dòng dưới 15 giây), `quotes.export.service.spec.ts` (quyền, 404, 429, nhật ký, tên tệp, không giá vốn), `tests/quoteExport.test.mjs` + một ca trong `tests/quotesApiUi.test.mjs` (đường API, nút hiện / ẩn theo quyền, tải đúng phiên bản). Mở bằng Microsoft Excel / LibreOffice thật là ca thủ công, ghi vào biên bản nghiệm thu.
+
+## 36. Tên cột cố định theo loại báo giá (Owner chọn "Cách 1" và duyệt đặc tả 15/12/2026)
+
+Mỗi loại báo giá tự đặt tên cho 8 cột cố định của bảng hàng: `tt`, `description`, `unit`, `quantity`, `unit_price`, `vat`, `amount`, `note`. Ô để trống thì dùng tên mặc định: TT / Nội dung công việc / ĐVT / SL / Đơn giá / VAT % / Thành tiền / Ghi chú. Thứ tự cột, cách tính tiền và quyền giữ nguyên. Không ẩn cột, không tiêu đề hai thứ tiếng.
+
+**Dữ liệu.** Migration `20261215000000_quote_fixed_labels` (chỉ thêm) thêm `fixed_labels JSONB NOT NULL DEFAULT '{}'` vào `quote_template` và `quote_version`.
+- CHECK `ck_qt_fixed_labels` / `ck_qv_fixed_labels`: phải là object; chỉ nhận 8 khoá trên; mỗi giá trị là chuỗi 1–40 ký tự, không mở đầu hay kết thúc bằng khoảng trắng, không xuống dòng.
+- Dữ liệu cũ nhận `{}`, tức là tên mặc định.
+- Rollback: `backend/docs/QUOTE_FIXED_LABELS_ROLLBACK.sql.txt`. Script từ chối chạy khi đã có dòng nào đổi tên cột.
+- Migration DB thật cần Owner duyệt riêng (`OWNER_APPROVED_MIGRATION`).
+
+**API.** `POST/PATCH /quote-templates` nhận `fixedLabels` (object, `null` = về mặc định; bỏ trống ở PATCH = giữ nguyên). Mọi chỗ trả loại báo giá và chi tiết phiên bản đều trả `fixedLabels`.
+- `quotes.labels.ts` chuẩn hoá: gộp khoảng trắng, bỏ ô rỗng và ô trùng tên mặc định. Chỉ lưu tên đã đổi.
+- Mã lỗi 400:
+  - `INVALID_FIXED_LABELS`: không phải object;
+  - `UNKNOWN_FIXED_LABEL`: khoá lạ;
+  - `INVALID_FIXED_LABEL`: giá trị không phải chuỗi;
+  - `FIXED_LABEL_TOO_LONG`: quá 40 ký tự, đếm theo ký tự Unicode.
+  
+  Trường báo lỗi là `fixedLabels.<khoá>`.
+- Nhật ký sửa loại báo giá ghi `fixedLabels: '(đã thay đổi)'`, không ghi tên mới.
+
+**Chụp vào phiên bản.** Phiên bản 1 và mỗi phiên bản mới chụp `fixedLabels` hiện hành của loại báo giá, giống cách chụp cột riêng. Đổi tên ở loại báo giá không làm đổi báo giá đã tạo.
+
+**Hiển thị.** Hàm `headerLabels` ở giao diện và ở máy chủ chỉ đọc `fixedLabels` của phiên bản hoặc loại báo giá. Hàm này được dùng ở:
+- màn hình soạn, cả bảng và thẻ trên điện thoại;
+- trang xem;
+- xem trước ở trang Loại báo giá;
+- bản in;
+- PDF;
+- Excel.
+
+**Bố cục in mới `siscom-v2` / `siscom-pl2`.** Theo mục 4.3, bố cục đã phát hành không được sửa: `siscom-v1` có bài kiểm chốt mã băm, `siscom-pl1` cũng ghi "không sửa". Vì vậy tên cột theo loại báo giá nằm ở hai bố cục mới. Mỗi bố cục mới chép nguyên bản cũ, chỉ khác hàng tiêu đề bảng lấy `layout.labels`.
+- Phiên bản mới ghi `siscom-v2`. Loại báo giá có bảng giá ghi `siscom-pl2`.
+- Phiên bản cũ vẫn in bằng `siscom-v1` / `siscom-pl1` như trước.
+- PDF đánh số dòng tiêu đề kiểu bảng giá cho cả `siscom-pl1` và `siscom-pl2`.
+- Bài kiểm chốt: khi phiên bản không đổi tên cột, `v2` cho ra HTML và CSS y hệt `v1`, và `pl2` y hệt `pl1`.
+
+**Kiểm thử.**
+- `quotes.labels.spec.ts`: chuẩn hoá và mã lỗi.
+- `quote-export.pdf.spec.ts` / `quote-export.xlsx.spec.ts`: tiêu đề cột đã đổi tên; `siscom-pl2` vẫn đánh số dòng tiêu đề.
+- `test/quotes.templates.int-spec.ts`:
+  - tạo và sửa loại báo giá;
+  - mã lỗi 400;
+  - nhật ký;
+  - quyền 403 của Kinh doanh;
+  - phiên bản mới chụp tên hiện hành;
+  - CHECK của DB từ chối khoá lạ, chuỗi rỗng, khoảng trắng hai đầu, xuống dòng, giá trị không phải chuỗi, 41 ký tự, và nhận 40 ký tự.
+- Giao diện:
+  - `quotesSetupModel.test.mjs`: biểu mẫu, thân yêu cầu, giới hạn 40 ký tự, xem trước, và `headerLabels` không lấy nhầm ô `note` (ghi chú nội bộ) của phiên bản;
+  - `quotesListPrintUi.test.mjs`: `v2`/`pl2` so với `v1`/`pl1`, và tên mới trên tờ in.
+
+**CI.** Chuỗi rollback trong CI chạy từ migration mới nhất về trước. Vì vậy `QUOTE_FIXED_LABELS_ROLLBACK` phải đứng trước `QUOTE_LINE_PRICE_FACTOR_ROLLBACK` ở hai chỗ:
+- `.github/workflows/ci.yml` (vai `app` và `migrator`);
+- `backend/scripts/ci/unapply-after-q2.sh`.
+
+Sửa CI cần Owner duyệt riêng.

@@ -140,7 +140,7 @@ describe('Báo giá Q8b — loại báo giá và mặc định của tôi', () =
     await press(m.container, /^Lưu loại báo giá$/);
     const w = f.writes(); assert.equal(w.length, 1);
     assert.equal(w[0].method, 'POST'); assert.equal(w[0].p, '/quotes/templates');
-    assert.deepEqual(w[0].body, { code: 'quat', name: 'Quạt thông gió', title: 'BẢNG BÁO GIÁ QUẠT', intro: '', defaultTerms: '', defaultValidDays: 15, defaultVat: 10, vatMode: 'QUOTE', isActive: true, columns: [] });
+    assert.deepEqual(w[0].body, { code: 'quat', name: 'Quạt thông gió', title: 'BẢNG BÁO GIÁ QUẠT', intro: '', defaultTerms: '', defaultValidDays: 15, defaultVat: 10, vatMode: 'QUOTE', isActive: true, columns: [], fixedLabels: {} });
     await m.unmount();
   });
   it('máy chủ từ chối (mã trùng 409) => hiện thông báo của máy chủ, giữ nguyên nội dung đang gõ', async () => {

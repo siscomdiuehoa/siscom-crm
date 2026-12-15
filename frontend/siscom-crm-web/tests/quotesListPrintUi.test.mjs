@@ -384,4 +384,27 @@ describe('Báo giá Q8a — trang danh sách và bản in', () => {
     const firstCells = [...html.matchAll(/<tr><td[^>]*>([^<]*)<\/td><td[^>]*>([^<]*)<\/td>/g)].map((m) => [m[1], m[2]]).filter(([, d]) => ['Hệ thống mini', 'Dàn nóng', 'RX5', 'Dàn lạnh', 'Treo tường', 'FX20', 'Vật tư phụ'].includes(d));
     assert.deepEqual(firstCells, [['-', 'Hệ thống mini'], ['I.', 'Dàn nóng'], ['', 'RX5'], ['II.', 'Dàn lạnh'], ['1', 'Treo tường'], ['', 'FX20'], ['2', 'Vật tư phụ']]);
   });
+  // Mục 37 (Owner 15/12/2026): bố cục siscom-v2 / siscom-pl2 = bản chép v1 / pl1 (hai tệp đó chốt mã băm, không sửa) + tên cột cố định theo phiên bản.
+  it('siscom-v2 / siscom-pl2: phiên bản KHÔNG đổi tên cột => tờ in và CSS y hệt v1 / pl1; có đổi tên => hàng tiêu đề bảng dùng tên mới, cột khác giữ tên mặc định', async () => {
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { SiscomV1Sheet, SISCOM_V1_CSS } = await vite.ssrLoadModule('/src/features/quotes/print/siscom-v1.jsx');
+    const { SiscomV2Sheet, SISCOM_V2_CSS } = await vite.ssrLoadModule('/src/features/quotes/print/siscom-v2.jsx');
+    const { SiscomPl1Sheet, SISCOM_PL1_CSS } = await vite.ssrLoadModule('/src/features/quotes/print/siscom-pl1.jsx');
+    const { SiscomPl2Sheet, SISCOM_PL2_CSS } = await vite.ssrLoadModule('/src/features/quotes/print/siscom-pl2.jsx');
+    const { printLayout } = await vite.ssrLoadModule('/src/features/quotes/quotesModel.js');
+    const html = (Sheet, v) => renderToStaticMarkup(React.createElement(Sheet, { v, layout: printLayout(v, 'BG-0001') }));
+    const B = version(2, 'DRAFT', { vatMode: 'LINE', columns: [{ key: 'kw', label: 'Công suất', unit: 'kW' }], base8Vnd: '100', base10Vnd: '100', vat8Vnd: '8', vat10Vnd: '10',
+      lines: [line(1, 'SECTION', { description: 'NHÓM' }), line(2, 'ITEM', { description: 'Hàng A', quantity: '2', unitPriceVnd: '1000', vatPercent: 8, extra: { kw: '5.6' } })] });
+    for (const v of [version(1, 'SENT'), B, { ...B, fixedLabels: {} }]) {
+      assert.equal(html(SiscomV2Sheet, v), html(SiscomV1Sheet, v));
+      assert.equal(html(SiscomPl2Sheet, v), html(SiscomPl1Sheet, v));
+    }
+    assert.equal(SISCOM_V2_CSS, SISCOM_V1_CSS); assert.equal(SISCOM_PL2_CSS, SISCOM_PL1_CSS);
+    const L = { ...B, fixedLabels: { tt: 'STT', description: 'Chi tiết', quantity: 'Số lượng', vat: 'Thuế' } };
+    for (const Sheet of [SiscomV2Sheet, SiscomPl2Sheet]) {
+      const heads = [...html(Sheet, L).matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]);
+      assert.deepEqual(heads, ['STT', 'Chi tiết', 'Công suất (kW)', 'ĐVT', 'Số lượng', 'Đơn giá', 'Thuế', 'Thành tiền', 'Ghi chú']);
+    }
+    assert.ok(!html(SiscomV1Sheet, L).includes('Chi tiết'), 'bố cục v1 (phiên bản cũ) không dùng tên mới');
+  });
 });

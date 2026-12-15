@@ -135,7 +135,8 @@ export function buildQuoteXlsx(v: ExportVersion, quoteCode: string, logo: Buffer
   if (v.intro) { sh.text(0, r, v.intro, S.wrap); sh.merge(0, r, last, r); r++; }
   r++;
   const headRow = r;
-  ['TT', 'Nội dung công việc', ...cols.map((x) => x.label + (x.unit ? ' (' + x.unit + ')' : '')), 'ĐVT', 'SL', 'Đơn giá', ...(lineVat ? ['VAT %'] : []), 'Thành tiền', 'Ghi chú']
+  const H = L.labels;
+  [H.tt, H.description, ...cols.map((x) => x.label + (x.unit ? ' (' + x.unit + ')' : '')), H.unit, H.quantity, H.unit_price, ...(lineVat ? [H.vat] : []), H.amount, H.note]
     .forEach((t, i) => sh.text(i, r, t, S.th));
   sh.heights.set(r, 30); r++;
   const first = r;

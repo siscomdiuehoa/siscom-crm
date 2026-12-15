@@ -6,7 +6,7 @@ import { addDays } from './quoteQuickCreate.js';
 import { applyAiFill, undoAiFill } from './quoteAiFill.js';
 import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liveRate, vnDec, editQty } from './quotePricing.js';
 import { colMinCh, insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
-import { emptyLine, fmtVnd, fromVersion, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
+import { emptyLine, fmtVnd, fromVersion, headerLabels, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
 import { applyProfitFactor, accChoices, accChoose, accFromLines, insertModel, isOutdoorItem, lineModel, needsPositions, outdoorSystems, pickTyped, pickVariant, plNumbers, removeLineAt, replaceTyped, sameCode, swapLine, syncAccessories, variantCandidates } from './priceListModel.js';
 import { PriceModelPicker } from './PriceModelPicker.jsx';
 
@@ -86,6 +86,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   }, [aiUndo]);
   const aiMark = (k) => (aiKeys.includes(k) ? { className: 'sg-control--ai', hint: 'Điền từ tệp của khách — kiểm lại' } : {});
   const cols =Array.isArray(v.columns) ? v.columns : [];
+  const H = headerLabels(v);   // tên cột cố định của phiên bản / loại đang chọn (mục 36)
   // Bảng giá (docs/PRICE_LIST_DESIGN.md mục 4): loại báo giá có bảng giá đang dùng => hiện ô "Thêm model". Dòng lấy từ bảng giá có priceKey:
   // đơn giá chỉ để xem (máy chủ tính khi lưu), xoá model cuối cùng của một dòng cha thì dòng cha tự bỏ.
   const [plInfo, setPlInfo] = React.useState(null);
@@ -357,10 +358,10 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     <div style={{ overflowX: 'auto' }} onKeyDown={onSheetKey} onPaste={onSheetPaste}>
       <table className="sg-sheet" style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 + cols.length * 110 }}>
         <thead><tr style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-          <th style={thStyle}>TT</th><th style={{ ...thStyle, minWidth: 220 }}>Nội dung công việc</th>
+          <th style={thStyle}>{H.tt}</th><th style={{ ...thStyle, minWidth: 220 }}>{H.description}</th>
           {cols.map((c) => <th key={c.key} style={thStyle}>{c.label + (c.unit ? ' (' + c.unit + ')' : '')}</th>)}
-          <th style={thStyle}>ĐVT</th><th style={thStyle}>SL</th><th style={thStyle}>Đơn giá</th>{lineMode ? <th style={thStyle}>VAT</th> : null}
-          <th style={{ ...thStyle, textAlign: 'right' }}>Thành tiền</th>{f.costVisible ? <th style={thStyle}>Giá vốn / đv</th> : null}<th style={thStyle}>Ghi chú</th><th style={thStyle} aria-label="Thao tác" />
+          <th style={thStyle}>{H.unit}</th><th style={thStyle}>{H.quantity}</th><th style={thStyle}>{H.unit_price}</th>{lineMode ? <th style={thStyle}>{H.vat}</th> : null}
+          <th style={{ ...thStyle, textAlign: 'right' }}>{H.amount}</th>{f.costVisible ? <th style={thStyle}>Giá vốn / đv</th> : null}<th style={thStyle}>{H.note}</th><th style={thStyle} aria-label="Thao tác" />
         </tr></thead>
         <tbody>
           {f.lines.map((l, i) => (l.kind === 'SECTION' ? (
@@ -398,13 +399,13 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
             <>
               {cols.map((c) => <div key={c.key}><div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{c.label}</div>{inp(i, 'extra.' + c.key, c.label)}</div>)}
               <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8 }}>
-                <div><div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Số lượng</div>{inp(i, 'quantity', 'Số lượng', { inputMode: 'decimal' })}</div>
-                <div><div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>ĐVT</div>{inp(i, 'unit', 'ĐVT')}</div>
-                <div><div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Đơn giá</div>{inp(i, 'unitPriceVnd', 'Đơn giá', { inputMode: 'numeric' })}</div>
+                <div><div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{H.quantity}</div>{inp(i, 'quantity', 'Số lượng', { inputMode: 'decimal' })}</div>
+                <div><div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{H.unit}</div>{inp(i, 'unit', 'ĐVT')}</div>
+                <div><div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{H.unit_price}</div>{inp(i, 'unitPriceVnd', 'Đơn giá', { inputMode: 'numeric' })}</div>
                 {lineMode ? <div><div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>VAT</div>{vatSel(i)}</div> : null}
                 {f.costVisible ? <div><div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Giá vốn / đv</div>{inp(i, 'costPriceVnd', 'Giá vốn', { inputMode: 'numeric' })}</div> : null}
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', font: 'var(--type-sm)' }}><span style={{ color: 'var(--text-3)' }}>Thành tiền</span><b style={{ fontVariantNumeric: 'tabular-nums' }}>{amountOf(i)}</b></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', font: 'var(--type-sm)' }}><span style={{ color: 'var(--text-3)' }}>{H.amount}</span><b style={{ fontVariantNumeric: 'tabular-nums' }}>{amountOf(i)}</b></div>
             </>
           ) : null}
         </div>

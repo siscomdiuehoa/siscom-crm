@@ -236,6 +236,7 @@ export function printLayout(v, quoteCode = '') {
   return {
     columns, landscape: columns.length > 3, vatColumn: v.vatMode === 'LINE' && vatRows.length === 2, vatRows, draft: v.status === 'DRAFT', rows,
     codeLabel: (v.codeSnapshot || quoteCode) + (v.versionNo > 1 ? ' (v' + v.versionNo + ')' : ''),
+    labels: headerLabels(v),   // tên 8 cột cố định của phiên bản (mục 36)
   };
 }
 
@@ -265,13 +266,38 @@ export function quotesSubnav(can) {
   if (can('quote.cost')) tabs.push({ id: 'price-lists', label: 'Bảng giá', path: '/quotes/price-lists' });   // Bảng giá: giá nhập chỉ quote.cost
   return tabs.length > 1 ? tabs : [];
 }
+// ───── Tên cột cố định theo loại báo giá (mục 36, Owner 15/12/2026) ─────
+// Cùng quy tắc với máy chủ backend/src/modules/quotes/quotes.labels.ts. Lưu { khoá: tên } chỉ gồm cột đã đổi; khoá vắng = tên mặc định.
+export const FIXED_LABEL_KEYS = ['tt', 'description', 'unit', 'quantity', 'unit_price', 'vat', 'amount', 'note'];
+export const DEFAULT_FIXED_LABELS = { tt: 'TT', description: 'Nội dung công việc', unit: 'ĐVT', quantity: 'SL', unit_price: 'Đơn giá', vat: 'VAT %', amount: 'Thành tiền', note: 'Ghi chú' };
+export const FIXED_LABEL_MAX = 40;
+const oneLineText = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+// Tên hiển thị của 8 cột cố định cho một loại báo giá / phiên bản (src.fixedLabels) hoặc một đối tượng tên trực tiếp.
+// src = phiên bản / loại báo giá (đọc DUY NHẤT src.fixedLabels — phiên bản có ô `note` là ghi chú nội bộ, không bao giờ là tên cột).
+export function headerLabels(src) {
+  const raw = src && typeof src === 'object' ? src.fixedLabels : null;
+  const out = { ...DEFAULT_FIXED_LABELS };
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) for (const k of FIXED_LABEL_KEYS) { const v = oneLineText(raw[k]); if (v) out[k] = v; }
+  return out;
+}
+
 // Biểu mẫu sửa loại báo giá (t = loại máy chủ trả; null = loại mới). Số ngày giữ dạng chữ trong ô nhập.
+// fixedLabels: một ô chữ cho mỗi cột cố định; ô rỗng = tên mặc định.
+const emptyLabels = () => Object.fromEntries(FIXED_LABEL_KEYS.map((k) => [k, '']));
 export function templateForm(t) {
-  if (!t) return { code: '', name: '', title: '', intro: '', defaultTerms: '', defaultValidDays: '15', defaultVat: 10, vatMode: 'QUOTE', columns: [], isActive: true };
+  if (!t) return { code: '', name: '', title: '', intro: '', defaultTerms: '', defaultValidDays: '15', defaultVat: 10, vatMode: 'QUOTE', columns: [], isActive: true, fixedLabels: emptyLabels() };
+  const fl = t.fixedLabels && typeof t.fixedLabels === 'object' ? t.fixedLabels : {};
   return {
     code: t.code, name: t.name, title: t.title, intro: t.intro || '', defaultTerms: t.defaultTerms || '', defaultValidDays: String(t.defaultValidDays), defaultVat: t.defaultVat, vatMode: t.vatMode,
     columns: (Array.isArray(t.columns) ? t.columns : []).map((c) => ({ key: c.key, label: c.label, unit: c.unit || '' })), isActive: !!t.isActive,
+    fixedLabels: Object.fromEntries(FIXED_LABEL_KEYS.map((k) => [k, typeof fl[k] === 'string' ? fl[k] : ''])),
   };
+}
+// Thân yêu cầu của tên cột cố định: chỉ cột có tên khác rỗng và khác tên mặc định.
+export function fixedLabelsBody(fl) {
+  const out = {};
+  for (const k of FIXED_LABEL_KEYS) { const v = oneLineText(fl && fl[k]); if (v && v !== DEFAULT_FIXED_LABELS[k]) out[k] = v; }
+  return out;
 }
 // key của cột riêng (máy chủ: ^[a-z][a-z0-9_]{0,19}$, không trùng) tự sinh từ tên cột — người dùng không phải gõ. Cột đã có giữ nguyên key.
 export function columnKey(label, taken = []) {
@@ -317,6 +343,7 @@ export function validateTemplateForm(f, isNew = false) {
     seen.add(low);
     if (String(c.unit || '').trim().length > 20) e['columns[' + i + '].unit'] = 'Tối đa 20 ký tự.';
   });
+  for (const k of FIXED_LABEL_KEYS) if ([...oneLineText(f.fixedLabels && f.fixedLabels[k])].length > FIXED_LABEL_MAX) e['fixedLabels.' + k] = 'Tối đa ' + FIXED_LABEL_MAX + ' ký tự.';
   return e;
 }
 // Thân yêu cầu: version = null => POST (có code); có version => PATCH (không có code — mã không đổi được). Không gửi sortOrder (màn hình chưa cho sửa).
@@ -332,14 +359,15 @@ export function toTemplateBody(f, version, reserved = []) {
   });
   const body = {
     name: String(f.name || '').trim(), title: String(f.title || '').trim(), intro: f.intro || '', defaultTerms: f.defaultTerms || '', defaultValidDays: String(f.defaultValidDays).trim() * 1,
-    defaultVat: f.defaultVat, vatMode: f.vatMode, isActive: !!f.isActive, columns,
+    defaultVat: f.defaultVat, vatMode: f.vatMode, isActive: !!f.isActive, columns, fixedLabels: fixedLabelsBody(f.fixedLabels),
   };
   return version === null || version === undefined ? { code: String(f.code || '').trim(), ...body } : { version, ...body };
 }
 // Hàng tiêu đề của bảng hàng để xem trước (mục 4.2): cột riêng nằm giữa "Nội dung công việc" và "ĐVT".
 export function previewHeaders(f) {
   const own = (f.columns || []).map((c) => { const l = String(c.label || '').trim(); const u = String(c.unit || '').trim(); return l ? l + (u ? ' (' + u + ')' : '') : '(chưa đặt tên)'; });
-  return ['TT', 'Nội dung công việc', ...own, 'ĐVT', 'SL', 'Đơn giá', ...(f.vatMode === 'LINE' ? ['VAT %'] : []), 'Thành tiền', 'Ghi chú'];
+  const H = headerLabels(f);
+  return [H.tt, H.description, ...own, H.unit, H.quantity, H.unit_price, ...(f.vatMode === 'LINE' ? [H.vat] : []), H.amount, H.note];
 }
 // Mặc định của tôi [QB15]: chức vụ, điện thoại, email, thông tin tài khoản — luôn là của chính người đang đăng nhập.
 export function myDefaultsForm(d) {
