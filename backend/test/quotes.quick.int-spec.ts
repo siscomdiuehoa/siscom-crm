@@ -75,6 +75,23 @@ describe('D — bốn tổ hợp khách / cơ hội (mục 3.1.1)', () => {
     const v1 = await prisma.quoteVersion.findFirstOrThrow({ where: { quoteId: key }, select: { versionNo: true, status: true, _count: { select: { lines: true } } } });
     expect(v1).toEqual({ versionNo: 1, status: 'DRAFT', _count: { lines: 1 } });
   });
+  // Owner gặp 15/12/2026 trên trang thật: Quản trị CRM (phạm vi ALL) tạo khách mới ở trang Tạo báo giá => 409 OPPORTUNITY_CUSTOMER_NO_OWNER.
+  // Owner chốt: khách mới tạo từ trang Tạo báo giá mà không chọn người phụ trách => người lập báo giá là người phụ trách.
+  it('D1b Quản trị CRM (phạm vi ALL), khách mới không chọn người phụ trách: 201; người lập báo giá thành người phụ trách khách và cơ hội', async () => {
+    const name = 'KH mới D1b ' + TAG;
+    const r = await post('crmAdmin', body({ customer: newCustomer(name) }));
+    expect(r.status).toBe(201);
+    expect(await census(name)).toEqual(ONE);
+    const c = await prisma.customer.findFirstOrThrow({ where: { name }, select: { id: true, ownerId: true } });
+    expect(c.ownerId).toBe(fx.empC);
+    expect(await prisma.opportunity.findFirstOrThrow({ where: { customerId: c.id }, select: { ownerId: true } })).toEqual({ ownerId: fx.empC });
+  });
+  it('D1c Quản trị CRM chọn người phụ trách khác cho khách mới: giữ đúng người được chọn', async () => {
+    const name = 'KH mới D1c ' + TAG;
+    const r = await post('crmAdmin', body({ customer: newCustomer(name, { ownerId: fx.empA }) }));
+    expect(r.status).toBe(201);
+    expect((await prisma.customer.findFirstOrThrow({ where: { name }, select: { ownerId: true } })).ownerId).toBe(fx.empA);
+  });
   it('D2 T2 (khách có sẵn, cơ hội mới): 201; cơ hội mới thuộc đúng khách đã chọn', async () => {
     const key = randomUUID();
     expect((await post('salesA', body({ key, customer: { id: cA.id } }))).status).toBe(201);

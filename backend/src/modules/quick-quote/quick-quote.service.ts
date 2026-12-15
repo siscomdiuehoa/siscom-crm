@@ -135,7 +135,10 @@ export class QuickQuoteService {
     if (errs.length) throw quoteErrors.validation(errs);
     if (!c.new) return { newCustomer: null, contact: null };
     const { contactName, ...cust } = c.new;
-    const newCustomer = stageSync('customer.new', () => this.customers.prepareCreate(actor, cust as CreateCustomerDto));
+    // Owner chốt 15/12/2026: khách mới tạo từ trang Tạo báo giá mà không chọn người phụ trách => người lập báo giá là người phụ trách
+    // (Quản trị CRM có phạm vi ALL trước đây để trống => cơ hội mới bị từ chối 409 OPPORTUNITY_CUSTOMER_NO_OWNER). Có chọn => giữ người được chọn.
+    const owner = typeof cust.ownerId === 'string' && cust.ownerId.trim() ? cust.ownerId : actor.employeeId;
+    const newCustomer = stageSync('customer.new', () => this.customers.prepareCreate(actor, { ...cust, ownerId: owner } as CreateCustomerDto));
     const name = typeof contactName === 'string' ? contactName.trim() : '';
     const contact = name ? stageSync('customer.new.contactName', () => this.contacts.prepareCreate(actor, { fullName: name, phone: newCustomer.phone, isPrimary: true })) : null;
     return { newCustomer, contact };
