@@ -12,7 +12,7 @@ import { quoteCan } from './QuotesTab.jsx';
 import { SHEET_ROWS } from './quoteSheet.js';
 import { validateDraft } from './quotesModel.js';
 import { EMPTY_QUICK, NEW_OPPORTUNITY, QUICK_GUARDED, abandonUnverified, afterQuickSend, buildQuickBody, clientPrefill, draftFromTemplate, eligibleOpportunities,
-  initialQuickState, newClientQuoteId, quickFieldErrors, startQuickSend, takeCustomerPreset, validateQuick } from './quoteQuickCreate.js';
+  defaultTemplateId, initialQuickState, newClientQuoteId, quickFieldErrors, startQuickSend, takeCustomerPreset, validateQuick } from './quoteQuickCreate.js';
 
 // Báo giá — trang "Tạo báo giá" (#/quotes/new; docs/QUOTES_DESIGN.md mục 27 + mục 34): MỘT trang để lập báo giá từ đầu — chọn khách, loại báo giá,
 // hạng mục, rồi nhập ngay thông tin khách, dòng hàng, điều khoản. Báo giá vẫn luôn thuộc một cơ hội: khách đang có cơ hội mở mà người dùng lập báo
@@ -79,8 +79,8 @@ export function QuoteNewPage({ ui }) {
     if (!live) return;
     const items = r.ok ? r.data.items || [] : [];
     setTpl(r.ok ? { status: 'ready', items, error: null } : { status: 'error', items: [], error: r.error });
-    // Mở trang là thấy ngay bảng nhập: chọn sẵn loại đầu tiên (thứ tự của máy chủ); người dùng đổi được.
-    if (items.length) setF((x) => (x.templateId ? x : { ...x, templateId: items[0].id }));
+    // Mở trang là thấy ngay bảng nhập: chọn sẵn "Báo giá chung" (không có thì loại đầu tiên của máy chủ); người dùng đổi được.
+    if (items.length) setF((x) => (x.templateId ? x : { ...x, templateId: defaultTemplateId(items) }));
   }); return () => { live = false; }; }, [quotes]);
   // Đổi khách => đọc cơ hội của khách đó; mặc định gắn vào cơ hội mở mới cập nhật nhất, không có thì tạo mới (khi được phép).
   const custId = cust ? cust.id : '';

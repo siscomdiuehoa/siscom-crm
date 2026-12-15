@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import './quoteQuickCreateUi.test.mjs'; // phần giao diện: chạy kèm trong CI
 import './quoteQuickSave.test.mjs';   // BIZ-02 PR B: lưu một lần bằng POST /quotes/quick (phần thuần + chốt rời trang)
 import './quoteAiFill.test.mjs';     // AI đọc tệp trong trang Tạo báo giá: điền ô trống, chèn dòng, tóm tắt tệp
-import { NEW_OPPORTUNITY, EMPTY_QUICK, validateQuick, eligibleOpportunities } from '../src/features/quotes/quoteQuickCreate.js';
+import { NEW_OPPORTUNITY, EMPTY_QUICK, validateQuick, eligibleOpportunities, defaultTemplateId } from '../src/features/quotes/quoteQuickCreate.js';
 import { SHEET_ROWS, isBlankLine, padLines, stripBlank, starterOf, starterLines, insertAbovePinned, remapLineErrors, parseGrid, pasteGrid, colMinCh, sideStep } from '../src/features/quotes/quoteSheet.js';
 
 const META = { types: [{ id: 't-supply', label: 'Cung cấp thiết bị, vật tư', requiresProject: false }, { id: 't-build', label: 'Thi công', requiresProject: true }] };
@@ -392,5 +392,17 @@ describe('sideStep — mũi tên trái/phải giữa các ô', () => {
     assert.equal(sideStep('ArrowLeft', '', 0, 0), -1);
     assert.equal(sideStep('Tab', 'abc', 3, 3), 0);
     assert.equal(sideStep('ArrowRight', 'abc', null, null), 1);
+  });
+});
+
+describe('Trang Tạo báo giá — loại báo giá mặc định', () => {
+  const T = (id, code) => ({ id, code, name: code, isActive: true });
+  it('mặc định là "Báo giá chung" (mã chung) dù máy chủ trả loại khác đứng trước', () => {
+    assert.equal(defaultTemplateId([T('t1', 'vrv-daikin'), T('t2', 'chung'), T('t3', 'ong-gio-vai')]), 't2');
+  });
+  it('không có loại chung (đã ngừng dùng / chưa có) => loại đầu tiên của máy chủ; danh sách rỗng => rỗng', () => {
+    assert.equal(defaultTemplateId([T('t1', 'vrv-daikin'), T('t3', 'ong-gio-vai')]), 't1');
+    assert.equal(defaultTemplateId([]), '');
+    assert.equal(defaultTemplateId(null), '');
   });
 });

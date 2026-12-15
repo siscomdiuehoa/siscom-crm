@@ -150,3 +150,11 @@ export function clientPrefill(customer, contact) {
   const c = customer || {}; const p = contact || {};
   return { clientName: t(p.fullName), clientCompany: t(c.name), clientPhone: t(p.phone) || t(c.phone), clientEmail: t(p.email) || t(c.email), clientAddress: t(c.address) };
 }
+
+// Loại báo giá chọn sẵn khi mở trang "Tạo báo giá" (Owner 15/12/2026): "Báo giá chung" (mã `chung`); không có (đã ngừng dùng / chưa nạp) thì loại đầu tiên theo thứ tự của máy chủ.
+export const DEFAULT_TEMPLATE_CODE = 'chung';
+export function defaultTemplateId(items) {
+  const list = Array.isArray(items) ? items : [];
+  const general = list.find((x) => x && x.code === DEFAULT_TEMPLATE_CODE);
+  return general ? general.id : list.length ? list[0].id : '';
+}
