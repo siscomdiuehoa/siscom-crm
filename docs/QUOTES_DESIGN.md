@@ -1055,7 +1055,8 @@ Mỗi loại báo giá tự đặt tên cho 8 cột cố định của bảng h�
 **Dữ liệu.** Migration `20261215000000_quote_fixed_labels` (chỉ thêm) thêm `fixed_labels JSONB NOT NULL DEFAULT '{}'` vào `quote_template` và `quote_version`.
 - CHECK `ck_qt_fixed_labels` / `ck_qv_fixed_labels`: phải là object; chỉ nhận 8 khoá trên; mỗi giá trị là chuỗi 1–40 ký tự, không mở đầu hay kết thúc bằng khoảng trắng, không xuống dòng.
 - Dữ liệu cũ nhận `{}`, tức là tên mặc định.
-- Rollback: `backend/docs/QUOTE_FIXED_LABELS_ROLLBACK.sql.txt`. Script từ chối chạy khi đã có dòng nào đổi tên cột.
+- Khoá sau khi gửi: migration thay hàm `fn_quote_version_guard`, chép nguyên bản của `quote_pricing` và chỉ thêm `fixed_labels` vào danh sách cột bị khoá (R-Q2a). Vì vậy phiên bản đã gửi không đổi được tên cột (`QUOTE_VERSION_LOCKED`). Bài `QUOTES_Q2_STRUCTURE_TESTS` Q110/Q111 tự lấy cột, giờ đếm 39 cột khoá.
+- Rollback: `backend/docs/QUOTE_FIXED_LABELS_ROLLBACK.sql.txt`. Script trả hàm khoá về bản `quote_pricing` rồi mới gỡ cột, và từ chối chạy khi đã có dòng nào đổi tên cột.
 - Migration DB thật cần Owner duyệt riêng (`OWNER_APPROVED_MIGRATION`).
 
 **API.** `POST/PATCH /quote-templates` nhận `fixedLabels` (object, `null` = về mặc định; bỏ trống ở PATCH = giữ nguyên). Mọi chỗ trả loại báo giá và chi tiết phiên bản đều trả `fixedLabels`.
