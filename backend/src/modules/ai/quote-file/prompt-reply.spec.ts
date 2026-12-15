@@ -104,8 +104,11 @@ describe('buildPrompts — không bao giờ cắt mất dòng đã tính là g�
   it('mỗi đơn vị trong tin có mặt đầy đủ trong chữ của tin; tin không quá giới hạn', () => {
     const big: PromptContext = { templates: Array.from({ length: 12 }, (_, i) => ({ id: `tpl${i}`, name: 'Loại báo giá dài '.repeat(7).slice(0, 110) })), templateId: null, columns: Array.from({ length: 10 }, (_, i) => ({ key: `c${i}`, label: 'Cột riêng dài '.repeat(4).slice(0, 50) })) };
     expect(parseContext(big)).not.toBeNull();
-    const units = Array.from({ length: 12 }, (_, i) => ({ ...unit(i + 1, `Tên hàng=Ống gió ${i} ` + 'quy cách dài '.repeat(105), [], 'row'), section: `Bảng "${'Trang tính tên rất dài '.repeat(5)}${i}"` }));
+    // Có Sổ tay (11/12/2026) lời dẫn dài thêm ~1.300 ký tự: với nhãn dài tối đa và hàng dài ~1.400 ký tự, mỗi tin còn chỗ cho 1 hàng,
+    // nên 6 hàng dùng đủ 6 tin (trần MAX_MESSAGES). Hàng nhiều hơn thì cắt CẢ hàng kèm cảnh báo (bài "quá nhiều dòng"), không cắt giữa hàng.
+    const units = Array.from({ length: 6 }, (_, i) => ({ ...unit(i + 1, `Tên hàng=Ống gió ${i} ` + 'quy cách dài '.repeat(105), [], 'row'), section: `Bảng "${'Trang tính tên rất dài '.repeat(5)}${i}"` }));
     const r = buildPrompts(units, big);
+    expect(r.truncated).toBe(false);
     const seen = r.messages.flatMap((m) => m.units.map((u) => u.no));
     expect(seen).toEqual(units.map((u) => u.no));
     for (const m of r.messages) {

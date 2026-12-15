@@ -1,5 +1,6 @@
 import { hasRestrictedKeyword, isMoneyText } from '../../file-reader';
 import { classifyText, maskCustomerData } from '../guard/rules';
+import { SO_TAY_DOC_TEP } from '../so-tay/so-tay';
 import { isHeadingRow, priceLike, type SendUnit } from './gate';
 
 // Soạn tin gửi AI cho "AI đọc tệp trong trang Tạo báo giá" (Owner "Theo đề xuất" 10/12/2026). Chỉ nhận các đơn vị ĐÃ qua cổng
@@ -71,6 +72,7 @@ function intro(ctx: PromptContext, part: number, total: number): string {
     '- cot: chỉ dùng các khoá trong danh sách "Cột riêng" bên dưới; không có thì {}.',
     '- Không ghi bất kỳ số tiền nào vào bất kỳ trường nào. Chỗ ghi [đã bỏ], [điện thoại], [email], [mã khách] là phần đã bị che: không đoán lại.',
     '- Chỉ dùng thông tin có trong nội dung; không thêm hàng không có trong tệp.',
+    SO_TAY_DOC_TEP,
     'Loại báo giá (mã: tên): ' + (ctx.templates.length ? ctx.templates.map((t) => `${t.id}: ${t.name}`).join('; ') : '(không có)'),
     'Cột riêng (khoá: tên): ' + (ctx.columns.length ? ctx.columns.map((c) => `${c.key}: ${c.label}`).join('; ') : '(không có)'),
     `Nội dung tệp (phần ${part}/${total}):`,

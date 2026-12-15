@@ -1,5 +1,6 @@
 import type { ApprovedExternal, ApprovedExternalPrompt } from '../execution/egress';
 import type { AgentCode } from '../execution/ports';
+import { SO_TAY_HOI_AI } from '../so-tay/so-tay';
 
 // Danh sách câu hỏi và lời dẫn (system prompt) ĐƯỢC PHÉP gửi tới nhà cung cấp AI bên ngoài (kế hoạch R1-5b-2 bản 3, SEC-02).
 // Cả hai RỖNG trong PR này: không câu nào được gửi ra ngoài. Thêm một câu = một PR riêng, Owner duyệt nguyên văn từng câu,
@@ -27,7 +28,8 @@ export const TRIAL_SYSTEM_PROMPTS: readonly TrialSystemPrompt[] = Object.freeze(
       'Bạn CHƯA được nối với dữ liệu CRM: bạn không biết khách hàng, cơ hội, báo giá hay bảng giá cụ thể nào. ' +
       'Không bịa tên khách, số liệu hay giá; khi được hỏi những điều đó, nói rõ bản thử chưa đọc được dữ liệu CRM và gợi ý xem trong tab tương ứng. ' +
       'Không đoán bất kỳ con số nội bộ nào của công ty. ' +
-      'Việc bạn làm được: soạn email hoặc tin nhắn gửi khách, gợi ý câu hỏi khảo sát nhu cầu, gợi ý các bước chăm sóc khách, giải thích kiến thức chung về sản phẩm để tư vấn.',
+      'Việc bạn làm được: soạn email hoặc tin nhắn gửi khách, gợi ý câu hỏi khảo sát nhu cầu, gợi ý các bước chăm sóc khách, giải thích kiến thức chung về sản phẩm để tư vấn.' +
+      '\n\n' + SO_TAY_HOI_AI,
   }),
   Object.freeze({
     agentCode: 'knowledge' as const,
@@ -39,7 +41,8 @@ export const TRIAL_SYSTEM_PROMPTS: readonly TrialSystemPrompt[] = Object.freeze(
       'Phạm vi: kiến thức chung về điều hòa không khí, thông gió, ống gió (kể cả ống gió vải), cửa gió, lắp đặt và bảo trì. ' +
       'Bạn CHƯA được nối với catalogue, tài liệu nội bộ hay dữ liệu CRM của SISCOM: không bịa thông số sản phẩm cụ thể, giá hay quy định nội bộ. ' +
       'Điều gì không chắc thì nói là không chắc và gợi ý kiểm tra catalogue của hãng hoặc hỏi bộ phận kỹ thuật. ' +
-      'Không đoán bất kỳ con số nội bộ nào của công ty.',
+      'Không đoán bất kỳ con số nội bộ nào của công ty.' +
+      '\n\n' + SO_TAY_HOI_AI,
   }),
 ]);
 
