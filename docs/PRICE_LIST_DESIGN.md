@@ -1,0 +1,127 @@
+# Bảng giá kín và mẫu báo giá theo bảng giá (VRV Daikin) — thiết kế
+
+Trạng thái: bản thử, chưa merge, chưa deploy. Đặc tả nghiệp vụ được Owner duyệt ngày 11/12/2026 ("Duyệt, viết mã").
+Mọi số liệu trong tài liệu, bài kiểm và dữ liệu mẫu là số giả.
+
+## 1. Mục tiêu và phạm vi
+
+- Người lập báo giá gõ mã model; CRM tự chèn các dòng cha (hệ thống → nhóm → loại) phía trên, theo đúng thứ tự trong tệp giá.
+- Đơn giá do máy chủ tính từ giá nhập và hệ số. Trình duyệt không bao giờ nhận hệ số, trừ người có quyền `quote.cost`. Giá nhập:
+  Owner chốt 12/12/2026 cho Kinh doanh và Kế toán thấy để cân đối giá bán (mục 5). Giá nhập và hệ số không bao giờ gửi cho AI (QĐ-11).
+- Bảng giá cập nhật bằng cách tải tệp Excel lên. CRM tạo bản nháp, Quản trị xem chênh lệch rồi bấm **Áp dụng**.
+- Tờ in đánh số giống Excel: `-` cho hệ thống, `I.` `II.` cho nhóm, `1` `2` cho loại; dòng model không có số.
+
+Chưa làm: đọc thẳng Drive, AI khớp model trong tệp khách, bảng đầy đủ để điền số lượng, phụ kiện tự tính theo số dàn lạnh,
+trang tính Skyair và trang tính ẩn, xuất Excel.
+
+## 2. Dữ liệu
+
+### 2.1 Bảng
+
+| Bảng | Ý nghĩa |
+|---|---|
+| `price_list` | Một bảng giá (mã `VRV_DAIKIN`), gắn với đúng một loại báo giá (`template_id`, duy nhất). |
+| `price_list_version` | Mỗi lần tải tệp là một phiên bản: `DRAFT` → `ACTIVE` → `ARCHIVED`. Mỗi bảng giá có tối đa một `DRAFT` và một `ACTIVE` (chỉ mục duy nhất một phần). |
+| `price_node` | Dòng cha của phiên bản: cấp 1..3, nhãn, `node_key`, số hàng trong tệp (`seq`). |
+| `price_item` | Model: `item_key`, model, mô tả, kW, xuất xứ, đơn vị, **giá nhập** (`cost_vnd`), mức VAT (`vat_percent`: 8, 10 hoặc trống). |
+| `price_factor` | Hệ số theo bảng giá: `ALL`, `N:<node_key>` hoặc `I:<item_key>`. Không gắn với phiên bản nên tải tệp mới vẫn giữ hệ số. |
+| `price_factor_log` | Lịch sử đổi hệ số (giá trị cũ / mới, người đổi). Nhật ký chung chỉ ghi "đã đổi", không ghi giá trị. |
+
+Dòng báo giá có thêm hai cột: `price_key` (khoá model hoặc dòng cha, hex 64 ký tự) và `section_level` (1..3, chỉ dòng tiêu đề).
+
+### 2.2 Đọc tệp
+
+- Trang tính đầu tiên không ẩn có hàng tiêu đề chứa "Chi tiết" và một cột giá nhập ("Giá mau vào", "Giá nhập", "Giá gốc"…).
+  Mọi hàng phía trên hàng tiêu đề bị bỏ qua.
+- Cột STT quyết định cấp: `-` là hệ thống (1), số La Mã là nhóm (2), giá trị khác là loại (3).
+- Hàng có giá nhập > 0 là model, thuộc dòng cha gần nhất phía trên. Hàng không STT, không giá thì bỏ qua và báo trong bản nháp.
+- Model lấy từ chữ sau "Model:" nếu có, nếu không thì lấy cả ô. Mô tả nhiều dòng được nối thành một dòng.
+- Cột "VAT%" (nếu có) cho mức VAT của từng model: 0,08 / 0,1 (ô định dạng %), 8 / 10 hoặc chữ "8%" đều được; trống hoặc mức khác thì để trống.
+- Khoá = sha256 của đường nhãn dòng cha (+ model + mô tả với model). Khoá trùng được thêm hậu tố `#n`.
+  Cùng một tệp tải lại cho ra cùng khoá, nhờ đó hệ số riêng và báo giá cũ vẫn khớp.
+- Tệp gốc không được lưu: chỉ giữ trong bộ nhớ khi đọc. Giới hạn 10 MB, chỉ nhận `.xlsx`, dùng bộ đọc tệp F-2 (`QUOTE_FILE_READER_ENABLED`).
+
+### 2.3 Quyền cơ sở dữ liệu
+
+Ma trận quyền nằm trong `backend/docs/B1.3_S1_APP_GRANTS_V5.sql.txt` mục 2g (quy tắc M-3: bảng mới sửa ma trận trong cùng PR với migration),
+kèm danh sách bảng được đọc `B1.3_S1_APP_SELECT_ALLOWLIST.sql.txt` và mục kiểm B1pl trong `B1.3_S1_VERIFY.sql.txt`:
+`price_list` chỉ đọc; `price_list_version` và `price_factor` thêm và sửa; `price_node`, `price_item`, `price_factor_log` chỉ thêm.
+Ứng dụng không có quyền xoá trên bảng `price_*` nào: bỏ hệ số là đặt `factor = NULL`. Owner duyệt riêng trước khi chạy trên CSDL thật.
+Lệnh ghi của một bảng giá xếp hàng bằng `pg_advisory_xact_lock` theo từng bảng giá, không dùng `SELECT … FOR UPDATE`
+(lệnh đó đòi quyền UPDATE trên `price_list`).
+
+### 2.4 Tính giá
+
+`đơn giá = làm tròn lên hàng nghìn (giá nhập × hệ số)`, tính bằng số nguyên lớn: hệ số lưu ×10⁴, không qua số thực.
+Hệ số dùng là hệ số gần model nhất: riêng model → dòng cha gần nhất → hệ số chung. Không có hệ số thì model hiện
+"chưa đặt hệ số" và không thêm vào báo giá được. Đơn giá vượt 999.999.999.999 đ cũng bị từ chối.
+
+### 2.5 Hàng đi kèm (Owner chốt 6 câu ngày 11/12/2026)
+
+- Khi đọc tệp, CRM đọc thêm công thức của cột "Số lượng" (bộ đọc F-2 có tuỳ chọn `formulas`, mặc định tắt; chỉ bảng giá bật).
+  Hàng có công thức cộng số lượng của các model khác là **hàng đi kèm** của các model đó. Ba dạng được đọc:
+  `SUM(ô…)`, `SUMIF(cột mã, "điều kiện" hoặc ô, cột số lượng)` và `IF($A$n=TRUE, …, 0)` (ô chọn).
+  Công thức không đọc được thì hàng đó vẫn là model thường và bản nháp báo "BAD_FORMULA".
+- Chỗ công thức lệch với chữ trong ô thì theo chữ (câu 5) và bản nháp ghi rõ: ô chọn ở hàng khác thì dùng ô chọn của chính hàng;
+  ô ghi đúng mã model thì chỉ các model đó; ô ghi họ model thì bỏ các họ không ghi.
+- Quy tắc lưu ở cột `price_list_version.accessories` (JSON: khoá hàng đi kèm, khoá model nguồn, có ô chọn, mặc định bật, nhóm, chỗ đã chỉnh).
+  Trang "Bảng giá" hiện danh sách này trong bản nháp để Quản trị xem trước khi Áp dụng.
+- Người lập báo giá (`GET /price-lists/accessories?templateId=`) chỉ nhận khoá, mã model, mô tả, giá bán, giá nhập, VAT — không có hệ số.
+- Trong trang báo giá: SL hàng đi kèm = tổng SL các model nguồn đang có, tự cập nhật; SL gõ tay được giữ, xoá trống thì tự tính lại,
+  gõ 0 thì bỏ dòng. Tổng nguồn về 0 thì dòng tự bỏ. Quy tắc có ô chọn theo mặc định của tệp; các lựa chọn cùng nguồn
+  (BRC1E63 / BRC2E61) là một nhóm "chọn một". Xoá dòng đi kèm là tắt nó. Hàng đi kèm nằm cùng chỗ với dòng cha của nó như trong tệp.
+
+## 3. Trang "Bảng giá" (`#/quotes/price-lists`, chỉ `quote.cost`)
+
+- Tải tệp Excel → bản nháp: số model, số dòng cha, hàng bị bỏ qua, chênh lệch so với bản đang dùng (model mới / bị bỏ / đổi giá nhập).
+- **Áp dụng** (có hộp xác nhận): bản nháp thành bản đang dùng, bản cũ được lưu trữ. Báo giá đã lưu giữ nguyên giá.
+- Hệ số: ô hệ số chung, mỗi dòng cha một ô, tìm model để đặt hệ số riêng. Ô nhận cả dấu phẩy thập phân.
+- Bảng model hiện giá nhập, hệ số đang dùng (và nguồn của nó), giá bán.
+
+## 4. Ô "Thêm model" trong trang báo giá
+
+- Hiện khi loại báo giá đang chọn có bảng giá đang dùng.
+- Tìm từ 2 ký tự, tối đa 20 kết quả; mỗi kết quả có model, dòng cha gần nhất, kW, giá bán. API tìm trả giá bán và giá nhập (Owner 12/12/2026), không trả hệ số. Dòng chèn vào có sẵn giá vốn = giá nhập để người lập xem lãi gộp ngay khi soạn.
+- Chọn model: chèn các dòng cha còn thiếu và dòng model, đúng thứ tự theo số hàng trong tệp, đặt trước các dòng gõ tay ở cuối;
+  điền kW / xuất xứ vào cột riêng của loại báo giá (tìm theo tên cột); con trỏ nhảy tới ô số lượng.
+  Model đã có thì không thêm lần nữa. Thứ tự của các dòng đã có lấy qua `POST /price-lists/positions`.
+- Cách nhanh (Owner 11/12/2026): gõ mã model ngay trong ô Nội dung của một dòng gõ tay rồi bấm Enter. Trùng đúng mã (không phân biệt hoa
+  thường, bỏ khoảng trắng) hoặc chỉ có một kết quả thì dòng đó được thay bằng model + dòng cha như trên, giữ SL nếu đã gõ;
+  nhiều kết quả hoặc không có thì báo và giữ nguyên chữ đã gõ (dòng gõ tay). Hàng trống của bảng không được đánh số.
+- Loại báo giá tính VAT theo từng dòng: dòng model nhận mức VAT của model; ô VAT của dòng đó bị khoá.
+- Đơn giá và giá vốn của dòng model chỉ đọc. Xoá model cuối cùng của một dòng cha thì bỏ luôn dòng cha đó.
+  Dòng gõ tay không giữ dòng cha của bảng giá lại (nó được đánh số như một "loại" ngang hàng, mục 6).
+
+### 4.1 Dàn lạnh có ở hai hệ (Owner 12/12/2026)
+
+- Nhiều mã dàn lạnh có ở cả hệ "mini VRV-S" và hệ "VRV", giá khác nhau. Bản của một hệ chỉ dùng khi báo giá có dàn nóng của hệ đó
+  (dàn nóng = model dưới dòng cha cấp 2 có nhãn bắt đầu "Dàn nóng"). Chưa có dàn nóng nào thì dùng bản của hệ đứng sau trong tệp (hệ VRV).
+  Báo giá có dàn nóng của cả hai hệ: gõ mã thì CRM báo để người lập chọn trong ô "Thêm model".
+- Thêm hoặc bỏ dàn nóng thì dàn lạnh đang có tự đổi sang bản đúng hệ (giữ SL, ghi chú). Mở lại báo giá đã lưu thì không tự đổi.
+- Thứ tự dòng luôn theo tệp: trong mỗi hệ, dàn nóng đứng trên dàn lạnh.
+
+## 5. Lưu báo giá và quyền giá vốn
+
+- Khi lưu, dòng có `priceKey` bị bỏ qua đơn giá và giá vốn trình duyệt gửi; máy chủ tra bảng giá đang dùng của loại báo giá rồi điền
+  đơn giá và giá vốn (= giá nhập). Loại báo giá tính VAT theo từng dòng: model có mức VAT trong bảng giá thì máy chủ dùng mức đó
+  (bỏ qua mức gửi lên); VAT cho cả báo giá thì mức của model bị bỏ qua. Lỗi: `PRICE_LIST_MISSING`, `PRICE_ITEM_NOT_FOUND`, `PRICE_NO_FACTOR`, `AMOUNT_OUT_OF_RANGE`.
+- Bản nháp lưu lại sau khi áp dụng bảng giá mới sẽ nhận giá mới; bản đã gửi không đổi.
+- Phiên bản có dòng từ bảng giá: **Owner chốt 12/12/2026 — Kinh doanh và Kế toán thấy giá vốn để cân đối giá bán.** Mọi người đã đọc
+  được phiên bản (`quote.read` + phạm vi cơ hội, xét trước: Quản trị CRM, Kinh doanh phụ trách cơ hội, Kế toán) thấy giá vốn từng dòng
+  và lãi gộp tạm tính của cả phiên bản, kể cả giá vốn dòng gõ tay trong phiên bản đó. Kỹ thuật viên không có `quote.read` nên không thấy.
+  Hệ số vẫn chỉ `quote.cost` (trang Bảng giá). Bản in / PDF gửi khách không có cột giá vốn. Phiên bản không có dòng từ bảng giá: giữ
+  quy tắc QB23 (người tạo phiên bản hoặc `quote.cost`). **Lưu ý:** cấp `quote.read` cho vai trò mới thì vai trò đó cũng thấy giá nhập.
+
+## 6. Số thứ tự và bản in
+
+- Đánh số chỉ bật khi báo giá có dòng tiêu đề của bảng giá; báo giá cũ giữ cách đánh số hiện nay.
+- `-` hệ thống (đếm lại nhóm), `I.` `II.` nhóm (đếm lại loại), `1` `2` loại. Dòng model không số. Dòng gõ tay đếm tiếp số loại.
+- Bố cục in `siscom-pl1` là bản chép của `siscom-v1` (tệp đó đã chốt mã băm, không sửa) và chỉ khác ở ô TT của dòng tiêu đề.
+  Máy chủ chọn `siscom-pl1` khi tạo phiên bản cho loại báo giá có bảng giá.
+
+## 7. Kiểm thử
+
+- Máy chủ: đọc tệp (`price-list.parse.spec`), tính giá (`price-list.price.spec`), tham số đường dẫn qua ValidationPipe
+  (`price-list.controller.spec`), khoá tư vấn (`price-list.lock.spec`), lưu dòng từ bảng giá và quyền giá vốn (`quotes.price-lines.spec`).
+- Giao diện: chèn / xoá / đánh số (`tests/priceListModel.test.mjs`), thanh trang con, bố cục in `siscom-pl1`.
+- Đã chạy thử trên CSDL thử với tệp giá giả và tệp thật (chỉ kiểm số đếm và dòng cha, không in giá).

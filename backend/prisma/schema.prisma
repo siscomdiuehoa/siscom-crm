@@ -248,6 +248,11 @@ model Employee {
   quoteVersionsCreated  QuoteVersion[]    @relation("QuoteVersionCreatedBy")
   quoteVersionsSent     QuoteVersion[]    @relation("QuoteVersionSentBy")
   quoteVersionsDecided  QuoteVersion[]    @relation("QuoteVersionDecidedBy")
+  // Bảng giá (docs/PRICE_LIST_DESIGN.md)
+  priceListVersionsCreated PriceListVersion[] @relation("PriceListVersionCreatedBy")
+  priceListVersionsApplied PriceListVersion[] @relation("PriceListVersionAppliedBy")
+  priceFactorsUpdated      PriceFactor[]      @relation("PriceFactorUpdatedBy")
+  priceFactorLogs          PriceFactorLog[]   @relation("PriceFactorLogChangedBy")
   // AI R1-2 (docs/SISCOM_AI_R1_DB_PLAN.md)
   aiModelsUpdated        AiModel[]        @relation("AiModelUpdatedBy")
   aiAgentsUpdated        AiAgent[]        @relation("AiAgentUpdatedBy")
@@ -687,6 +692,7 @@ model QuoteTemplate {
   updatedBy Employee? @relation("QuoteTemplateUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
   quotes    Quote[]
   userDefaults QuoteUserTemplateDefault[]
+  priceList PriceList?
 
   @@map("quote_template")
 }
@@ -823,6 +829,9 @@ model QuoteLine {
   amountVnd      BigInt?       @map("amount_vnd")
   // Gia von mot don vi [QB23]: che o tang ung dung (docs/QUOTES_DESIGN.md muc 7.3), khong in, khong xuat
   costPriceVnd   BigInt?       @map("cost_price_vnd")
+  // Bảng giá (docs/PRICE_LIST_DESIGN.md): khoá model (ITEM) hoặc khoá dòng cha (SECTION) nguồn; cấp dòng cha 1..3 (chỉ SECTION)
+  priceKey       String?       @map("price_key") @db.VarChar(64)
+  sectionLevel   Int?          @map("section_level") @db.SmallInt
 
   version QuoteVersion @relation(fields: [quoteVersionId], references: [id], onDelete: Restrict)
 
@@ -1324,4 +1333,126 @@ model AiBudget {
   @@index([agentId])
   @@index([employeeId])
   @@map("ai_budget")
+}
+
+// ───────── Bảng giá (docs/PRICE_LIST_DESIGN.md). Giá nhập và hệ số: lớp Restricted (QĐ-11), chỉ người có quote.cost ─────────
+enum PriceListVersionStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+
+  @@map("price_list_version_status")
+}
+
+model PriceList {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code       String   @unique @db.VarChar(30)
+  name       String   @db.VarChar(120)
+  templateId String?  @unique @map("template_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  template   QuoteTemplate?     @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  versions   PriceListVersion[]
+  factors    PriceFactor[]
+  factorLogs PriceFactorLog[]
+
+  @@map("price_list")
+}
+
+model PriceListVersion {
+  id          String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  priceListId String                 @map("price_list_id") @db.Uuid
+  status      PriceListVersionStatus @default(DRAFT)
+  sourceName  String                 @default("") @map("source_name") @db.VarChar(200)
+  nodeCount   Int                    @map("node_count")
+  itemCount   Int                    @map("item_count")
+  skipped     Json                   @default("[]")
+  // Quy tắc hàng đi kèm đọc từ công thức cột Số lượng (price-list.accessory.ts, StoredAccessory[]).
+  accessories Json                   @default("[]")
+  createdById String                 @map("created_by") @db.Uuid
+  createdAt   DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  appliedById String?                @map("applied_by") @db.Uuid
+  appliedAt   DateTime?              @map("applied_at") @db.Timestamptz(3)
+
+  priceList PriceList   @relation(fields: [priceListId], references: [id], onDelete: Restrict)
+  createdBy Employee    @relation("PriceListVersionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  appliedBy Employee?   @relation("PriceListVersionAppliedBy", fields: [appliedById], references: [id], onDelete: Restrict)
+  nodes     PriceNode[]
+  items     PriceItem[]
+
+  @@index([priceListId])
+  @@map("price_list_version")
+}
+
+model PriceNode {
+  id        String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  versionId String  @map("version_id") @db.Uuid
+  parentId  String? @map("parent_id") @db.Uuid
+  seq       Int
+  level     Int     @db.SmallInt
+  label     String  @db.VarChar(500)
+  nodeKey   String  @map("node_key") @db.VarChar(64)
+
+  version  PriceListVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  parent   PriceNode?       @relation("PriceNodeParent", fields: [parentId], references: [id], onDelete: Restrict)
+  children PriceNode[]      @relation("PriceNodeParent")
+  items    PriceItem[]
+
+  @@unique([versionId, nodeKey], map: "uq_price_node_version_key")
+  @@index([parentId])
+  @@map("price_node")
+}
+
+model PriceItem {
+  id          String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  versionId   String @map("version_id") @db.Uuid
+  nodeId      String @map("node_id") @db.Uuid
+  seq         Int
+  itemKey     String @map("item_key") @db.VarChar(64)
+  model       String @db.VarChar(80)
+  description String @db.VarChar(500)
+  capacityKw  String @default("") @map("capacity_kw") @db.VarChar(30)
+  origin      String @default("") @db.VarChar(100)
+  unit        String @default("Bộ") @db.VarChar(30)
+  costVnd     BigInt @map("cost_vnd")
+  vatPercent  Int?   @map("vat_percent") @db.SmallInt
+
+  version PriceListVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  node    PriceNode        @relation(fields: [nodeId], references: [id], onDelete: Restrict)
+
+  @@unique([versionId, itemKey], map: "uq_price_item_version_key")
+  @@index([nodeId])
+  @@map("price_item")
+}
+
+model PriceFactor {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  priceListId String   @map("price_list_id") @db.Uuid
+  targetKey   String   @map("target_key") @db.VarChar(70)
+  // NULL = đã bỏ hệ số (app không có DELETE — B1.3_S1_APP_GRANTS_V5 mục 2g); bỏ rồi đặt lại = UPDATE.
+  factor      Decimal? @db.Decimal(9, 4)
+  updatedById String   @map("updated_by") @db.Uuid
+  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  priceList PriceList @relation(fields: [priceListId], references: [id], onDelete: Restrict)
+  updatedBy Employee  @relation("PriceFactorUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@unique([priceListId, targetKey], map: "uq_price_factor_target")
+  @@map("price_factor")
+}
+
+model PriceFactorLog {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  priceListId String   @map("price_list_id") @db.Uuid
+  targetKey   String   @map("target_key") @db.VarChar(70)
+  oldFactor   Decimal? @map("old_factor") @db.Decimal(9, 4)
+  newFactor   Decimal? @map("new_factor") @db.Decimal(9, 4)
+  changedById String   @map("changed_by") @db.Uuid
+  changedAt   DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  priceList PriceList @relation(fields: [priceListId], references: [id], onDelete: Restrict)
+  changedBy Employee  @relation("PriceFactorLogChangedBy", fields: [changedById], references: [id], onDelete: Restrict)
+
+  @@index([priceListId])
+  @@map("price_factor_log")
 }

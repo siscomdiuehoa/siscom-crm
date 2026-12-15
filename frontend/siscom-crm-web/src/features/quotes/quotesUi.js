@@ -80,6 +80,23 @@ export function createQuotesController(repo, describe, hooks = {}) {
     // Phần 2: body = { readId, selection: { confirmRfq, extraColumns, texts }, context: aiContext(...) }. Xem trước không gọi AI.
     async filePreview(body) { try { return { ok: true, data: await repo.quoteFile('POST', '/quote-file/preview', body) }; } catch (e) { return { ok: false, error: err(e) }; } },
     async fileSuggest(body) { try { return { ok: true, data: await repo.quoteFile('POST', '/quote-file/suggest', body) }; } catch (e) { return { ok: false, error: err(e) }; } },
+    // ───── Bảng giá (docs/PRICE_LIST_DESIGN.md) ─────
+    // Người lập báo giá: tìm model (chỉ GIÁ BÁN) + số hàng của các dòng bảng giá đang có. Quản trị (quote.cost): xem / tải / áp dụng / hệ số.
+    // Không dùng khung `write`: không khoá màn hình soạn, không làm mới danh sách báo giá.
+    async pl(method, path, body, opts) {
+      if (typeof repo.priceLists !== 'function') return { ok: false, error: { kind: 'config', title: 'Chưa bật API bảng giá', message: '' } };
+      try { return { ok: true, data: await repo.priceLists(method, path, body, opts) }; } catch (e) { return { ok: false, error: err(e) }; }
+    },
+    priceTemplates() { return ctl.pl('GET', '/price-lists/templates'); },
+    priceSearch(templateId, q) { return ctl.pl('GET', '/price-lists/search' + qs({ templateId, q })); },
+    priceAccessories(templateId) { return ctl.pl('GET', '/price-lists/accessories' + qs({ templateId })); },
+    pricePositions(templateId, keys) { return ctl.pl('POST', '/price-lists/positions', { templateId, keys }); },
+    priceLists() { return ctl.pl('GET', '/price-lists'); },
+    priceVersion(code, id) { return ctl.pl('GET', '/price-lists/' + enc(code) + '/versions/' + enc(id)); },
+    priceUpload(code, file) { const fd = new FormData(); fd.append('file', file, file.name); return ctl.pl('POST', '/price-lists/' + enc(code) + '/upload', fd, { form: true }); },
+    priceApply(code, id) { return ctl.pl('POST', '/price-lists/' + enc(code) + '/versions/' + enc(id) + '/apply'); },
+    priceFactor(code, targetKey, factor) { return ctl.pl('PUT', '/price-lists/' + enc(code) + '/factors', { targetKey, factor }); },
+    priceFactorLog(code) { return ctl.pl('GET', '/price-lists/' + enc(code) + '/factor-log'); },
     // ───── Ghi ─────
     // BIZ-02 PR B: lưu MỘT lần từ trang "Tạo báo giá" (POST /quotes/quick, mục 34). body dựng sẵn ở quoteQuickCreate.buildQuickBody; lần gửi lại
     // dùng đúng bản chụp. Thành công => { ok, data, replayed }; lỗi => như mọi thao tác ghi. Không thử lại ngầm ở đây (trang quyết định, Q3).

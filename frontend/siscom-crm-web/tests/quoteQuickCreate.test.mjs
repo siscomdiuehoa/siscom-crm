@@ -7,7 +7,7 @@ import './quoteQuickCreateUi.test.mjs'; // phần giao diện: chạy kèm trong
 import './quoteQuickSave.test.mjs';   // BIZ-02 PR B: lưu một lần bằng POST /quotes/quick (phần thuần + chốt rời trang)
 import './quoteAiFill.test.mjs';     // AI đọc tệp trong trang Tạo báo giá: điền ô trống, chèn dòng, tóm tắt tệp
 import { NEW_OPPORTUNITY, EMPTY_QUICK, validateQuick, eligibleOpportunities } from '../src/features/quotes/quoteQuickCreate.js';
-import { SHEET_ROWS, isBlankLine, padLines, stripBlank, starterOf, starterLines, insertAbovePinned, remapLineErrors, parseGrid, pasteGrid } from '../src/features/quotes/quoteSheet.js';
+import { SHEET_ROWS, isBlankLine, padLines, stripBlank, starterOf, starterLines, insertAbovePinned, remapLineErrors, parseGrid, pasteGrid, colMinCh } from '../src/features/quotes/quoteSheet.js';
 
 const META = { types: [{ id: 't-supply', label: 'Cung cấp thiết bị, vật tư', requiresProject: false }, { id: 't-build', label: 'Thi công', requiresProject: true }] };
 const form = (over = {}) => ({ ...EMPTY_QUICK, customerId: 'c1', templateId: 'tpl1', itemName: '  Ống gió vải xưởng A ', target: NEW_OPPORTUNITY, typeId: 't-supply', ...over });
@@ -359,5 +359,14 @@ describe('PR277-R1 FE-01 — dán từ Excel', () => {
     assert.equal(parseGrid('Ống gió'), null); assert.equal(parseGrid('a\r\n'), null);
     assert.deepEqual(parseGrid('abc"def\tg'), [['abc"def', 'g']], 'dấu " giữa ô không bọc => giữ nguyên');
     assert.deepEqual(parseGrid('A\tB\n\n'), [['A', 'B']], 'bỏ dòng trống cuối');
+  });
+});
+
+describe('Bảng dòng hàng — độ rộng cột theo nội dung (Owner 11/12/2026: chữ và số không bị che)', () => {
+  it('cột rộng bằng ô dài nhất (số ký tự), không hẹp hơn min, không rộng quá max', () => {
+    assert.equal(colMinCh(['Thái Lan', 'Trung Quốc/ Thái Lan', ''], 6, 30), 20);
+    assert.equal(colMinCh(['1', '20'], 6, 30), 6);
+    assert.equal(colMinCh(['x'.repeat(80)], 6, 30), 30);
+    assert.equal(colMinCh([null, undefined, 12345], 4, 30), 5);
   });
 });

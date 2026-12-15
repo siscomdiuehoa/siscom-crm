@@ -161,6 +161,7 @@ interface SheetContext {
   date1904: boolean;
   warnings: Warnings;
   budget: { cells: number };
+  formulas: boolean;
 }
 
 interface RawSheet {
@@ -176,8 +177,8 @@ async function readSheet(zip: SafeZip, path: string, sheetName: string, ctx: She
   const { warnings } = ctx;
   let rowN = 0;
   let nextCol = 0;
-  let cell: { ref?: string; row: number; col: number; t: string; s: number; v: string; hasV: boolean; f: boolean; drop: boolean } | null = null;
-  let capture: 'v' | 't' | null = null;
+  let cell: { ref?: string; row: number; col: number; t: string; s: number; v: string; hasV: boolean; f: boolean; fx: string; drop: boolean } | null = null;
+  let capture: 'v' | 't' | 'f' | null = null;
   let phonetic = 0;
   let rootSeen = false;
 
@@ -234,6 +235,7 @@ async function readSheet(zip: SafeZip, path: string, sheetName: string, ctx: She
     }
     if (!out) return;
     if (flags.length) out.flags = flags;
+    if (ctx.formulas && c.fx && c.fx.length <= LIMITS.maxCellTextChars) out.formula = c.fx;
     if (ctx.budget.cells <= 0) {
       warnings.add('CELLS_TRUNCATED', where.split('!')[0]);
       return;
@@ -265,11 +267,14 @@ async function readSheet(zip: SafeZip, path: string, sheetName: string, ctx: She
         nextCol = col + 1;
         const drop = rowN > LIMITS.maxRowsPerSheet || col >= LIMITS.maxColumnsPerSheet || rowN < 1;
         if (col >= LIMITS.maxColumnsPerSheet && rowN <= LIMITS.maxRowsPerSheet) warnings.add('COLUMNS_TRUNCATED', sheetName);
-        cell = { row: rowN, col, t: String(a.t ?? 'n'), s: Number(a.s ?? 0), v: '', hasV: false, f: false, drop };
+        cell = { row: rowN, col, t: String(a.t ?? 'n'), s: Number(a.s ?? 0), v: '', hasV: false, f: false, fx: '', drop };
       } else if (cell && n === 'v') {
         capture = 'v';
         cell.hasV = true;
-      } else if (cell && n === 'f') cell.f = true;
+      } else if (cell && n === 'f') {
+        cell.f = true;
+        if (ctx.formulas) capture = 'f';
+      }
       else if (cell && n === 'rPh') phonetic++;
       else if (cell && n === 't' && cell.t === 'inlineStr') capture = 't';
       else if (n === 'dimension' && a.ref) {
@@ -288,11 +293,13 @@ async function readSheet(zip: SafeZip, path: string, sheetName: string, ctx: She
       } else if (n === 'autoFilter') sheet.filtered = true;
     },
     text: (t) => {
-      if (cell && !cell.drop && capture && phonetic === 0 && cell.v.length <= LIMITS.maxCellTextChars) cell.v += t;
+      if (cell && !cell.drop && capture === 'f') {
+        if (cell.fx.length <= LIMITS.maxCellTextChars) cell.fx += t;
+      } else if (cell && !cell.drop && capture && phonetic === 0 && cell.v.length <= LIMITS.maxCellTextChars) cell.v += t;
     },
     close: (name) => {
       const n = local(name);
-      if (n === 'v' || n === 't') capture = null;
+      if (n === 'v' || n === 't' || n === 'f') capture = null;
       else if (n === 'rPh') phonetic = Math.max(0, phonetic - 1);
       else if (n === 'c') {
         finish();
@@ -350,7 +357,7 @@ function spreadMerges(sheet: RawSheet, sheetName: string, ctx: SheetContext): vo
   }
 }
 
-export async function readXlsx(zip: SafeZip): Promise<ExtractBody> {
+export async function readXlsx(zip: SafeZip, opts: { formulas?: boolean } = {}): Promise<ExtractBody> {
   const warnings = new Warnings();
   if (zip.names.some((n) => n.toLowerCase().endsWith('vbaproject.bin'))) warnings.add('HAS_MACRO');
   if (zip.names.some((n) => n.startsWith('xl/externalLinks/'))) warnings.add('HAS_EXTERNAL_LINKS');
@@ -360,7 +367,7 @@ export async function readXlsx(zip: SafeZip): Promise<ExtractBody> {
   const formats = await readStyles(zip);
   const shared = await readSharedStrings(zip);
   if (date1904) warnings.add('DATE_SYSTEM_1904');
-  const ctx: SheetContext = { shared, formats, date1904, warnings, budget: { cells: LIMITS.maxCellsPerFile } };
+  const ctx: SheetContext = { shared, formats, date1904, warnings, budget: { cells: LIMITS.maxCellsPerFile }, formulas: opts.formulas === true };
 
   const blocks: TableBlock[] = [];
   const listed: NonNullable<Extract['sheets']> = [];

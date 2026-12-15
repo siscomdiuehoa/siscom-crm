@@ -31,7 +31,7 @@ GRANT SET ON PARAMETER app.actor_employee_id, app.priv_request_id TO $owner;
 SQL
 deploy() { ( cd "$backend" && DATABASE_URL="$url" MIGRATE_DATABASE_URL= npx prisma migrate deploy >/dev/null ); }
 q() { psql -X -q -tA -v ON_ERROR_STOP=1 -d "$url" -c "$1"; }
-rollback() { psql -X -q -v ON_ERROR_STOP=1 -d "$url" -f "$docs/QUOTES_Q2_ROLLBACK.sql.txt"; }
+rollback() { bash "$(dirname "${BASH_SOURCE[0]}")/unapply-after-q2.sh" "$url" "$docs" && psql -X -q -v ON_ERROR_STOP=1 -d "$url" -f "$docs/QUOTES_Q2_ROLLBACK.sql.txt"; }   # Bang gia (moi hon) go truoc
 applied="to_regclass('public.quote_line') IS NOT NULL AND (SELECT count(*) = 1 FROM public.quote_template WHERE code = 'chung') AND public.fn_auth_perm_class('quote.read') = 'BIZ' AND public.fn_next_quote_code() = 'BG-0001'"
 deploy
 echo "DB tam dong thoi Q2: $name (da migrate)"
@@ -42,6 +42,8 @@ rollback >/dev/null && [ "$(q "SELECT to_regclass('public.quote') IS NULL AND pu
 # F2: ap lai tu dau
 deploy && [ "$(q "SELECT $applied")" = t ] && echo "PASS F2 migrate deploy ap lai tu dau sau rollback (ma BG-0001, dong 'chung', quote.* = BIZ)" || { echo "FAIL F2 ap lai sau rollback"; exit 1; }
 # P1: ap mot phan (gia lap migration that bai giua chung: chua co quote_line, chua thay fn_auth_perm_class, dong _prisma_migrations chua xong)
+#   Migration that bai giua chung thi cac migration sau no chua the ap => go cac migration moi hon (Bang gia...) truoc khi gia lap.
+bash "$(dirname "${BASH_SOURCE[0]}")/unapply-after-q2.sh" "$url" "$docs"
 psql -X -q -v ON_ERROR_STOP=1 -d "$url" -c "DROP TABLE quote_line; DROP FUNCTION fn_quote_line_guard(); UPDATE _prisma_migrations SET finished_at = NULL WHERE migration_name = '20261125000000_quotes'"
 rollback >/dev/null && echo "PASS P1 rollback khi migration ap MOT PHAN (thieu quote_line, dong _prisma_migrations chua xong) chay sach" || { echo "FAIL P1 rollback khi migration ap mot phan"; exit 1; }
 deploy && [ "$(q "SELECT $applied")" = t ] && echo "PASS P2 migrate deploy ap lai sau rollback mot phan" || { echo "FAIL P2 ap lai sau rollback mot phan"; exit 1; }

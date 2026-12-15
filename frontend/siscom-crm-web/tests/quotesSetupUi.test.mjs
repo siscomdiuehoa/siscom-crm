@@ -244,7 +244,7 @@ describe('Báo giá Q8b — loại báo giá và mặc định của tôi', () =
     const f = server();
     const m = await mount(f, (ui) => React.createElement(S.QuotesSubnav, { ui, current: 'templates' }));
     const tabs = findAll(m.container, (e) => e.attributes.role === 'tab');
-    assert.deepEqual(tabs.map(text), ['Danh sách', 'Loại báo giá', 'Mặc định của tôi']);
+    assert.deepEqual(tabs.map(text), ['Danh sách', 'Loại báo giá', 'Mặc định của tôi', 'Bảng giá']);   // Bảng giá: tài khoản thử có quote.cost
     assert.equal(tabs[1].attributes['aria-selected'], 'true');
     await doAct(() => click(tabs[2])); await doAct(() => click(tabs[0]));
     assert.deepEqual(m.nav, ['/quotes/my-defaults', '/quotes']);

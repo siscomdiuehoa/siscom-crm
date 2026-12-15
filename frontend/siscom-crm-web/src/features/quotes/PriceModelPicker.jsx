@@ -1,0 +1,65 @@
+import React from 'react';
+import { Input } from '../../ds/index.js';
+import { fmtVnd } from './quotesModel.js';
+
+// Bảng giá (docs/PRICE_LIST_DESIGN.md mục 4): ô "Thêm model" của màn hình soạn báo giá. Gõ từ 2 ký tự => tối đa 20 gợi ý từ bảng giá đang dùng
+// (mã, dòng cha gần nhất, kW, GIÁ BÁN — không bao giờ có giá nhập / hệ số). Chọn => onPick(item); màn hình soạn tự chèn dòng cha và đưa con trỏ vào ô SL.
+const MIN = 2;
+const box = { display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px', borderRadius: 10, background: 'var(--surface-sunken)' };
+const list = { listStyle: 'none', margin: 0, padding: 0, maxHeight: 320, overflowY: 'auto', border: '1px solid var(--border-subtle)', borderRadius: 8, background: 'var(--surface-1, var(--surface))' };
+const opt = (active) => ({ display: 'flex', gap: 10, alignItems: 'baseline', width: '100%', textAlign: 'left', padding: '6px 10px', border: 0, cursor: 'pointer', background: active ? 'var(--surface-sunken)' : 'transparent', color: 'inherit', font: 'var(--type-sm)' });
+const parentOf = (it) => { const p = it.path || []; return p.length ? p[p.length - 1].label.replace(/\s+/g, ' ') : ''; };
+
+export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListName }) {
+  const ctl = ui.customerApi.quotes;
+  const [q, setQ] = React.useState('');
+  const [st, setSt] = React.useState({ items: [], loading: false, error: null, term: '' });
+  const [active, setActive] = React.useState(0);
+  const seq = React.useRef(0);
+  React.useEffect(() => {
+    const term = q.trim();
+    if (term.length < MIN) { setSt({ items: [], loading: false, error: null, term: '' }); return undefined; }
+    const my = ++seq.current;
+    setSt((x) => ({ ...x, loading: true }));
+    const t = setTimeout(async () => {
+      const r = await ctl.priceSearch(templateId, term);
+      if (my !== seq.current) return;
+      setActive(0);
+      setSt(r.ok ? { items: r.data.items || [], loading: false, error: null, term } : { items: [], loading: false, error: r.error, term });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q, templateId]);
+  const pick = (it) => { if (!it || disabled) return; onPick(it); setQ(''); };
+  const onKey = (e) => {
+    if (!st.items.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, st.items.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
+    else if (e.key === 'Enter') { e.preventDefault(); pick(st.items[active]); }
+    else if (e.key === 'Escape') setQ('');
+  };
+  const term = q.trim();
+  return (
+    <div style={box} aria-label="Thêm model từ bảng giá">
+      <div style={{ maxWidth: 420 }} onKeyDown={onKey}>
+        <Input label={'Thêm model' + (priceListName ? ' — ' + priceListName : '')} size="sm" autoComplete="off" maxLength={100} placeholder="Gõ mã model, ví dụ RXMQ5" value={q} onChange={(e) => setQ(e.target.value)} disabled={disabled} />
+      </div>
+      {term.length >= MIN ? (
+        st.error ? <div role="alert" style={{ font: 'var(--type-caption)', color: 'var(--error-text)' }}>{st.error.title + (st.error.message ? ' — ' + st.error.message : '')}</div>
+          : st.loading && !st.items.length ? <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Đang tìm…</div>
+          : !st.items.length ? <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Không thấy model nào khớp.</div>
+          : <ul role="listbox" aria-label="Gợi ý model" style={list}>
+            {st.items.map((it, i) => (
+              <li key={it.key} role="option" aria-selected={i === active}>
+                <button type="button" style={opt(i === active)} onMouseEnter={() => setActive(i)} onClick={() => pick(it)} disabled={disabled}>
+                  <b style={{ minWidth: 120 }}>{it.model}</b>
+                  <span style={{ flex: 1, minWidth: 0, color: 'var(--text-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{parentOf(it)}</span>
+                  <span style={{ whiteSpace: 'nowrap', color: 'var(--text-3)' }}>{it.capacityKw ? it.capacityKw + ' kW' : ''}</span>
+                  <span style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', minWidth: 110, textAlign: 'right', color: it.unitPriceVnd ? 'inherit' : 'var(--warning-text, var(--text-3))' }}>{it.unitPriceVnd ? fmtVnd(it.unitPriceVnd) : 'chưa đặt hệ số'}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+      ) : <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Chọn model, hoặc gõ mã model ngay trong ô Nội dung của bảng rồi bấm Enter => CRM tự thêm dòng cha, kW, xuất xứ, đơn giá, VAT và đưa con trỏ vào ô số lượng. Đơn giá và VAT theo bảng giá, máy chủ tính lại khi lưu.</div>}
+    </div>
+  );
+}

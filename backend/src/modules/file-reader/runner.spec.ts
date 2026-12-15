@@ -336,3 +336,12 @@ describe('tiến trình đọc tệp', () => {
     }, LONG);
   });
 });
+
+describe('tuỳ chọn lấy công thức (bảng giá — quy tắc hàng đi kèm)', () => {
+  const withFormula = makeXlsx({ sheets: [{ name: 'S', rows: [row(1, ['<c r="A1"><f>SUM($B$1:$B$2)</f><v>3</v></c>', num('B1', 1)])] }] });
+  const a1 = (o: ReadOutcome): unknown => (o.ok ? (o.extract.blocks[0] as TableBlock).rows[0].cells.find((c) => c.ref === 'A1') : null);
+  it('mặc định không trả nội dung công thức; bật formulas thì trả, qua được bước kiểm kết quả', async () => {
+    expect(a1(await real().read(withFormula))).not.toHaveProperty('formula');
+    expect(a1(await real({ formulas: true }).read(withFormula))).toMatchObject({ raw: 3, formula: 'SUM($B$1:$B$2)' });
+  }, LONG);
+});

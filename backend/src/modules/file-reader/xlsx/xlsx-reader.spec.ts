@@ -114,6 +114,32 @@ describe('bộ đọc Excel', () => {
       expect(cellAt(t, 'F1')).toMatchObject({ rawType: 'string', text: 'ab' });
       expect(codes(x)).toEqual(expect.arrayContaining(['FORMULA_WITHOUT_VALUE', 'CELL_ERROR']));
     });
+
+    it('nội dung công thức: chỉ trả khi bật tuỳ chọn formulas (bảng giá — quy tắc hàng đi kèm); công thức dùng chung / quá dài thì bỏ', async () => {
+      const long = 'SUM(' + Array.from({ length: 600 }, (_, i) => 'B' + (i + 1)).join(',') + ')';
+      const buf = makeXlsx({
+        sheets: [
+          one([
+            row(1, [
+              '<c r="A1"><f>IF($C$1=TRUE,SUM($B$1:$B$2),0)</f><v>3</v></c>',
+              '<c r="B1"><f t="shared" ref="B1:B2" si="0">C1*2</f><v>2</v></c>',
+              '<c r="C1" t="str"><f>"a"&amp;"b"</f><v>ab</v></c>',
+              '<c r="D1"><f>' + long + '</f><v>0</v></c>',
+            ]),
+            row(2, ['<c r="B2"><f t="shared" si="0"/><v>4</v></c>']),
+          ]),
+        ],
+      });
+      const off = tables(await read(buf))[0];
+      expect(off.rows.flatMap((r) => r.cells).some((c) => 'formula' in c)).toBe(false);
+      const on = tables(await readFileBuffer(buf, { formulas: true }))[0];
+      expect(cellAt(on, 'A1')).toMatchObject({ raw: 3, formula: 'IF($C$1=TRUE,SUM($B$1:$B$2),0)', flags: ['FORMULA'] });
+      expect(cellAt(on, 'B1')?.formula).toBe('C1*2');
+      expect(cellAt(on, 'C1')?.formula).toBe('"a"&"b"');
+      expect(cellAt(on, 'B2')?.formula).toBeUndefined();
+      expect(cellAt(on, 'D1')?.formula).toBeUndefined();
+      expect(cellAt(on, 'D1')?.flags).toEqual(['FORMULA']);
+    });
   });
 
   describe('trang tính, vị trí gốc, ô gộp', () => {

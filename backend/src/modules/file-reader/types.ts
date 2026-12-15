@@ -99,6 +99,9 @@ export interface Cell {
   // Ô thuộc vùng gộp: địa chỉ ô góc trên trái chứa giá trị thật.
   mergedFrom?: string;
   flags?: CellFlag[];
+  // Nội dung công thức (không có dấu =) — CHỈ khi gọi bộ đọc với tuỳ chọn formulas (bảng giá đọc quy tắc hàng đi kèm từ cột Số lượng).
+  // Công thức dùng chung chỉ có ở ô gốc; dài quá trần chữ của ô thì bỏ (không cắt — công thức cắt dở sẽ sai).
+  formula?: string;
 }
 
 export interface Row {

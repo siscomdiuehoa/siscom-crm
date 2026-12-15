@@ -4,6 +4,7 @@ import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { QuoteEditor } from './QuoteEditor.jsx';
 import { fmtQty, fmtVnd, STATE_META } from './quotesModel.js';
+import { plNumbers } from './priceListModel.js';
 import { pricingInfo, pricingOf, vnDec } from './quotePricing.js';
 
 // Báo giá Q7: trang một báo giá (#/quotes/:id). Bản nháp mới nhất + có quyền sửa => màn hình soạn; còn lại => xem nội dung phiên bản (chỉ đọc) và
@@ -31,7 +32,8 @@ function PricingRead({ v, mobile }) {
 function VersionRead({ v, mobile }) {
   const cols = Array.isArray(v.columns) ? v.columns : [];
   const lineMode = v.vatMode === 'LINE';
-  const n = (i) => v.lines.slice(0, i + 1).filter((x) => x.kind === 'ITEM').length;
+  const pl = plNumbers(v.lines);   // Bảng giá: đánh số kiểu Excel; loại khác giữ cách cũ
+  const n = (i) => (pl ? pl[i] : v.lines.slice(0, i + 1).filter((x) => x.kind === 'ITEM').length);
   const row = (label, val, strong) => <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, fontWeight: strong ? 700 : 400 }}><span>{label}</span><span style={{ fontVariantNumeric: 'tabular-nums' }}>{fmtVnd(val)}</span></div>;
   const c = v.client || {}; const q = v.quoter || {};
   const kv = (k, val) => (val ? <div style={{ font: 'var(--type-sm)' }}><span style={{ color: 'var(--text-3)' }}>{k + ': '}</span>{val}</div> : null);
@@ -53,7 +55,7 @@ function VersionRead({ v, mobile }) {
               </tr></thead>
               <tbody>
                 {v.lines.map((l, i) => (l.kind === 'SECTION'
-                  ? <tr key={l.lineNo} style={{ borderBottom: '1px solid var(--border-subtle)', background: 'var(--surface-sunken)' }}><td style={td} /><td style={{ ...td, fontWeight: 600 }} colSpan={5 + cols.length + (lineMode ? 1 : 0) + (v.costVisible ? 1 : 0)}>{l.description}</td></tr>
+                  ? <tr key={l.lineNo} style={{ borderBottom: '1px solid var(--border-subtle)', background: 'var(--surface-sunken)' }}><td style={{ ...td, fontWeight: 600 }}>{pl ? pl[i] : ''}</td><td style={{ ...td, fontWeight: 600 }} colSpan={5 + cols.length + (lineMode ? 1 : 0) + (v.costVisible ? 1 : 0)}>{l.description}</td></tr>
                   : <tr key={l.lineNo} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
                     <td style={td}>{n(i)}</td><td style={{ ...td, overflowWrap: 'anywhere' }}>{l.description}</td>
                     {cols.map((x) => <td key={x.key} style={td}>{(l.extra || {})[x.key] || ''}</td>)}
@@ -127,7 +129,7 @@ export function QuoteView({ ui, id }) {
         <div><Button size="sm" variant="secondary" icon="printer" onClick={() => ui.navigate('/quotes/' + q.id + '/print/' + shown.versionNo)}>Xem bản in</Button></div>
         {latest.status === 'DRAFT' && !(q.can && q.can.update) ? <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Bạn chỉ xem được bản nháp này.</div> : null}
       </section>
-      {editing ? <QuoteEditor ui={ui} q={q} v={latest} onSaved={(data) => setSt({ status: 'ready', q: data, error: null })} /> : <VersionRead v={shown} mobile={ui.mobile} />}
+      {editing ? <QuoteEditor ui={ui} q={q} v={latest} priceTemplateId={q.template ? q.template.id : null} onSaved={(data) => setSt({ status: 'ready', q: data, error: null })} /> : <VersionRead v={shown} mobile={ui.mobile} />}
     </div>
   );
 }

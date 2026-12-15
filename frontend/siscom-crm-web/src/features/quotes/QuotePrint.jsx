@@ -4,11 +4,13 @@ import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
 import { STATE_META, printLayout } from './quotesModel.js';
 import { QuoteNoAccess } from './QuotesPage.jsx';
 import { SISCOM_V1_CSS, SiscomV1Sheet } from './print/siscom-v1.jsx';
+import { SISCOM_PL1_CSS, SiscomPl1Sheet } from './print/siscom-pl1.jsx';
 
 // Báo giá Q8a: xem bản in (#/quotes/:id/print/:no) — mục 4.2, 4.4. Trang xem trước trong CRM; bấm "In / Lưu PDF" để in bằng trình duyệt
 // (nút tải PDF / Excel do máy chủ dựng là Q9 / Q10). Mọi thứ trên tờ in đọc từ CHÍNH phiên bản (mục 4.3); giá vốn không bao giờ có ở đây.
 // Mỗi mã bố cục đã dùng được giữ nguyên: phiên bản ghi mã nào thì in bằng bố cục đó; mã chưa biết => dùng bố cục hiện hành.
-const LAYOUTS = { 'siscom-v1': { Sheet: SiscomV1Sheet, css: SISCOM_V1_CSS } };
+// siscom-pl1: báo giá của loại có bảng giá (máy chủ chọn khi tạo phiên bản) — in số thứ tự kiểu Excel cho dòng tiêu đề.
+const LAYOUTS = { 'siscom-v1': { Sheet: SiscomV1Sheet, css: SISCOM_V1_CSS }, 'siscom-pl1': { Sheet: SiscomPl1Sheet, css: SISCOM_PL1_CSS } };
 const CURRENT_LAYOUT = 'siscom-v1';
 
 // Khi in: chỉ còn tờ in. Mọi phần tử KHÔNG chứa tờ in bị ẩn; các khung bọc ngoài bỏ cuộn / chiều cao cố định / hiệu ứng kính để nội dung dài tự sang trang.

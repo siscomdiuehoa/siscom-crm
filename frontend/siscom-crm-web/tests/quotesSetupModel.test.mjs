@@ -23,6 +23,9 @@ describe('Báo giá Q8b — model loại báo giá và mặc định của tôi'
     assert.deepEqual(quotesSubnav(can('quote.template', 'quote.create')).map((x) => [x.id, x.path]), [['list', '/quotes'], ['templates', '/quotes/templates'], ['my-defaults', '/quotes/my-defaults']]);
     assert.deepEqual(quotesSubnav(can('quote.create')).map((x) => x.id), ['list', 'my-defaults']);
     assert.deepEqual(quotesSubnav(can()), []);
+    // Bảng giá: chỉ người có quote.cost (giá nhập là Restricted) thấy trang con "Bảng giá".
+    assert.deepEqual(quotesSubnav(can('quote.template', 'quote.create', 'quote.cost')).map((x) => x.id), ['list', 'templates', 'my-defaults', 'price-lists']);
+    assert.deepEqual(quotesSubnav(can('quote.create')).map((x) => x.id).includes('price-lists'), false);
     for (const x of quotesSubnav(can('quote.template', 'quote.create'))) assert.ok(x.label);
   });
   it('biểu mẫu loại: từ loại có sẵn chép đúng giá trị (số ngày thành chữ); loại mới có mặc định 15 ngày, VAT 10 %, một mức cho cả báo giá, đang dùng', () => {

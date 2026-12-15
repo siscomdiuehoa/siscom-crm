@@ -76,12 +76,12 @@ describe('Báo giá — giá vốn [QB23]', () => {
   const line: LineRow = { lineNo: 1, kind: 'ITEM', description: 'Ống gió', unit: 'm', note: null, extra: { dk: '400' }, quantity: { toString: () => '2.5' }, unitPriceVnd: 333333n, vatPercent: 10, amountVnd: 833333n, costPriceVnd: 250000n };
   it('dạng KHÔNG có giá vốn: không có khoá costPriceVnd (không phải null); tiền và số lượng là chuỗi', () => {
     const o = toLine(line);
-    expect(Object.keys(o).sort()).toEqual(['amountVnd', 'description', 'extra', 'kind', 'lineNo', 'note', 'quantity', 'unit', 'unitPriceVnd', 'vatPercent']);
+    expect(Object.keys(o).sort()).toEqual(['amountVnd', 'description', 'extra', 'kind', 'lineNo', 'note', 'priceKey', 'quantity', 'sectionLevel', 'unit', 'unitPriceVnd', 'vatPercent']);
     expect(JSON.stringify(o)).not.toMatch(/cost|250000/i);
     expect([o.quantity, o.unitPriceVnd, o.amountVnd]).toEqual(['2.5', '333333', '833333']);
   });
   it('dạng CÓ giá vốn: đúng thêm MỘT khoá costPriceVnd; chưa nhập => null', () => {
-    expect(Object.keys(toLineWithCost(line)).sort()).toEqual(['amountVnd', 'costPriceVnd', 'description', 'extra', 'kind', 'lineNo', 'note', 'quantity', 'unit', 'unitPriceVnd', 'vatPercent']);
+    expect(Object.keys(toLineWithCost(line)).sort()).toEqual(['amountVnd', 'costPriceVnd', 'description', 'extra', 'kind', 'lineNo', 'note', 'priceKey', 'quantity', 'sectionLevel', 'unit', 'unitPriceVnd', 'vatPercent']);
     expect(toLineWithCost(line).costPriceVnd).toBe('250000');
     expect(toLineWithCost({ ...line, costPriceVnd: null }).costPriceVnd).toBeNull();
   });

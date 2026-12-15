@@ -11,6 +11,8 @@ import { CHILD_EXIT, LIMITS } from '../limits';
 
 const rssCapBytes = Number(process.argv[2]) * 1024 * 1024;
 if (!Number.isFinite(rssCapBytes) || rssCapBytes <= 0) process.exit(CHILD_EXIT.badUsage);
+// Tham số thứ hai: '1' = trả kèm nội dung công thức (bảng giá); thiếu / khác => tắt.
+const formulas = process.argv[3] === '1';
 
 const watchdog = setInterval(() => {
   const rss = process.memoryUsage.rss();
@@ -44,7 +46,7 @@ process.stdin.on('end', () => {
   const bytes = new Uint8Array(Buffer.concat(chunks));
   chunks.length = 0;
   const worker = new Worker(join(__dirname, 'worker.js'), {
-    workerData: { bytes },
+    workerData: { bytes, formulas },
     env: {},
     // Không cho thư viện in gì ra đầu ra của tiến trình con: lời cảnh báo của thư viện có thể chứa nội dung tệp,
     // và chữ lạ trên stdout sẽ làm hỏng dòng JSON kết quả.

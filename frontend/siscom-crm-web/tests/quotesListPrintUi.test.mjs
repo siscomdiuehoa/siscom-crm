@@ -370,4 +370,18 @@ describe('Báo giá Q8a — trang danh sách và bản in', () => {
     assert.deepEqual({ portrait: sha(htmlA), landscape: sha(htmlB), css: sha(SISCOM_V1_CSS + printCss(false) + printCss(true)) },
       { portrait: '0700da74008925cd826d5f8eec1624fc6932bd760d8f7729085ea91aeba37d32', landscape: 'ae38ded180812f281cc6147d8626c89e6c0db99a0c26b0586f0f6c3645926249', css: '35d5b87c7c8dfe5b214c8bd3936913e7b5ba5bc9d45cb798acf2e5a8e3b09d1d' });
   });
+  it('Bảng giá — bố cục siscom-pl1: dòng tiêu đề in "-" / I. / 1, model không số, dòng gõ tay đếm tiếp; tờ in chọn theo printTemplate của phiên bản', async () => {
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { SiscomPl1Sheet } = await vite.ssrLoadModule('/src/features/quotes/print/siscom-pl1.jsx');
+    const { printLayout } = await vite.ssrLoadModule('/src/features/quotes/quotesModel.js');
+    const K = (c) => c.repeat(64);
+    const v = version(1, 'SENT', { printTemplate: 'siscom-pl1', lines: [
+      line(1, 'SECTION', { description: 'Hệ thống mini', priceKey: K('1'), sectionLevel: 1 }), line(2, 'SECTION', { description: 'Dàn nóng', priceKey: K('2'), sectionLevel: 2 }),
+      line(3, 'ITEM', { description: 'RX5', priceKey: K('a') }), line(4, 'SECTION', { description: 'Dàn lạnh', priceKey: K('3'), sectionLevel: 2 }),
+      line(5, 'SECTION', { description: 'Treo tường', priceKey: K('4'), sectionLevel: 3 }), line(6, 'ITEM', { description: 'FX20', priceKey: K('c') }), line(7, 'ITEM', { description: 'Vật tư phụ' }),
+    ] });
+    const html = renderToStaticMarkup(React.createElement(SiscomPl1Sheet, { v, layout: printLayout(v, 'BG-0001') }));
+    const firstCells = [...html.matchAll(/<tr><td[^>]*>([^<]*)<\/td><td[^>]*>([^<]*)<\/td>/g)].map((m) => [m[1], m[2]]).filter(([, d]) => ['Hệ thống mini', 'Dàn nóng', 'RX5', 'Dàn lạnh', 'Treo tường', 'FX20', 'Vật tư phụ'].includes(d));
+    assert.deepEqual(firstCells, [['-', 'Hệ thống mini'], ['I.', 'Dàn nóng'], ['', 'RX5'], ['II.', 'Dàn lạnh'], ['1', 'Treo tường'], ['', 'FX20'], ['2', 'Vật tư phụ']]);
+  });
 });

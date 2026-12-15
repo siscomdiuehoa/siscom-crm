@@ -102,3 +102,11 @@ export function pasteGrid(lines, row, keys, grid) {
   });
   return out;
 }
+
+// Độ rộng tối thiểu của một cột bảng dòng hàng (đơn vị ký tự) = ô dài nhất của cột, kẹp trong [min, max] — để chữ / số trong ô không bị che
+// (Owner 11/12/2026). Bảng rộng hơn khung thì cuộn ngang.
+export function colMinCh(values, min, max) {
+  let n = 0;
+  for (const v of values || []) { const t = v == null ? '' : String(v); if (t.length > n) n = t.length; }
+  return Math.min(max, Math.max(min, n));
+}
