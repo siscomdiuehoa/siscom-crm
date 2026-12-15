@@ -5,7 +5,7 @@ import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { addDays } from './quoteQuickCreate.js';
 import { applyAiFill, undoAiFill } from './quoteAiFill.js';
 import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liveRate, vnDec, editQty } from './quotePricing.js';
-import { colMinCh, insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
+import { colMinCh, sideStep, insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, headerLabels, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
 import { applyProfitFactor, accChoices, accChoose, accFromLines, insertModel, isOutdoorItem, lineModel, needsPositions, outdoorSystems, pickTyped, pickVariant, plNumbers, removeLineAt, replaceTyped, sameCode, swapLine, syncAccessories, variantCandidates } from './priceListModel.js';
 import { PriceModelPicker } from './PriceModelPicker.jsx';
@@ -317,7 +317,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   const amountOf = (i) => (f.lines[i].kind === 'ITEM' ? (t.amounts[i] === null ? (sheet && isBlankLine(f.lines[i]) ? '' : '—') : fmtVnd(t.amounts[i])) : '');
   const nItemCols = 6 + cols.length + (lineMode ? 1 : 0) + (f.costVisible ? 1 : 0);
 
-  // Bảng kiểu bảng tính: Enter / mũi tên xuống-lên chuyển sang ô cùng cột ở hàng dưới / trên; dán nhiều ô chép từ Excel thì điền sang phải và xuống dưới.
+  // Bảng kiểu bảng tính: Enter / mũi tên xuống-lên chuyển sang ô cùng cột ở hàng dưới / trên, mũi tên trái-phải sang ô kề bên; dán nhiều ô chép từ Excel thì điền sang phải và xuống dưới.
   const sheetKeys = ['description'].concat(cols.map((c) => 'extra.' + c.key), ['unit', 'quantity', 'unitPriceVnd'], lineMode ? [null] : [], [null], f.costVisible ? ['costPriceVnd'] : [], ['note']);
   const cellOf = (e) => { const el = e.target; return el && el.tagName === 'INPUT' && el.dataset && el.dataset.r != null ? el : null; };
   const onSheetKey = (e) => {
@@ -325,6 +325,13 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     if (e.key === 'Enter' && plInfo && el.dataset.k === 'description' && !busy) {
       const ln = f.lines[rowIndex(el.dataset.r)];
       if (ln && ln.kind === 'ITEM' && !ln.priceKey && String(ln.description || '').trim().length >= 2) { e.preventDefault(); typedModel(rowIndex(el.dataset.r)); return; }
+    }
+    if (e.key.startsWith('Arrow') && (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey)) return;   // Shift + mũi tên = bôi chọn chữ, giữ như thường
+    const s = sideStep(e.key, el.value, el.selectionStart, el.selectionEnd);
+    if (s) {   // mũi tên trái / phải (Owner 15/12/2026): sang ô kề bên cùng hàng, theo thứ tự trên màn hình
+      const row = Array.from(e.currentTarget.querySelectorAll('input[data-r="' + el.dataset.r + '"]')); const nx = row[row.indexOf(el) + s];
+      if (nx) { e.preventDefault(); nx.focus(); if (typeof nx.select === 'function') nx.select(); }
+      return;
     }
     const d = e.key === 'ArrowDown' || e.key === 'Enter' ? 1 : e.key === 'ArrowUp' ? -1 : 0; if (!d) return;
     const r = rowIndex(el.dataset.r) + d;
@@ -453,7 +460,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
         {accBar()}
         {cols.length ? <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{'Cột riêng của loại báo giá này: ' + cols.map((c) => c.label + (c.unit ? ' (' + c.unit + ')' : '')).join(', ') + '.'}</div> : null}
         {errs.lines ? errText(errs.lines) : null}
-        {minRows && !ui.mobile ? <div role="note" style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Gõ như trên Excel: Tab sang ô bên phải, Enter hoặc mũi tên lên / xuống để đổi hàng; chép nhiều ô từ Excel rồi dán vào là điền cả vùng. Hàng để trống không được lưu.</div> : null}
+        {minRows && !ui.mobile ? <div role="note" style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Gõ như trên Excel: Tab hoặc mũi tên trái / phải sang ô bên cạnh, Enter hoặc mũi tên lên / xuống để đổi hàng; chép nhiều ô từ Excel rồi dán vào là điền cả vùng. Hàng để trống không được lưu.</div> : null}
         {f.lines.length ? (ui.mobile ? cards : table) : <div style={{ font: 'var(--type-sm)', color: 'var(--text-3)' }}>Chưa có dòng nào.</div>}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Button size="sm" variant="secondary" icon="plus" disabled={busy || f.lines.length >= MAX_LINES} onClick={() => add('ITEM')}>Thêm dòng hàng</Button>
