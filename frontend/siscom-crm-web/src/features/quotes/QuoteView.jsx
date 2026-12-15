@@ -5,7 +5,7 @@ import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { QuoteEditor } from './QuoteEditor.jsx';
 import { QuoteExportButtons } from './QuoteExportButtons.jsx';
 import { SendDialog } from './QuotesTab.jsx';
-import { fmtQty, fmtVnd, STATE_META } from './quotesModel.js';
+import { fmtQty, fmtVnd, headerLabels, STATE_META } from './quotesModel.js';
 import { plNumbers } from './priceListModel.js';
 import { pricingInfo, pricingOf, vnDec } from './quotePricing.js';
 
@@ -33,6 +33,7 @@ function PricingRead({ v, mobile }) {
 
 function VersionRead({ v, mobile }) {
   const cols = Array.isArray(v.columns) ? v.columns : [];
+  const H = headerLabels(v);   // tên cột cố định của phiên bản (mục 36)
   const lineMode = v.vatMode === 'LINE';
   const pl = plNumbers(v.lines);   // Bảng giá: đánh số kiểu Excel; loại khác giữ cách cũ
   const n = (i) => (pl ? pl[i] : v.lines.slice(0, i + 1).filter((x) => x.kind === 'ITEM').length);
@@ -51,9 +52,9 @@ function VersionRead({ v, mobile }) {
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead><tr style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-                <th style={th}>TT</th><th style={th}>Nội dung công việc</th>{cols.map((x) => <th key={x.key} style={th}>{x.label + (x.unit ? ' (' + x.unit + ')' : '')}</th>)}
-                <th style={th}>ĐVT</th><th style={{ ...th, textAlign: 'right' }}>SL</th><th style={{ ...th, textAlign: 'right' }}>Đơn giá</th>{lineMode ? <th style={th}>VAT</th> : null}
-                <th style={{ ...th, textAlign: 'right' }}>Thành tiền</th>{v.costVisible ? <th style={{ ...th, textAlign: 'right' }}>Giá vốn / đv</th> : null}<th style={th}>Ghi chú</th>
+                <th style={th}>{H.tt}</th><th style={th}>{H.description}</th>{cols.map((x) => <th key={x.key} style={th}>{x.label + (x.unit ? ' (' + x.unit + ')' : '')}</th>)}
+                <th style={th}>{H.unit}</th><th style={{ ...th, textAlign: 'right' }}>{H.quantity}</th><th style={{ ...th, textAlign: 'right' }}>{H.unit_price}</th>{lineMode ? <th style={th}>{H.vat}</th> : null}
+                <th style={{ ...th, textAlign: 'right' }}>{H.amount}</th>{v.costVisible ? <th style={{ ...th, textAlign: 'right' }}>Giá vốn / đv</th> : null}<th style={th}>{H.note}</th>
               </tr></thead>
               <tbody>
                 {v.lines.map((l, i) => (l.kind === 'SECTION'

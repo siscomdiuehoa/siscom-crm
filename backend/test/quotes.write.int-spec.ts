@@ -80,7 +80,7 @@ describe('POST /opportunities/:id/quotes — tạo báo giá', () => {
     expect(d.version).toBe(1);
     expect(d.versions).toHaveLength(1);
     expect(latest(d)).toMatchObject({
-      versionNo: 1, status: 'DRAFT', codeSnapshot: d.code, itemName: 'Ống gió vải tầng 3', printTemplate: 'siscom-v1', templateName: 'Ống gió ' + TAG, title: 'BẢNG BÁO GIÁ ỐNG GIÓ',
+      versionNo: 1, status: 'DRAFT', codeSnapshot: d.code, itemName: 'Ống gió vải tầng 3', printTemplate: 'siscom-v2', templateName: 'Ống gió ' + TAG, title: 'BẢNG BÁO GIÁ ỐNG GIÓ',
       columns: COLS, vatMode: 'QUOTE', intro: 'Kính gửi Quý khách', terms: 'Điều khoản thử', projectName: 'Toà nhà ' + TAG,
       client: { company: 'Công ty Ánh Dương ' + TAG, name: 'Chị Liên Hệ' }, subtotalVnd: '0', totalVnd: '0', lines: [], costVisible: true,
     });

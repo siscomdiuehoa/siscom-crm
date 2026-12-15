@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   MAX_TEMPLATE_COLUMNS, parseQuotesRoute, quotesSubnav, templateForm, columnKey, moveItem, validateTemplateForm, toTemplateBody, previewHeaders,
-  myDefaultsForm, validateMyDefaults, toMyDefaultsBody, printLayout,
+  myDefaultsForm, validateMyDefaults, toMyDefaultsBody, printLayout, headerLabels, DEFAULT_FIXED_LABELS,
 } from '../src/features/quotes/quotesModel.js';
 
 const T = { id: 't1', code: 'ong-gio', name: 'Ống gió vải', title: 'BẢNG BÁO GIÁ ỐNG GIÓ VẢI', intro: 'Kính gửi', defaultTerms: 'Giá chưa gồm vận chuyển', defaultValidDays: 15, defaultVat: 10, vatMode: 'QUOTE', columns: [{ key: 'duong_kinh', label: 'Đường kính', unit: 'mm' }, { key: 'chieu_dai', label: 'Chiều dài', unit: 'm' }], isActive: true, sortOrder: 0, version: 3 };
@@ -30,9 +30,9 @@ describe('Báo giá Q8b — model loại báo giá và mặc định của tôi'
   });
   it('biểu mẫu loại: từ loại có sẵn chép đúng giá trị (số ngày thành chữ); loại mới có mặc định 15 ngày, VAT 10 %, một mức cho cả báo giá, đang dùng', () => {
     const f = templateForm(T);
-    assert.deepEqual(f, { code: 'ong-gio', name: 'Ống gió vải', title: 'BẢNG BÁO GIÁ ỐNG GIÓ VẢI', intro: 'Kính gửi', defaultTerms: 'Giá chưa gồm vận chuyển', defaultValidDays: '15', defaultVat: 10, vatMode: 'QUOTE', columns: T.columns, isActive: true });
+    assert.deepEqual(f, { code: 'ong-gio', name: 'Ống gió vải', title: 'BẢNG BÁO GIÁ ỐNG GIÓ VẢI', intro: 'Kính gửi', defaultTerms: 'Giá chưa gồm vận chuyển', defaultValidDays: '15', defaultVat: 10, vatMode: 'QUOTE', columns: T.columns, isActive: true, fixedLabels: { tt: '', description: '', unit: '', quantity: '', unit_price: '', vat: '', amount: '', note: '' } });
     assert.notEqual(f.columns, T.columns, 'chép mảng cột, không dùng chung');
-    assert.deepEqual(templateForm(null), { code: '', name: '', title: '', intro: '', defaultTerms: '', defaultValidDays: '15', defaultVat: 10, vatMode: 'QUOTE', columns: [], isActive: true });
+    assert.deepEqual(templateForm(null), { code: '', name: '', title: '', intro: '', defaultTerms: '', defaultValidDays: '15', defaultVat: 10, vatMode: 'QUOTE', columns: [], isActive: true, fixedLabels: { tt: '', description: '', unit: '', quantity: '', unit_price: '', vat: '', amount: '', note: '' } });
     assert.deepEqual(templateForm({ ...T, columns: null }).columns, []);
   });
   it('key của cột tự sinh từ tên: bỏ dấu, chữ thường, gạch dưới, bắt đầu bằng chữ, tối đa 20 ký tự, không trùng key đã có', () => {
@@ -84,11 +84,11 @@ describe('Báo giá Q8b — model loại báo giá và mặc định của tôi'
     const upd = toTemplateBody(f, 3);
     assert.deepEqual(upd, {
       version: 3, name: 'Ống gió vải mới', title: 'BẢNG BÁO GIÁ ỐNG GIÓ VẢI', intro: 'Kính gửi', defaultTerms: 'Giá chưa gồm vận chuyển', defaultValidDays: 30, defaultVat: 10, vatMode: 'QUOTE', isActive: true,
-      columns: [{ key: 'chieu_dai', label: 'Chiều dài', unit: 'm' }, { key: 'chieu_dai_2', label: 'Chiều dài', unit: '' }, { key: 'mau', label: 'Màu', unit: '' }],
+      columns: [{ key: 'chieu_dai', label: 'Chiều dài', unit: 'm' }, { key: 'chieu_dai_2', label: 'Chiều dài', unit: '' }, { key: 'mau', label: 'Màu', unit: '' }], fixedLabels: {},
     });
     assert.equal(typeof upd.defaultValidDays, 'number');
     const add = toTemplateBody({ ...templateForm(null), code: ' gas ', name: 'Gas lạnh', title: 'BẢNG BÁO GIÁ GAS' }, null);
-    assert.deepEqual(add, { code: 'gas', name: 'Gas lạnh', title: 'BẢNG BÁO GIÁ GAS', intro: '', defaultTerms: '', defaultValidDays: 15, defaultVat: 10, vatMode: 'QUOTE', isActive: true, columns: [] });
+    assert.deepEqual(add, { code: 'gas', name: 'Gas lạnh', title: 'BẢNG BÁO GIÁ GAS', intro: '', defaultTerms: '', defaultValidDays: 15, defaultVat: 10, vatMode: 'QUOTE', isActive: true, columns: [], fixedLabels: {} });
     assert.equal('sortOrder' in upd || 'sortOrder' in add || 'id' in upd, false, 'không gửi thứ tự sắp xếp / id');
   });
   it('PR276-R1-BIZ-01: key của cột vừa xoá KHÔNG được cấp lại cho cột mới trong cùng lần sửa (kể cả khi trùng tên)', () => {
@@ -112,6 +112,24 @@ describe('Báo giá Q8b — model loại báo giá và mặc định của tôi'
   it('xem trước bố cục bảng hàng: cột chung + cột riêng (kèm đơn vị) đúng vị trí; cột "VAT %" chỉ khi tính VAT theo từng dòng', () => {
     assert.deepEqual(previewHeaders(templateForm(T)), ['TT', 'Nội dung công việc', 'Đường kính (mm)', 'Chiều dài (m)', 'ĐVT', 'SL', 'Đơn giá', 'Thành tiền', 'Ghi chú']);
     assert.deepEqual(previewHeaders({ ...templateForm(null), vatMode: 'LINE', columns: [{ key: '', label: ' Model ', unit: '' }, { key: '', label: '', unit: 'mm' }] }), ['TT', 'Nội dung công việc', 'Model', '(chưa đặt tên)', 'ĐVT', 'SL', 'Đơn giá', 'VAT %', 'Thành tiền', 'Ghi chú']);
+  });
+  // Mục 37 (Owner 15/12/2026): tên cột cố định theo loại báo giá.
+  it('tên cột cố định: biểu mẫu chép tên đã lưu; thân yêu cầu chỉ gửi tên đã đổi (gộp khoảng trắng, bỏ ô rỗng / trùng mặc định); quá 40 ký tự báo tại ô', () => {
+    const f = templateForm({ ...T, fixedLabels: { tt: 'STT', quantity: 'Số lượng' } });
+    assert.equal(f.fixedLabels.tt, 'STT'); assert.equal(f.fixedLabels.description, '');
+    const body = toTemplateBody({ ...f, fixedLabels: { ...f.fixedLabels, description: '  Chi   tiết ', unit: 'ĐVT', note: '   ' } }, 2);
+    assert.deepEqual(body.fixedLabels, { tt: 'STT', description: 'Chi tiết', quantity: 'Số lượng' });
+    assert.deepEqual(toTemplateBody({ ...f, fixedLabels: { ...f.fixedLabels, tt: '', quantity: '' } }, 2).fixedLabels, {}, 'xoá hết = về tên mặc định');
+    assert.equal(validateTemplateForm({ ...f, fixedLabels: { ...f.fixedLabels, amount: 'ư'.repeat(40) } })['fixedLabels.amount'], undefined);
+    assert.match(validateTemplateForm({ ...f, fixedLabels: { ...f.fixedLabels, amount: 'ư'.repeat(41) } })['fixedLabels.amount'], /40/);
+  });
+  it('tên cột cố định: xem trước và headerLabels dùng tên đã đổi, cột còn lại giữ tên mặc định; khoá lạ bị bỏ qua', () => {
+    const f = { ...templateForm(T), vatMode: 'LINE', fixedLabels: { tt: 'STT', description: 'Chi tiết', unit: '', quantity: 'Số lượng', unit_price: '', vat: 'Thuế', amount: '', note: '' } };
+    assert.deepEqual(previewHeaders(f), ['STT', 'Chi tiết', 'Đường kính (mm)', 'Chiều dài (m)', 'ĐVT', 'Số lượng', 'Đơn giá', 'Thuế', 'Thành tiền', 'Ghi chú']);
+    assert.deepEqual(headerLabels({ fixedLabels: { quantity: 'Số lượng', cost: 'x' } }), { ...DEFAULT_FIXED_LABELS, quantity: 'Số lượng' });
+    assert.deepEqual(headerLabels({ columns: [] }), DEFAULT_FIXED_LABELS, 'phiên bản cũ không có fixedLabels => tên mặc định');
+    assert.deepEqual(headerLabels({ note: 'ghi chú nội bộ', tt: 'x' }), DEFAULT_FIXED_LABELS, 'ô note / tt của phiên bản KHÔNG phải tên cột');
+    assert.deepEqual(printLayout({ lines: [], fixedLabels: { tt: 'STT' } }).labels.tt, 'STT');
   });
   it('mặc định của tôi: biểu mẫu từ máy chủ (null => rỗng); kiểm giới hạn 120 / 30 / 254 / 2000 và dạng email; ô trống không gửi, thông tin tài khoản luôn gửi', () => {
     assert.deepEqual(myDefaultsForm({ saved: false, quoterTitle: null, quoterPhone: null, quoterEmail: null, paymentInfo: '', updatedAt: null }), { quoterTitle: '', quoterPhone: '', quoterEmail: '', paymentInfo: '' });

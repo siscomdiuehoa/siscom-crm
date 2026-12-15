@@ -6,13 +6,19 @@ import { QuoteNoAccess } from './QuotesPage.jsx';
 import { QuoteExportButtons } from './QuoteExportButtons.jsx';
 import { SISCOM_V1_CSS, SiscomV1Sheet } from './print/siscom-v1.jsx';
 import { SISCOM_PL1_CSS, SiscomPl1Sheet } from './print/siscom-pl1.jsx';
+import { SISCOM_V2_CSS, SiscomV2Sheet } from './print/siscom-v2.jsx';
+import { SISCOM_PL2_CSS, SiscomPl2Sheet } from './print/siscom-pl2.jsx';
 
 // Báo giá Q8a: xem bản in (#/quotes/:id/print/:no) — mục 4.2, 4.4. Trang xem trước trong CRM; bấm "In / Lưu PDF" để in bằng trình duyệt
 // (nút tải PDF / Excel do máy chủ dựng là Q9 / Q10). Mọi thứ trên tờ in đọc từ CHÍNH phiên bản (mục 4.3); giá vốn không bao giờ có ở đây.
 // Mỗi mã bố cục đã dùng được giữ nguyên: phiên bản ghi mã nào thì in bằng bố cục đó; mã chưa biết => dùng bố cục hiện hành.
 // siscom-pl1: báo giá của loại có bảng giá (máy chủ chọn khi tạo phiên bản) — in số thứ tự kiểu Excel cho dòng tiêu đề.
-const LAYOUTS = { 'siscom-v1': { Sheet: SiscomV1Sheet, css: SISCOM_V1_CSS }, 'siscom-pl1': { Sheet: SiscomPl1Sheet, css: SISCOM_PL1_CSS } };
-const CURRENT_LAYOUT = 'siscom-v1';
+// siscom-v2 / siscom-pl2 (mục 36, Owner 15/12/2026): như v1 / pl1, tên cột cố định lấy theo phiên bản (tên cột theo loại báo giá).
+const LAYOUTS = {
+  'siscom-v1': { Sheet: SiscomV1Sheet, css: SISCOM_V1_CSS }, 'siscom-pl1': { Sheet: SiscomPl1Sheet, css: SISCOM_PL1_CSS },
+  'siscom-v2': { Sheet: SiscomV2Sheet, css: SISCOM_V2_CSS }, 'siscom-pl2': { Sheet: SiscomPl2Sheet, css: SISCOM_PL2_CSS },
+};
+const CURRENT_LAYOUT = 'siscom-v2';
 
 // Khi in: chỉ còn tờ in. Mọi phần tử KHÔNG chứa tờ in bị ẩn; các khung bọc ngoài bỏ cuộn / chiều cao cố định / hiệu ứng kính để nội dung dài tự sang trang.
 export const printCss = (landscape) => `

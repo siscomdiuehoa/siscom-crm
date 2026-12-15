@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { FixedLabelKey, headerLabels } from '../quotes.labels';
 
 // Q9 / Q10 — phần dùng chung của tệp PDF và Excel (docs/QUOTES_DESIGN.md mục 35). Hàm THUẦN, cùng quy tắc với bản in trên giao diện
 // (frontend quotesModel.js printLayout / fmtVnd / fmtQty và priceListModel.js plNumbers) — bài kiểm ở quote-export.layout.spec.ts.
@@ -12,7 +13,7 @@ export interface ExportLine {
 }
 export interface ExportColumn { key: string; label: string; unit?: string | null }
 export interface ExportVersion {
-  versionNo: number; status: string; codeSnapshot: string; printTemplate: string; title: string; columns: unknown; vatMode: string;
+  versionNo: number; status: string; codeSnapshot: string; printTemplate: string; title: string; columns: unknown; fixedLabels?: unknown; vatMode: string;
   quoteDate: string | null; validUntil: string | null; projectName: string | null; intro: string | null; terms: string | null; paymentInfo: string | null;
   client: { name: string | null; company: string | null; phone: string | null; email: string | null; address: string | null };
   quoter: { name: string | null; title: string | null; phone: string | null; email: string | null };
@@ -71,12 +72,14 @@ export interface ExportRow { line: ExportLine; no: string }
 export interface ExportLayout {
   columns: ExportColumn[]; landscape: boolean; vatColumn: boolean; vatRows: Array<{ percent: 8 | 10; value: string | null }>;
   draft: boolean; rows: ExportRow[]; codeLabel: string; sectionNumbers: boolean;
+  // Tên 8 cột cố định của phiên bản (mục 36): tên đã đổi, còn lại tên mặc định.
+  labels: Record<FixedLabelKey, string>;
 }
 export function exportColumns(raw: unknown): ExportColumn[] {
   if (!Array.isArray(raw)) return [];
   return raw.filter((c): c is ExportColumn => !!c && typeof (c as ExportColumn).key === 'string' && typeof (c as ExportColumn).label === 'string');
 }
-// Cùng printLayout của giao diện. sectionNumbers: bố cục siscom-pl1 in số ở ô TT của dòng tiêu đề (siscom-v1 để trống).
+// Cùng printLayout của giao diện. sectionNumbers: bố cục siscom-pl1 / siscom-pl2 in số ở ô TT của dòng tiêu đề (siscom-v1 để trống).
 export function exportLayout(v: ExportVersion, quoteCode: string): ExportLayout {
   const columns = exportColumns(v.columns);
   const vatRows: ExportLayout['vatRows'] = [];
@@ -88,7 +91,8 @@ export function exportLayout(v: ExportVersion, quoteCode: string): ExportLayout 
   return {
     columns, landscape: columns.length > 3, vatColumn: v.vatMode === 'LINE' && vatRows.length === 2, vatRows, draft: v.status === 'DRAFT', rows,
     codeLabel: (v.codeSnapshot || quoteCode) + (v.versionNo > 1 ? ' (v' + v.versionNo + ')' : ''),
-    sectionNumbers: v.printTemplate === 'siscom-pl1',
+    sectionNumbers: v.printTemplate === 'siscom-pl1' || v.printTemplate === 'siscom-pl2',
+    labels: headerLabels(v.fixedLabels),
   };
 }
 export const extraOf = (l: ExportLine, key: string): string => {

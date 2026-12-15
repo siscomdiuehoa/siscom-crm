@@ -16,9 +16,10 @@ import type { QueryQuotesDto } from './dto/query-quotes.dto';
 type Tx = Prisma.TransactionClient;
 const MAX_OFFSET_WINDOW = 100000;
 // Bố cục in hiện hành (mục 4.3): phiên bản mới ghi mã này; bố cục cũ không bao giờ bị sửa.
-export const CURRENT_PRINT_TEMPLATE = 'siscom-v1';
-// Bảng giá (docs/PRICE_LIST_DESIGN.md mục 6): loại báo giá có bảng giá => phiên bản in bằng bố cục `siscom-pl1` (số thứ tự kiểu Excel cho dòng tiêu đề).
-export const PRICE_LIST_PRINT_TEMPLATE = 'siscom-pl1';
+// siscom-v2 / siscom-pl2 (mục 36, Owner 15/12/2026): như v1 / pl1, thêm tên cột cố định theo loại báo giá. Phiên bản cũ giữ mã v1 / pl1.
+export const CURRENT_PRINT_TEMPLATE = 'siscom-v2';
+// Bảng giá (docs/PRICE_LIST_DESIGN.md mục 6): loại báo giá có bảng giá => phiên bản in bằng bố cục bảng giá (số thứ tự kiểu Excel cho dòng tiêu đề).
+export const PRICE_LIST_PRINT_TEMPLATE = 'siscom-pl2';
 const cut = (s: string | null | undefined, max: number): string | null => { const t = (s ?? '').trim(); return t === '' ? null : t.slice(0, max); };
 const addDays = (ymd: string, days: number): string => new Date(new Date(ymd + 'T00:00:00.000Z').getTime() + days * 86_400_000).toISOString().slice(0, 10);
 

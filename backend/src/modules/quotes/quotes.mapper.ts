@@ -2,6 +2,7 @@ import type { OppRef } from '../opportunities/opportunities.access';
 import { suggestedFileName } from './quotes.filename';
 import { costSummary, LineIn, qtyFromDb } from './quotes.money';
 import { pricingOf } from './quotes.pricing';
+import { fixedLabelsOf } from './quotes.labels';
 import { starterOf } from './quotes.starter';
 
 // Báo giá Q4 — trường trả về (docs/QUOTES_DESIGN.md mục 7.2, 7.3). Mỗi hàm LIỆT KÊ TƯỜNG MINH từng trường, không bao giờ sao chép cả dòng
@@ -29,7 +30,7 @@ const LINE_SELECT = {
 } as const;
 
 export const VERSION_DETAIL_SELECT = {
-  id: true, versionNo: true, status: true, codeSnapshot: true, itemName: true, printTemplate: true, templateName: true, title: true, columns: true, pricing: true, vatMode: true,
+  id: true, versionNo: true, status: true, codeSnapshot: true, itemName: true, printTemplate: true, templateName: true, title: true, columns: true, pricing: true, fixedLabels: true, vatMode: true,
   quoteDate: true, validUntil: true, clientName: true, clientContact: true, clientCompany: true, clientPhone: true, clientEmail: true, clientAddress: true, projectName: true,
   quoterName: true, quoterTitle: true, quoterPhone: true, quoterEmail: true, intro: true, terms: true, paymentInfo: true,
   subtotalVnd: true, base8Vnd: true, base10Vnd: true, vat8Vnd: true, vat10Vnd: true, totalVnd: true, note: true, rejectReason: true,
@@ -41,7 +42,7 @@ export const VERSION_DETAIL_SELECT = {
 export const QUOTE_DETAIL_SELECT = { ...QUOTE_LIST_SELECT, versions: { select: VERSION_DETAIL_SELECT, orderBy: { versionNo: 'asc' as const } } } as const;
 
 export const TEMPLATE_SELECT = {
-  id: true, code: true, name: true, title: true, intro: true, defaultTerms: true, defaultValidDays: true, defaultVat: true, vatMode: true, columns: true, pricing: true, starter: true, isActive: true, sortOrder: true, version: true,
+  id: true, code: true, name: true, title: true, intro: true, defaultTerms: true, defaultValidDays: true, defaultVat: true, vatMode: true, columns: true, pricing: true, starter: true, fixedLabels: true, isActive: true, sortOrder: true, version: true,
 } as const;
 
 interface Emp { id: string; code: string; fullName: string }
@@ -59,7 +60,7 @@ export interface LineRow {
   priceKey?: string | null; sectionLevel?: number | null; priceFactor?: { toString(): string } | null;
 }
 export interface VersionDetailRow {
-  id: string; versionNo: number; status: string; codeSnapshot: string; itemName: string; printTemplate: string; templateName: string; title: string; columns: unknown; pricing: unknown; vatMode: string;
+  id: string; versionNo: number; status: string; codeSnapshot: string; itemName: string; printTemplate: string; templateName: string; title: string; columns: unknown; pricing: unknown; fixedLabels?: unknown; vatMode: string;
   quoteDate: Date | null; validUntil: Date | null; clientName: string | null; clientContact: string | null; clientCompany: string | null; clientPhone: string | null; clientEmail: string | null;
   clientAddress: string | null; projectName: string | null; quoterName: string; quoterTitle: string | null; quoterPhone: string | null; quoterEmail: string | null;
   intro: string; terms: string; paymentInfo: string; subtotalVnd: bigint; base8Vnd: bigint; base10Vnd: bigint; vat8Vnd: bigint; vat10Vnd: bigint; totalVnd: bigint;
@@ -68,7 +69,7 @@ export interface VersionDetailRow {
 }
 export interface QuoteDetailRow extends QuoteListRow { versions: VersionDetailRow[] }
 export interface TemplateRow {
-  id: string; code: string; name: string; title: string; intro: string; defaultTerms: string; defaultValidDays: number; defaultVat: number; vatMode: string; columns: unknown; pricing: unknown; starter: unknown;
+  id: string; code: string; name: string; title: string; intro: string; defaultTerms: string; defaultValidDays: number; defaultVat: number; vatMode: string; columns: unknown; pricing: unknown; starter: unknown; fixedLabels?: unknown;
   isActive: boolean; sortOrder: number; version: number;
 }
 
@@ -137,6 +138,8 @@ export function toVersionDetail(v: VersionDetailRow, quoteCode: string, today: s
   return {
     versionNo: v.versionNo, status: v.status, state: s.state, daysLeft: s.daysLeft,
     codeSnapshot: v.codeSnapshot, itemName: v.itemName, printTemplate: v.printTemplate, templateName: v.templateName, title: v.title, columns: v.columns, vatMode: v.vatMode,
+    // Tên cột cố định đã đổi (mục 36): bản chép của phiên bản; {} = tên mặc định.
+    fixedLabels: fixedLabelsOf(v.fixedLabels),
     // Bản chép cấu hình tính giá của phiên bản (mục 28): null = không có. Máy chủ không tính giá từ đây.
     pricing: pricingOf(v.pricing),
     quoteDate: ymd(v.quoteDate), validUntil: ymd(v.validUntil),
@@ -174,7 +177,7 @@ export function toQuoteDetail(r: QuoteDetailRow, today: string, withCostOf: (v: 
 export function toTemplate(t: TemplateRow) {
   return {
     id: t.id, code: t.code, name: t.name, title: t.title, intro: t.intro, defaultTerms: t.defaultTerms, defaultValidDays: t.defaultValidDays, defaultVat: t.defaultVat,
-    vatMode: t.vatMode, columns: t.columns, pricing: pricingOf(t.pricing), starter: starterOf(t.starter), isActive: t.isActive, sortOrder: t.sortOrder, version: t.version,
+    vatMode: t.vatMode, columns: t.columns, pricing: pricingOf(t.pricing), starter: starterOf(t.starter), fixedLabels: fixedLabelsOf(t.fixedLabels), isActive: t.isActive, sortOrder: t.sortOrder, version: t.version,
   };
 }
 
