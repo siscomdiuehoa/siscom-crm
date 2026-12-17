@@ -358,13 +358,14 @@ export function QuoteNewPage({ ui }) {
       {oppBlock}
     </div>
   );
-  // Đầu khối dòng hàng: loại báo giá (quyết định cột riêng của bảng) và hạng mục (tên việc báo giá) nằm ngay trên bảng nhập.
-  const linesTop = (
-    <div style={{ display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14, alignItems: 'start', paddingBottom: 12, borderBottom: '1px solid var(--border-subtle)' }}>
+  // Owner 17/12/2026: Loại báo giá (quyết định cột riêng của bảng) và Hạng mục (tên việc báo giá) nằm trong khối Khách hàng, hàng dưới, bên trái;
+  // Điện thoại / Email khách sang bên phải.
+  const headFields = (
+    <>
       <Select label="Loại báo giá" required value={f.templateId} onChange={set('templateId')} error={errs.templateId} disabled={locked || tpl.status !== 'ready'}
         hint="Quyết định các cột riêng của bảng dòng hàng. Đổi loại sẽ xoá các dòng đã nhập." options={tpl.items.map((x) => ({ value: x.id, label: x.name }))} />
       <Input label="Hạng mục" required maxLength={120} placeholder="Ví dụ: Ống gió vải tầng 3" value={f.itemName} onChange={set('itemName')} error={errs.itemName} disabled={locked} className={aiItem && f.itemName === aiItem ? 'sg-control--ai' : undefined} hint={aiItem && f.itemName === aiItem ? 'Điền từ tệp của khách — kiểm lại' : 'Tên việc báo giá; dùng trong tên tệp và làm tiêu đề cơ hội mới.'} />
-    </div>
+    </>
   );
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -372,11 +373,11 @@ export function QuoteNewPage({ ui }) {
       {draft ? <QuoteAiFilePanel ui={ui} disabled={locked} result={aiResult} onFill={(fill) => setAiFill({ ...fill })} onUndo={undoAi}
         templates={tpl.items} templateId={f.templateId} columns={template ? template.columns : []} onSuggest={applySuggestion} onTemplate={switchTemplate} /> : null}
       {draft ? (
-        <QuoteEditor ui={ui} q={null} v={draft} priceTemplateId={f.templateId || null} submit={submit} busy={qs.phase === 'sending'} locked={locked} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} linesTop={linesTop}
+        <QuoteEditor ui={ui} q={null} v={draft} priceTemplateId={f.templateId || null} submit={submit} busy={qs.phase === 'sending'} locked={locked} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} headFields={headFields}
           minRows={ui.mobile ? 0 : SHEET_ROWS} onHead={onHead} aiFill={aiFill} aiUndo={aiUndo} onAiFilled={onAiFilled} onAiUndone={onAiUndone}
           notesNote="Bốn ô trên được ghi nhớ riêng cho loại báo giá đang chọn: bạn sửa rồi lưu báo giá thì lần sau lập báo giá cùng loại sẽ tự điền lại như vậy."
           quoterNote="Tự điền theo tài khoản đang đăng nhập, sửa được. Chức vụ, điện thoại, email bạn sửa ở đây sẽ được ghi nhớ làm mặc định cho các báo giá sau."
-          autoFillNote="Các ô dưới đây IN TRÊN tờ báo giá. Chọn khách có sẵn thì các ô tự điền — sửa được khi tờ báo giá cần ghi khác hồ sơ. Ngày báo giá mặc định là hôm nay, hiệu lực tự cộng theo loại báo giá — đều sửa được. Ô để trống ở khối người báo giá (cuối trang) sẽ được điền từ hồ sơ của bạn khi lưu." />
+          autoFillNote="Các ô dưới đây IN TRÊN tờ báo giá. Chọn khách có sẵn thì các ô tự điền — sửa được khi tờ báo giá cần ghi khác hồ sơ. Ngày báo giá (dưới bảng dòng hàng) mặc định là hôm nay, hiệu lực tự cộng theo loại báo giá — đều sửa được. Ô để trống ở khối người báo giá (cuối trang) sẽ được điền từ hồ sơ của bạn khi lưu." />
       ) : (
         <section className="sg-card sg-solid"><EmptyState compact icon="file-text" title={tpl.status === 'loading' ? 'Đang tải loại báo giá…' : 'Chưa có loại báo giá nào đang dùng'} description="Biểu mẫu nhập báo giá hiện ra khi có ít nhất một loại báo giá đang dùng." /></section>
       )}
