@@ -23,10 +23,11 @@ const errText = (e) => (e ? <div role="alert" style={{ font: 'var(--type-caption
 // Các ô đầu trang (khách hàng, người báo giá, ngày) được giữ khi trang "Tạo báo giá" đổi loại báo giá.
 const HEAD_KEYS = ['clientName', 'clientContact', 'clientCompany', 'clientPhone', 'clientEmail', 'clientAddress', 'projectName', 'quoterName', 'quoterTitle', 'quoterPhone', 'quoterEmail', 'quoteDate', 'validUntil'];
 
-// clientTop / linesTop (tuỳ chọn): nội dung trang "Tạo báo giá" chèn vào đầu khối "Khách hàng" (ô tìm khách) và đầu khối dòng hàng (loại báo giá, hạng mục).
+// clientTop / linesTop (tuỳ chọn): nội dung trang "Tạo báo giá" chèn vào đầu khối "Khách hàng" (ô tìm khách) và đầu khối dòng hàng.
+// headFields (tuỳ chọn): các ô của trang chèn vào lưới khối Khách hàng, sau Địa chỉ, trước Điện thoại / Email (Owner 17/12/2026: Loại báo giá, Hạng mục).
 // submit (tuỳ chọn): trang "Tạo báo giá" (mục 27) tự lo việc lưu — biểu mẫu chưa gắn với báo giá nào trên máy chủ (q = null).
 // aiFill / aiUndo / onAiFilled (tuỳ chọn, trang "Tạo báo giá" — AI đọc tệp, Owner chốt 10/12/2026): xem hiệu ứng ngay dưới `prefill`.
-export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = false, saveDisabled = false, saveLabel = 'Lưu nháp', autoFillNote = null, prefill = null, clientTop = null, linesTop = null, quoterNote = null, notesNote = null, minRows = 0, onHead = null, locked = false, aiFill = null, aiUndo = 0, onAiFilled = null, onAiUndone = null, priceTemplateId = null }) {
+export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = false, saveDisabled = false, saveLabel = 'Lưu nháp', autoFillNote = null, prefill = null, clientTop = null, headFields = null, linesTop = null, quoterNote = null, notesNote = null, minRows = 0, onHead = null, locked = false, aiFill = null, aiUndo = 0, onAiFilled = null, onAiUndone = null, priceTemplateId = null }) {
   const ctl = ui.customerApi.quotes;
   const s = useCustomerApiState(ctl);
   // locked (BIZ-02 PR B, trang "Tạo báo giá"): lần lưu đang gửi / chưa rõ / chưa xác minh => khoá MỌI ô và nút lưu (B2), nhưng nút lưu không quay "đang lưu".
@@ -423,9 +424,9 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   const usesVat8 = t.base8 !== '0' || (!lineMode && f.vatPercent === 8);
   const usesVat10 = t.base10 !== '0' || (!lineMode && f.vatPercent === 10);
   const grid = { display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 };
-  // Khối khách hàng: 4 cột cố định trên màn hình rộng — hàng trên Client / Công ty / Dự án / Địa chỉ, hàng dưới Điện thoại / Email.
+  // Khối khách hàng: 4 cột cố định trên màn hình rộng — hàng trên Client / Công ty / Dự án / Địa chỉ, hàng dưới (Loại báo giá / Hạng mục nếu trang truyền vào) rồi Điện thoại / Email bên phải.
   // Owner 17/12/2026: Ngày báo giá / Hiệu lực đến nằm dưới bảng dòng hàng, bên trái phần tổng tiền.
-  const headGrid = { display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(4, minmax(0, 1fr))', gap: 12 };
+  const headGrid = { display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(4, minmax(0, 1fr))', gap: 12, alignItems: 'start' };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -439,6 +440,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
           <Input label="Công ty / Company" autoComplete="off" maxLength={200} value={f.clientCompany} onChange={setHead('clientCompany')} error={errs.clientCompany} disabled={busy} {...aiMark('clientCompany')} />
           <Input label="Dự án / Project" autoComplete="off" maxLength={200} value={f.projectName} onChange={setHead('projectName')} error={errs.projectName} disabled={busy} {...aiMark('projectName')} />
           <Input label="Địa chỉ / Address" autoComplete="off" maxLength={500} value={f.clientAddress} onChange={setHead('clientAddress')} error={errs.clientAddress} disabled={busy} {...aiMark('clientAddress')} />
+          {headFields}
           <Input label="Điện thoại khách" autoComplete="off" maxLength={30} value={f.clientPhone} onChange={setHead('clientPhone')} error={errs.clientPhone} disabled={busy} {...aiMark('clientPhone')} />
           <Input label="Email khách" autoComplete="off" maxLength={254} value={f.clientEmail} onChange={setHead('clientEmail')} error={errs.clientEmail} disabled={busy} {...aiMark('clientEmail')} />
         </div>
