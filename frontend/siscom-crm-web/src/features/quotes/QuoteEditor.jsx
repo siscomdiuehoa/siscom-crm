@@ -450,7 +450,6 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
         {linesTop}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
           <h3 style={{ margin: 0, flex: 1, font: 'var(--type-h4, var(--type-body))', fontWeight: 600 }}>{'Dòng hàng (' + (sheet ? stripBlank(f.lines).lines.length : f.lines.length) + ' / ' + MAX_LINES + ')'}</h3>
-          {!lineMode ? <div style={{ minWidth: 160 }}><Select label="VAT cho cả báo giá" size="sm" value={f.vatPercent == null ? '' : String(f.vatPercent)} onChange={(val) => setHead('vatPercent')(val === '8' ? 8 : val === '10' ? 10 : null)} options={VAT_OPTIONS} placeholder="Chọn mức VAT" error={errs.vatPercent} disabled={busy} /></div> : <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Loại này tính VAT theo từng dòng.</span>}
         </div>
         {cfg ? pricingStrip() : null}
         {plInfo ? <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
@@ -471,6 +470,8 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
         <div aria-label="Ngày và hiệu lực báo giá" style={{ display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(2, minmax(160px, 220px))', gap: 12, paddingTop: 8 }}>
             <Input label="Ngày báo giá" type="date" value={f.quoteDate} onChange={setHead('quoteDate')} error={errs.quoteDate} disabled={busy} />
             <Input label="Hiệu lực đến" type="date" value={f.validUntil} onChange={setHead('validUntil')} error={errs.validUntil} disabled={busy} />
+            {/* Owner 17/12/2026: VAT cho cả báo giá nằm dưới ô Ngày báo giá. */}
+            {!lineMode ? <Select label="VAT cho cả báo giá" value={f.vatPercent == null ? '' : String(f.vatPercent)} onChange={(val) => setHead('vatPercent')(val === '8' ? 8 : val === '10' ? 10 : null)} options={VAT_OPTIONS} placeholder="Chọn mức VAT" error={errs.vatPercent} disabled={busy} /> : <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)', alignSelf: 'center' }}>Loại này tính VAT theo từng dòng.</span>}
         </div>
         <div aria-label="Tổng tạm tính" style={{ minWidth: ui.mobile ? 0 : 320, display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
           {totalRow('Tổng giá trị trước VAT', t.subtotal)}
@@ -493,7 +494,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
           <Input label="Thông tin tài khoản" multiline rows={3} maxLength={2000} value={f.paymentInfo} onChange={setHead('paymentInfo')} disabled={busy} />
           <Input label="Ghi chú nội bộ (không in)" multiline rows={3} maxLength={2000} value={f.note} onChange={setHead('note')} disabled={busy} />
         </div>
-        <Input label="Câu chào" multiline rows={2} maxLength={300} value={f.intro} onChange={setHead('intro')} disabled={busy} />
+        <Input label="Câu chào" maxLength={300} value={f.intro} onChange={setHead('intro')} disabled={busy} />
         {notesNote ? <div role="note" style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{notesNote}</div> : null}
       </section>
 

@@ -149,6 +149,9 @@ describe('Báo giá — trang "Tạo báo giá"', () => {
       assert.ok(order.every((x) => x >= 0), 'thứ tự: loại báo giá -> hạng mục -> dòng hàng -> nút thêm dòng -> ngày báo giá, hiệu lực -> tổng -> ... -> người báo giá ở CUỐI; có ' + order);
       const datesBox = findAll(m.container, (e) => e.attributes['aria-label'] === 'Ngày và hiệu lực báo giá')[0];
       assert.ok(datesBox && inputByLabel(datesBox, /Ngày báo giá/) && inputByLabel(datesBox, /Hiệu lực đến/), 'hai ô ngày nằm chung khối dưới bảng');
+      // Owner 17/12/2026: ô "VAT cho cả báo giá" nằm dưới ô Ngày báo giá (cùng khối, sau hai ô ngày).
+      const dl = byTag(datesBox, 'label').map((l) => text(l).trim());
+      assert.deepEqual([dl.findIndex((x) => x.startsWith('Ngày báo giá')), dl.findIndex((x) => x.startsWith('Hiệu lực đến')), dl.findIndex((x) => x.startsWith('VAT cho cả báo giá'))], [0, 1, 2], 'ô VAT dưới hai ô ngày; có ' + dl);
       // Khối khách hàng (Owner 04/12/2026): hàng trên Client, Công ty, Dự án, Địa chỉ; hàng dưới Điện thoại, Email (hai ô ngày đã chuyển xuống dưới bảng 17/12/2026).
       const labels = findAll(m.container, (e) => e.tagName === 'LABEL').map((e) => text(e).trim());
       // Owner 17/12/2026: hàng dưới = Loại báo giá, Hạng mục (bên trái) rồi Điện thoại, Email (bên phải).
@@ -786,6 +789,8 @@ describe('Tạo báo giá — khối câu chào / điều khoản: bố cục v�
       const row = findAll(d, (e) => e.attributes['data-row'] === 'payment-note')[0];
       assert.ok(row, 'có hàng chung'); assert.deepEqual(byTag(row, 'label').map((l) => text(l)), ['Thông tin tài khoản', 'Ghi chú nội bộ (không in)']);
       assert.match(text(d), /ghi nhớ riêng cho loại báo giá/);
+      // Owner 17/12/2026: Câu chào chỉ một dòng (ô một hàng, không phải ô nhiều dòng) cho đỡ tốn chỗ.
+      assert.equal(inputByLabel(d, /^Câu chào/).tagName, 'INPUT', 'Câu chào là ô một dòng');
     } finally { await m.unmount(); }
   });
   it('chọn loại đã có mặc định của tôi => bốn ô tự điền theo loại đó; loại chưa có => lấy câu chào / điều khoản của loại', async () => {
