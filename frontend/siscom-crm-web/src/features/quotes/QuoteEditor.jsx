@@ -423,7 +423,8 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   const usesVat8 = t.base8 !== '0' || (!lineMode && f.vatPercent === 8);
   const usesVat10 = t.base10 !== '0' || (!lineMode && f.vatPercent === 10);
   const grid = { display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 };
-  // Khối khách hàng: 4 cột cố định trên màn hình rộng — hàng trên Client / Công ty / Dự án / Địa chỉ, hàng dưới Điện thoại / Email / Ngày báo giá / Hiệu lực đến (hai ô ngày ở góc phải).
+  // Khối khách hàng: 4 cột cố định trên màn hình rộng — hàng trên Client / Công ty / Dự án / Địa chỉ, hàng dưới Điện thoại / Email.
+  // Owner 17/12/2026: Ngày báo giá / Hiệu lực đến nằm dưới bảng dòng hàng, bên trái phần tổng tiền.
   const headGrid = { display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(4, minmax(0, 1fr))', gap: 12 };
 
   return (
@@ -440,8 +441,6 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
           <Input label="Địa chỉ / Address" autoComplete="off" maxLength={500} value={f.clientAddress} onChange={setHead('clientAddress')} error={errs.clientAddress} disabled={busy} {...aiMark('clientAddress')} />
           <Input label="Điện thoại khách" autoComplete="off" maxLength={30} value={f.clientPhone} onChange={setHead('clientPhone')} error={errs.clientPhone} disabled={busy} {...aiMark('clientPhone')} />
           <Input label="Email khách" autoComplete="off" maxLength={254} value={f.clientEmail} onChange={setHead('clientEmail')} error={errs.clientEmail} disabled={busy} {...aiMark('clientEmail')} />
-          <Input label="Ngày báo giá" type="date" value={f.quoteDate} onChange={setHead('quoteDate')} error={errs.quoteDate} disabled={busy} />
-          <Input label="Hiệu lực đến" type="date" value={f.validUntil} onChange={setHead('validUntil')} error={errs.validUntil} disabled={busy} />
         </div>
       </section>
 
@@ -466,7 +465,12 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
           <Button size="sm" variant="secondary" icon="plus" disabled={busy || f.lines.length >= MAX_LINES} onClick={() => add('ITEM')}>Thêm dòng hàng</Button>
           <Button size="sm" variant="ghost" icon="heading" disabled={busy || f.lines.length >= MAX_LINES} onClick={() => add('SECTION')}>Thêm dòng nhóm</Button>
         </div>
-        <div aria-label="Tổng tạm tính" style={{ alignSelf: ui.mobile ? 'stretch' : 'flex-end', minWidth: ui.mobile ? 0 : 320, display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+        <div style={{ display: 'flex', flexDirection: ui.mobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: ui.mobile ? 'stretch' : 'flex-start', gap: 16 }}>
+        <div aria-label="Ngày và hiệu lực báo giá" style={{ display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(2, minmax(160px, 220px))', gap: 12, paddingTop: 8 }}>
+            <Input label="Ngày báo giá" type="date" value={f.quoteDate} onChange={setHead('quoteDate')} error={errs.quoteDate} disabled={busy} />
+            <Input label="Hiệu lực đến" type="date" value={f.validUntil} onChange={setHead('validUntil')} error={errs.validUntil} disabled={busy} />
+        </div>
+        <div aria-label="Tổng tạm tính" style={{ minWidth: ui.mobile ? 0 : 320, display: 'flex', flexDirection: 'column', gap: 4, paddingTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
           {totalRow('Tổng giá trị trước VAT', t.subtotal)}
           {usesVat8 ? totalRow('VAT 8 %', t.vat8) : null}
           {usesVat10 ? totalRow('VAT 10 %', t.vat10) : null}
@@ -476,6 +480,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
             <div style={{ fontWeight: 600 }}>{f.lines.some((l) => l.kind === 'ITEM' && l.priceKey) ? 'Lãi gộp tạm tính (Kinh doanh, Kế toán và Quản trị CRM thấy; không in cho khách)' : 'Lãi gộp tạm tính (chỉ bạn và Quản trị CRM thấy)'}</div>
             <div>{mg.costedLines === 0 ? 'Chưa nhập giá vốn dòng nào — nhập ô "Giá vốn / đv" để xem lãi gộp.' : fmtVnd(mg.grossProfitVnd) + ' đ trên ' + mg.costedLines + ' / ' + mg.itemLines + ' dòng đã nhập giá vốn (doanh thu ' + fmtVnd(mg.costedAmountVnd) + ', giá vốn ' + fmtVnd(mg.costVnd) + ')'}</div>
           </div> : null}
+        </div>
         </div>
       </section>
 
