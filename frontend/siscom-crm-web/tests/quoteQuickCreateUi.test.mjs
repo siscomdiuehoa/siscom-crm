@@ -144,18 +144,26 @@ describe('Báo giá — trang "Tạo báo giá"', () => {
       assert.equal(inputByLabel(m.container, /Điều khoản/).value, 'Giá chưa gồm vận chuyển');
       assert.ok(buttonByText(m.container, /^Lưu báo giá$/));
       // Bố cục (Owner 04/12/2026): MỘT khối "Khách hàng" chứa cả ô tìm khách lẫn các ô thông tin; "Loại báo giá" và "Hạng mục" nằm ngay trên bảng dòng hàng.
-      const order = ['Ngày báo giá', 'Loại báo giá', 'Hạng mục', 'Dòng hàng (0 / 300)', 'Thông tin tài khoản', 'Người báo giá'].map((s) => t.indexOf(s));
-      assert.ok(order.every((x) => x >= 0) && order.every((x, i) => i === 0 || x > order[i - 1]), 'thứ tự: ngày (trong khối khách hàng) -> loại báo giá -> hạng mục -> dòng hàng -> ... -> người báo giá ở CUỐI; có ' + order);
-      // Khối khách hàng (Owner 04/12/2026): hàng trên Client, Công ty, Dự án, Địa chỉ; hàng dưới Điện thoại, Email rồi Ngày báo giá, Hiệu lực đến ở góc phải.
+      // Owner 17/12/2026: Ngày báo giá / Hiệu lực đến chuyển xuống dưới bảng dòng hàng, bên trái phần tổng tiền.
+      const order = ['Loại báo giá', 'Hạng mục', 'Dòng hàng (0 / 300)', 'Thêm dòng nhóm', 'Ngày báo giá', 'Hiệu lực đến', 'Tổng giá trị trước VAT', 'Thông tin tài khoản', 'Người báo giá'].reduce((a, s) => [...a, t.indexOf(s, a.length ? a[a.length - 1] + 1 : 0)], []);
+      assert.ok(order.every((x) => x >= 0), 'thứ tự: loại báo giá -> hạng mục -> dòng hàng -> nút thêm dòng -> ngày báo giá, hiệu lực -> tổng -> ... -> người báo giá ở CUỐI; có ' + order);
+      const datesBox = findAll(m.container, (e) => e.attributes['aria-label'] === 'Ngày và hiệu lực báo giá')[0];
+      assert.ok(datesBox && inputByLabel(datesBox, /Ngày báo giá/) && inputByLabel(datesBox, /Hiệu lực đến/), 'hai ô ngày nằm chung khối dưới bảng');
+      // Owner 17/12/2026: ô "VAT cho cả báo giá" nằm dưới ô Ngày báo giá (cùng khối, sau hai ô ngày).
+      const dl = byTag(datesBox, 'label').map((l) => text(l).trim());
+      assert.deepEqual([dl.findIndex((x) => x.startsWith('Ngày báo giá')), dl.findIndex((x) => x.startsWith('Hiệu lực đến')), dl.findIndex((x) => x.startsWith('VAT cho cả báo giá'))], [0, 1, 2], 'ô VAT dưới hai ô ngày; có ' + dl);
+      // Khối khách hàng (Owner 04/12/2026): hàng trên Client, Công ty, Dự án, Địa chỉ; hàng dưới Điện thoại, Email (hai ô ngày đã chuyển xuống dưới bảng 17/12/2026).
       const labels = findAll(m.container, (e) => e.tagName === 'LABEL').map((e) => text(e).trim());
-      const o2 = ['Khách hàng / Client', 'Công ty / Company', 'Dự án / Project', 'Địa chỉ / Address', 'Điện thoại khách', 'Email khách', 'Ngày báo giá', 'Hiệu lực đến'].map((x) => labels.indexOf(x));
+      // Owner 17/12/2026: hàng dưới = Loại báo giá, Hạng mục (bên trái) rồi Điện thoại, Email (bên phải).
+      const o2 = ['Khách hàng / Client', 'Công ty / Company', 'Dự án / Project', 'Địa chỉ / Address', 'Loại báo giá', 'Hạng mục', 'Điện thoại khách', 'Email khách'].map((x) => labels.findIndex((l) => l.startsWith(x)));
       assert.ok(o2.every((x, i) => x >= 0 && (i === 0 || x > o2[i - 1])), 'thứ tự ô khối khách hàng; có ' + o2);
       const custBox = findAll(m.container, (e) => e.tagName === 'SECTION' && !!inputByLabel(e, /Công ty \/ Company/))[0];
       assert.ok(custBox && findAll(custBox, (e) => e.tagName === 'INPUT' && /Gõ tên, mã/.test(e.attributes.placeholder || '')).length === 1, 'ô tìm khách nằm trong cùng khối với các ô thông tin khách');
       // Ô tìm khách: tắt gợi ý tự điền của trình duyệt (hộp địa chỉ đã lưu che mất danh sách khách tìm thấy — Owner gửi ảnh 04/12/2026).
       const search = findAll(custBox, (e) => e.tagName === 'INPUT' && /Gõ tên, mã/.test(e.attributes.placeholder || ''))[0];
       assert.deepEqual([search.attributes.autocomplete || search.attributes.autoComplete || search.autocomplete || search.autoComplete, search.attributes.type], ['off', 'search']);
-      assert.equal(findAll(custBox, (e) => e.tagName === 'LABEL' && /Loại báo giá|Hạng mục/.test(text(e))).length, 0, 'khối khách hàng không còn Loại báo giá / Hạng mục');
+      assert.equal(findAll(custBox, (e) => e.tagName === 'LABEL' && /Ngày báo giá|Hiệu lực đến/.test(text(e))).length, 0, 'khối khách hàng không còn hai ô ngày');
+      assert.equal(findAll(custBox, (e) => e.tagName === 'LABEL' && /^(Loại báo giá|Hạng mục)/.test(text(e).trim())).length, 2, 'Loại báo giá và Hạng mục nằm trong khối khách hàng');
       await fill(m.container, /Dự án \/ Project/, 'Nhà xưởng C');
       await pickField(m.container, /Loại báo giá/, /Gas lạnh/);
       assert.equal(inputByLabel(m.container, /Dự án \/ Project/).value, 'Nhà xưởng C', 'đổi loại báo giá không làm mất thông tin khách đã gõ');
@@ -781,6 +789,8 @@ describe('Tạo báo giá — khối câu chào / điều khoản: bố cục v�
       const row = findAll(d, (e) => e.attributes['data-row'] === 'payment-note')[0];
       assert.ok(row, 'có hàng chung'); assert.deepEqual(byTag(row, 'label').map((l) => text(l)), ['Thông tin tài khoản', 'Ghi chú nội bộ (không in)']);
       assert.match(text(d), /ghi nhớ riêng cho loại báo giá/);
+      // Owner 17/12/2026: Câu chào chỉ một dòng (ô một hàng, không phải ô nhiều dòng) cho đỡ tốn chỗ.
+      assert.equal(inputByLabel(d, /^Câu chào/).tagName, 'INPUT', 'Câu chào là ô một dòng');
     } finally { await m.unmount(); }
   });
   it('chọn loại đã có mặc định của tôi => bốn ô tự điền theo loại đó; loại chưa có => lấy câu chào / điều khoản của loại', async () => {
