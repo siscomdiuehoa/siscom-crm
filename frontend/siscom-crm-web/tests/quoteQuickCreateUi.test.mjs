@@ -49,7 +49,7 @@ const echoQuote = (body, base = null) => {
 };
 const quickOk = (body, replayed = false) => res(replayed ? 200 : 201, { data: echoQuote(body), replayed });
 const fail = (status, code, details) => res(status, { error: { code, message: 'x', ...(details ? { details } : {}) } });
-const server = ({ opps = [], quickWrite = (n, body) => quickOk(body), tdefaults = {}, defaults = null } = {}) => {
+const server = ({ templates = TPL, opps = [], quickWrite = (n, body) => quickOk(body), tdefaults = {}, defaults = null } = {}) => {
   const calls = [];
   const f = async (url, init = {}) => {
     const method = init.method || 'GET'; const u = new URL(url); const p = u.pathname.replace('/api/v1', ''); const body = init.body ? JSON.parse(init.body) : null;
@@ -62,7 +62,7 @@ const server = ({ opps = [], quickWrite = (n, body) => quickOk(body), tdefaults 
     if (p === '/customers/' + CID + '/contacts') return res(200, { data: { items: [{ id: 'k1', code: 'LH-1', fullName: 'Chị Bình', phone: '0900000001', email: null, isPrimary: true, version: 1 }] } });
     if (p === '/quotes/my-defaults') return method === 'PUT' ? res(200, { data: { saved: true, ...body, updatedAt: null } }) : defaults ? res(200, { data: defaults }) : res(404, { error: { code: 'NOT_FOUND', message: 'x' } });
     if (/^\/quotes\/my-template-defaults\/[^/]+$/.test(p)) { const id = p.split('/')[3]; return method === 'PUT' ? res(200, { data: { saved: true, templateId: id, ...body, updatedAt: null } }) : res(200, { data: tdefaults[id] ? { saved: true, templateId: id, updatedAt: null, ...tdefaults[id] } : { saved: false, templateId: id, intro: '', terms: '', paymentInfo: '', note: '', updatedAt: null } }); }
-    if (p === '/quotes/templates') return res(200, { data: { items: TPL, canManage: false } });
+    if (p === '/quotes/templates') return res(200, { data: { items: templates, canManage: false } });
     if (p === '/quotes') return page([]);
     return res(404, { error: { code: 'NOT_FOUND', message: 'x' } });
   };
@@ -132,6 +132,14 @@ describe('Báo giá — trang "Tạo báo giá"', () => {
     try { await press(a.container, /^Tạo báo giá$/); assert.deepEqual(a.nav, ['/quotes/new']); assert.equal(modal(a.container), undefined, 'không có hộp thoại'); } finally { await a.unmount(); }
     const b = await mount(server(), { 'quote.read': 'ALL' });
     try { assert.equal(buttonByText(b.container, /^Tạo báo giá$/), undefined); } finally { await b.unmount(); }
+  });
+
+  it('loại báo giá mặc định là "Báo giá chung" dù máy chủ trả loại khác đứng trước; không có loại chung thì loại đầu tiên', async () => {
+    const first = tplOf('t-vrv', 'vrv-daikin', 'Báo giá VRV Daikin'); const general = tplOf('t-chung', 'chung', 'Báo giá chung');
+    const a = await openPage(server({ templates: [first, general] }));
+    try { const t = text(a.container); assert.ok(t.includes('Báo giá chung'), 'chọn sẵn Báo giá chung'); assert.ok(!t.includes('Báo giá VRV Daikin'), 'không chọn loại đứng đầu'); } finally { await a.unmount(); }
+    const b = await openPage(server({ templates: [first] }));
+    try { assert.ok(text(b.container).includes('Báo giá VRV Daikin'), 'không có loại chung => loại đầu tiên'); } finally { await b.unmount(); }
   });
 
   it('mở trang là thấy ngay đủ biểu mẫu với loại báo giá đầu tiên chọn sẵn: khối khách hàng, dòng hàng (cột riêng của loại), điều khoản của loại; đổi loại => cột riêng đổi theo', async () => {
