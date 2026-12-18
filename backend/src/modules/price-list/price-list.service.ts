@@ -8,6 +8,8 @@ import { DomainException } from '../../common/errors/domain.exception';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { ReadOutcome } from '../file-reader';
 import { parsePriceSheet } from './price-list.parse';
+import { parseSizedSheets } from './price-list.parse-sized';
+import { markedPrice, resolveSized, searchSized, type SizedItem } from './price-list.sized';
 import { readStoredAccessories, storedAccessories } from './price-list.accessory';
 import { FACTOR_ALL, factorKeyOfItem, factorKeyOfNode, isFactorTarget, parseFactor, parseProfitFactor, PROFIT_FACTOR_DEFAULT, profitPrice, resolveFactor, sellPrice } from './price-list.price';
 
@@ -36,7 +38,7 @@ export const priceListErrors = {
   readFailed: (code: string) => new DomainException(422, 'PRICE_FILE_' + code, 'Không đọc được tệp (' + code + ').'),
   notXlsx: () => new DomainException(422, 'PRICE_FILE_NOT_XLSX', 'Bảng giá phải là tệp Excel .xlsx.'),
   parse: (code: 'HEADER_NOT_FOUND' | 'NO_ITEMS') => new DomainException(422, 'PRICE_FILE_' + code, code === 'HEADER_NOT_FOUND'
-    ? 'Không thấy hàng tiêu đề có cột "Chi tiết" và cột giá nhập ("Đơn giá, chưa VAT" / "Giá mau vào" / "Giá nhập").'
+    ? 'Không thấy hàng tiêu đề: tệp VRV cần cột "Chi tiết" và cột giá nhập ("Đơn giá, chưa VAT" / "Giá mau vào" / "Giá nhập"); tệp cửa gió cần cột "Mã sản phẩm" hoặc "Tên sản phẩm", "Kích thước mặt" và "Giá mua vào".'
     : 'Tệp có hàng tiêu đề nhưng không có dòng nào có giá nhập.'),
   badTarget: () => new DomainException(400, 'INVALID_FACTOR_TARGET', 'Đối tượng đặt hệ số không hợp lệ.'),
   badFactor: () => new DomainException(400, 'INVALID_FACTOR', 'Hệ số phải là số lớn hơn 0, tối đa 5 chữ số nguyên và 4 chữ số thập phân (ví dụ 1.15).'),
@@ -46,7 +48,8 @@ const money = (v: bigint | null): string | null => (v === null ? null : v.toStri
 const dec = (v: Prisma.Decimal | null): string | null => (v === null ? null : v.toFixed(4).replace(/\.?0+$/, '') || '0');
 
 interface NodeRow { id: string; parentId: string | null; seq: number; level: number; label: string; nodeKey: string }
-interface ItemRow { id: string; nodeId: string; seq: number; itemKey: string; model: string; description: string; capacityKw: string; origin: string; unit: string; costVnd: bigint; vatPercent: number | null }
+interface ItemRow { id: string; nodeId: string; seq: number; itemKey: string; model: string; description: string; capacityKw: string; origin: string; unit: string; costVnd: bigint; vatPercent: number | null;
+  faceSize?: string; neckSize?: string; minSellVnd?: bigint | null; markup?: Prisma.Decimal | null }
 
 // Đường dẫn dòng cha của mỗi node: [gốc..chính nó].
 function pathsOf(nodes: readonly NodeRow[]): Map<string, NodeRow[]> {
@@ -73,21 +76,33 @@ function priceOf(item: ItemRow, path: readonly NodeRow[], factors: ReadonlyMap<s
 }
 
 const ITEM_SELECT = { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true, vatPercent: true } as const;
+const SIZED_SELECT = { faceSize: true, neckSize: true, minSellVnd: true, markup: true } as const;
+const sizedOf = (r: { itemKey: string; nodeId: string; model: string; faceSize: string; neckSize: string; costVnd: bigint; minSellVnd: bigint | null }): SizedItem =>
+  ({ itemKey: r.itemKey, nodeId: r.nodeId, model: r.model, faceSize: r.faceSize, neckSize: r.neckSize, costVnd: r.costVnd, minSellVnd: r.minSellVnd });
 const NODE_SELECT = { id: true, parentId: true, seq: true, level: true, label: true, nodeKey: true } as const;
 // Model cho người lập báo giá: giá bán + giá nhập (Owner 12/12/2026; không hệ số — QĐ-11) + đường dẫn dòng cha để chèn đúng chỗ.
-function userItem(it: ItemRow, paths: ReadonlyMap<string, NodeRow[]>, factors: ReadonlyMap<string, string>) {
+// Bảng giá theo kích thước (mục 8): KT mặt / KT cổ, giá bán tối thiểu, hệ số riêng của mã (lưới) — người lập cần để tính giá trên màn hình
+// và cảnh báo dưới giá tối thiểu. `sized` (cửa dài tính từ cửa 1000) ghi đè KT + giá mua; priceKey vẫn là khoá cửa 1000.
+type SizedOverride = { costVnd: bigint; minSellVnd: bigint | null; faceSize: string; neckSize: string; derived: boolean };
+function userItem(it: ItemRow, paths: ReadonlyMap<string, NodeRow[]>, factors: ReadonlyMap<string, string>, sized?: SizedOverride) {
   const path = paths.get(it.nodeId) ?? [];
   const p = priceOf(it, path, factors);
+  const size = it.faceSize ? {
+    faceSize: sized?.faceSize ?? it.faceSize, neckSize: sized?.neckSize ?? it.neckSize ?? '', minSellVnd: money(sized ? sized.minSellVnd : it.minSellVnd ?? null), markup: dec(it.markup ?? null),
+    ...(sized?.derived ? { derivedFrom: it.faceSize } : {}),
+  } : {};
   return {
+    ...size,
     key: it.itemKey, seq: it.seq, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, vatPercent: vatOf(it.vatPercent),
-    unitPriceVnd: money(p.sell), priceIssue: p.issue, costVnd: it.costVnd.toString(),   // giá vốn: Owner 12/12/2026 cho người lập báo giá thấy; hệ số thì không
+    unitPriceVnd: money(p.sell), priceIssue: p.issue, costVnd: (sized?.costVnd ?? it.costVnd).toString(),   // giá vốn: Owner 12/12/2026 cho người lập báo giá thấy; hệ số thì không
     path: path.map((n) => ({ key: n.nodeKey, level: n.level, label: n.label, seq: n.seq })),
   };
 }
 
 // ───── Tính giá các dòng báo giá lấy từ bảng giá (gọi từ đường lưu nháp của báo giá, trong transaction của nó) ─────
-export interface PricedLineIn { kind: 'ITEM' | 'SECTION'; priceKey?: string | null; priceFactor?: string | null }
-export interface PricedLineOut { index: number; unitPriceVnd: bigint; costPriceVnd: bigint; vatPercent: 8 | 10 | null; capacityKw?: string; origin?: string }
+// faceSize: KT mặt người lập gõ ở dòng (bảng giá theo kích thước, mục 8) — khác KT của mã => tính theo cửa cùng họ (price-list.sized.ts).
+export interface PricedLineIn { kind: 'ITEM' | 'SECTION'; priceKey?: string | null; priceFactor?: string | null; faceSize?: string | null }
+export interface PricedLineOut { index: number; unitPriceVnd: bigint; costPriceVnd: bigint; vatPercent: 8 | 10 | null; capacityKw?: string; origin?: string; faceSize?: string; neckSize?: string; minPriceVnd?: bigint | null; priceMarkup?: string | null }
 export interface PriceLineErr { field: string; code: string; message: string }
 export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonly PricedLineIn[]): Promise<{ priced: PricedLineOut[]; errs: PriceLineErr[] }> {
   const want = lines.map((l, index) => ({ l, index })).filter((x) => x.l.kind === 'ITEM' && x.l.priceKey);
@@ -99,8 +114,13 @@ export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonl
     return { priced: [], errs: want.map((x) => ({ field: 'lines[' + x.index + '].priceKey', code: 'PRICE_LIST_MISSING', message: 'Dòng ' + (x.index + 1) + ': loại báo giá này chưa có bảng giá đang dùng.' })) };
   }
   const keys = [...new Set(want.map((x) => x.l.priceKey as string))];
-  const items = await tx.priceItem.findMany({ where: { versionId: active.id, itemKey: { in: keys } }, select: { id: true, nodeId: true, seq: true, itemKey: true, model: true, description: true, capacityKw: true, origin: true, unit: true, costVnd: true, vatPercent: true } });
+  const items = await tx.priceItem.findMany({ where: { versionId: active.id, itemKey: { in: keys } }, select: { ...ITEM_SELECT, ...SIZED_SELECT } });
   const byKey = new Map(items.map((i) => [i.itemKey, i]));
+  // Bảng giá theo kích thước: các mã cùng dòng cha (để đổi KT mặt / tính cửa dài) — đọc một lần cho mọi dòng cha cần.
+  const sizedNodes = [...new Set(items.filter((i) => i.faceSize).map((i) => i.nodeId))];
+  const sibRows = sizedNodes.length ? await tx.priceItem.findMany({ where: { versionId: active.id, nodeId: { in: sizedNodes } }, select: { itemKey: true, nodeId: true, model: true, costVnd: true, ...SIZED_SELECT } }) : [];
+  const sibs = new Map<string, SizedItem[]>();
+  for (const r of sibRows) { const a = sibs.get(r.nodeId) ?? []; a.push(sizedOf(r)); sibs.set(r.nodeId, a); }
   const priced: PricedLineOut[] = [];
   for (const { l, index } of want) {
     const it = byKey.get(l.priceKey as string);
@@ -109,6 +129,15 @@ export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonl
     // Owner 14/12/2026: đơn giá = giá nhập × hệ số lợi nhuận của báo giá (thay hệ số Quản trị), mặc định 1.02.
     const pf = parseProfitFactor(l.priceFactor ?? PROFIT_FACTOR_DEFAULT);
     if (pf === null) { errs.push({ field: at + '.priceFactor', code: 'PRICE_FACTOR_TOO_LOW', message: 'Dòng ' + (index + 1) + ': hệ số lợi nhuận không được nhỏ hơn 1.' }); continue; }
+    if (it.faceSize) {   // mục 8: cửa gió theo kích thước — giá mua theo KT mặt, hệ số riêng của mã (lưới 1,3), giá bán tối thiểu
+      const rs = resolveSized(sizedOf(it), sibs.get(it.nodeId) ?? [], l.faceSize);
+      if (!rs.ok) { errs.push({ field: at + '.extra', code: rs.code, message: 'Dòng ' + (index + 1) + (rs.code === 'PRICE_SIZE_MISMATCH' ? ': KT mặt khác chiều cao của mã đã chọn — chọn mã đúng chiều cao.' : ': không có cửa dài 1000 cùng loại để tính KT mặt này — nhập giá tay (dòng gõ tay).') }); continue; }
+      const mk = rs.item.itemKey === it.itemKey ? dec(it.markup) : dec(sibRows.find((x) => x.itemKey === rs.item.itemKey)?.markup ?? null);
+      const sell = markedPrice(rs.costVnd, mk, pf);
+      if (sell === null) { errs.push({ field: at + '.unitPriceVnd', code: 'AMOUNT_OUT_OF_RANGE', message: 'Dòng ' + (index + 1) + ': đơn giá tính ra vượt giới hạn.' }); continue; }
+      priced.push({ index, unitPriceVnd: sell, costPriceVnd: rs.costVnd, vatPercent: vatOf(it.vatPercent), faceSize: rs.faceSize, neckSize: rs.neckSize, minPriceVnd: rs.minSellVnd, priceMarkup: mk });
+      continue;
+    }
     const sell = profitPrice(it.costVnd, pf);
     if (sell === null) { errs.push({ field: at + '.unitPriceVnd', code: 'AMOUNT_OUT_OF_RANGE', message: 'Dòng ' + (index + 1) + ': đơn giá tính ra vượt giới hạn.' }); continue; }
     priced.push({ index, unitPriceVnd: sell, costPriceVnd: it.costVnd, vatPercent: vatOf(it.vatPercent), capacityKw: it.capacityKw, origin: it.origin });
@@ -134,7 +163,9 @@ export async function writePriceDraft(prisma: DraftPrisma, audit: AuditPort, rea
   const out = await reader.read(input.buffer, { signal: input.signal });
   if (!out.ok) throw priceListErrors.readFailed(out.code);
   if (out.extract.kind !== 'xlsx') throw priceListErrors.notXlsx();
-  const r = parsePriceSheet(out.extract);
+  // Tệp giá VRV (cột "Chi tiết") trước; không có => bảng giá theo kích thước (cửa gió nhựa AMIV, PRICE_LIST_DESIGN mục 8).
+  const v0 = parsePriceSheet(out.extract);
+  const r = v0.ok || v0.code === 'NO_ITEMS' ? v0 : parseSizedSheets(out.extract);
   if (!r.ok) throw priceListErrors.parse(r.code);
   const nodeIds = r.nodes.map(() => randomUUID());
   const created = await prisma.$transaction(async (tx) => {
@@ -146,7 +177,7 @@ export async function writePriceDraft(prisma: DraftPrisma, audit: AuditPort, rea
     });
     // Node cha luôn đứng trước node con (thứ tự đọc) => chèn theo thứ tự là đủ cho khoá ngoại parent_id.
     await tx.priceNode.createMany({ data: r.nodes.map((n, i) => ({ id: nodeIds[i], versionId: v.id, parentId: n.parentIndex === null ? null : nodeIds[n.parentIndex], seq: n.seq, level: n.level, label: n.label, nodeKey: n.key })) });
-    await tx.priceItem.createMany({ data: r.items.map((it) => ({ versionId: v.id, nodeId: nodeIds[it.nodeIndex], seq: it.seq, itemKey: it.key, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, costVnd: it.costVnd, vatPercent: it.vatPercent })) });
+    await tx.priceItem.createMany({ data: r.items.map((it) => ({ versionId: v.id, nodeId: nodeIds[it.nodeIndex], seq: it.seq, itemKey: it.key, model: it.model, description: it.description, capacityKw: it.capacityKw, origin: it.origin, unit: it.unit, costVnd: it.costVnd, vatPercent: it.vatPercent, faceSize: it.faceSize ?? '', neckSize: it.neckSize ?? '', minSellVnd: it.minSellVnd ?? null, markup: it.markup ?? null })) });
     await audit.record(tx, {
       action: 'price_list.upload', entityType: 'price_list_version', entityId: v.id, entityCode: pl.code, summary: 'Tải bảng giá ' + pl.code + ' (bản nháp)',
       changes: { nodeCount: r.nodes.length, itemCount: r.items.length, skippedCount: r.skipped.length, accessoryCount: r.accessories.length }, actorEmployeeId: input.actorEmployeeId, requestId: input.requestId,
@@ -200,6 +231,17 @@ export class PriceListService implements OnModuleInit {
     if (term.length < SEARCH_MIN) return { priceList: { code: pl.code, name: pl.name }, items: [] };
     const active = await this.prisma.priceListVersion.findFirst({ where: { priceListId: pl.id, status: 'ACTIVE' }, select: { id: true } });
     if (!active) return { priceList: { code: pl.code, name: pl.name }, items: [] };
+    // Bảng giá theo kích thước (cửa gió nhựa): tìm từng từ + KT mặt trong bộ nhớ (một bản ~1.400 mã), cửa dài tính sẵn.
+    const sizedList = await this.prisma.priceItem.findFirst({ where: { versionId: active.id, faceSize: { not: '' } }, select: { id: true } });
+    if (sizedList) {
+      const all = await this.prisma.priceItem.findMany({ where: { versionId: active.id }, select: { ...ITEM_SELECT, ...SIZED_SELECT } });
+      const nodes = await this.prisma.priceNode.findMany({ where: { versionId: active.id }, select: NODE_SELECT });
+      const paths = pathsOf(nodes);
+      const labels = new Map([...paths].map(([id, p]) => [id, p.map((n) => n.label).join(' ')]));
+      const factors = await factorMap(this.prisma, pl.id);
+      const hits = searchSized(term, all.map((x) => ({ ...x, ...sizedOf(x) })), (id) => labels.get(id) ?? '', SEARCH_LIMIT);
+      return { priceList: { code: pl.code, name: pl.name }, items: hits.map((h) => userItem(h.item, paths, factors, h)) };
+    }
     const compact = term.replace(/\s+/g, '');
     const items = await this.prisma.priceItem.findMany({
       where: { versionId: active.id, OR: [{ model: { contains: compact, mode: 'insensitive' } }, { description: { contains: term, mode: 'insensitive' } }] },

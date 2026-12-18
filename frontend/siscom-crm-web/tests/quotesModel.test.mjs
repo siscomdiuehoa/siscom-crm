@@ -4,6 +4,7 @@
 import { describe, it } from 'node:test';
 import './quotesListPrintModel.test.mjs'; // Q8a: chạy kèm trong CI (không đổi danh sách tệp của CI)
 import './priceListModel.test.mjs'; // Bảng giá: chạy kèm trong CI (không đổi danh sách tệp của CI)
+import './priceListSized.test.mjs'; // Bảng giá theo kích thước (cửa gió nhựa): chạy kèm trong CI
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {

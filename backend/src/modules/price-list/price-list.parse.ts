@@ -24,8 +24,10 @@ const COST_HEADERS = ['gia mau vao', 'gia nhap', 'gia mua vao', 'gia goc', 'gia 
 const ROMAN = /^(?:x{0,3})(?:ix|iv|v?i{0,3})(?:\.|\b)/i;
 
 export interface ParsedNode { key: string; level: 1 | 2 | 3; label: string; parentIndex: number | null; seq: number }
-export interface ParsedItem { key: string; nodeIndex: number; seq: number; model: string; description: string; capacityKw: string; origin: string; unit: string; costVnd: bigint; vatPercent: 8 | 10 | null }
-export type SkipReason = 'NO_STT' | 'NO_PARENT' | 'BAD_COST' | 'BAD_FORMULA';
+export interface ParsedItem { key: string; nodeIndex: number; seq: number; model: string; description: string; capacityKw: string; origin: string; unit: string; costVnd: bigint; vatPercent: 8 | 10 | null;
+  // Bảng giá theo kích thước (price-list.parse-sized.ts, mục 8): KT mặt / KT cổ, giá bán tối thiểu, hệ số giá bán riêng (lưới '1.3'). Bảng giá VRV: để trống.
+  faceSize?: string; neckSize?: string; minSellVnd?: bigint | null; markup?: string | null }
+export type SkipReason = 'NO_STT' | 'NO_PARENT' | 'BAD_COST' | 'BAD_FORMULA' | 'NO_COST';
 export interface Skipped { row: number; reason: SkipReason; text: string }
 export type ParseResult = { ok: true; sheet: string; nodes: ParsedNode[]; items: ParsedItem[]; skipped: Skipped[]; accessories: ParsedAccessory[] } | { ok: false; code: 'HEADER_NOT_FOUND' | 'NO_ITEMS' };
 

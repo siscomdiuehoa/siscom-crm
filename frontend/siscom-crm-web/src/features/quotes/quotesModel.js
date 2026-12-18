@@ -2,7 +2,7 @@
 // Tiền và số lượng luôn là CHUỖI (API trả chuỗi vì tổng có thể vượt số nguyên an toàn của JavaScript); mọi phép tính dùng BigInt, không Number.
 // Tạm tính ở đây CHỈ để người soạn thấy ngay; số chính thức luôn là số máy chủ trả về sau khi lưu (máy chủ bỏ qua mọi tổng của trình duyệt).
 
-import { parseProfitFactor, plNumbers, profitFactorText } from './priceListModel.js';
+import { faceOfExtra, parseProfitFactor, plNumbers, profitFactorText } from './priceListModel.js';
 import { SALE_KEYS, normParam, pricingOf, validatePricing, regroupable, oneCharEdit } from './quotePricing.js';
 
 const QTY_RE = /^([0-9]{1,6})(?:\.([0-9]{1,3}))?$/;
@@ -156,6 +156,8 @@ export function fromVersion(v) {
       quantity: l.quantity == null ? '' : fmtQty(l.quantity).replace(/\./g, ''), unitPriceVnd: l.unitPriceVnd == null ? '' : liveVnd(l.unitPriceVnd),
       vatPercent: l.vatPercent == null ? null : l.vatPercent, costPriceVnd: l.costPriceVnd == null ? '' : liveVnd(l.costPriceVnd),
       priceKey: l.priceKey || null, sectionLevel: l.sectionLevel || null,
+      // Bảng giá theo kích thước (mục 8): KT đã tính giá, giá bán tối thiểu, hệ số riêng (lưới) — chỉ ở giao diện, không gửi lại.
+      ...(l.priceKey && l.kind === 'ITEM' && faceOfExtra(l.extra, v.columns) ? { plFace: faceOfExtra(l.extra, v.columns), minSellVnd: l.minPriceVnd == null ? '' : liveVnd(l.minPriceVnd), markup: l.priceMarkup || null } : {}),
     })),
   };
 }

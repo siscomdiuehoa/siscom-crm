@@ -144,3 +144,23 @@ Khi lưu nháp, ô Công suất / Xuất xứ còn trống của dòng bảng gi
   (`price-list.controller.spec`), khoá tư vấn (`price-list.lock.spec`), lưu dòng từ bảng giá và quyền giá vốn (`quotes.price-lines.spec`).
 - Giao diện: chèn / xoá / đánh số (`tests/priceListModel.test.mjs`), thanh trang con, bố cục in `siscom-pl1`.
 - Đã chạy thử trên CSDL thử với tệp giá giả và tệp thật (chỉ kiểm số đếm và dòng cha, không in giá).
+
+## 8. Bảng giá theo kích thước — Cửa gió nhựa (Owner chốt 18/12/2026)
+
+Đặc tả: `siscom-tien-do/DAC-TA_CUA-GIO-NHUA_2026-12-18.md` (Q1=B, Q2=A, Q3=B, Q4=A, Q5=A, Q6=A, Q7=1,3).
+
+- **Đọc tệp** (`price-list.parse-sized.ts`): dùng khi bộ đọc VRV không nhận ra tiêu đề. Nhận các cột: STT, Mã sản phẩm, Tên sản phẩm,
+  Kích thước mặt / KT phủ bì, Kích thước cổ, Giá mua vào / Giá áp dụng, Giá tối thiểu / Giá bán lẻ, Giá lưới. Ô gộp được bỏ bản sao.
+  Mỗi dòng có giá lưới sinh thêm một mã `LUOI <mã cửa>` (mô tả "Lưới lọc bụi", hệ số riêng 1,3). Sheet phi tiêu chuẩn sinh thêm
+  bản Eco/Plus (×1,2) và Luxury (×1,3) theo giá Standard. Hàng có mã mà không có giá mua ghi lý do `NO_COST` (bỏ qua).
+- **CSDL** (migration `20261218000000_price_item_sizes`, chỉ thêm cột): `price_item.face_size / neck_size / min_sell_vnd / markup`,
+  `quote_line.min_price_vnd / price_markup`. Rollback viết sẵn `docs/PRICE_ITEM_SIZES_ROLLBACK.sql.txt` (chỉ DB thử / khôi phục).
+- **Tính giá** (`price-list.sized.ts`): KT mặt có trong bảng → lấy đúng mã đó. Không có → lấy cửa dài 1000 cùng loại, cùng chiều cao:
+  giá mua = giá cửa 1000 × (dài / 1000), nhân thêm 1,07 khi dài ≥ 3800 mm; KT cổ = dài + (cổ − mặt của cửa 1000). Khác chiều cao
+  → lỗi `PRICE_SIZE_MISMATCH`; không có cửa 1000 → `PRICE_SIZE_NO_BASE`. Đơn giá = ROUNDUP(giá mua × hệ số riêng × hệ số lợi nhuận, −3).
+  Giá tối thiểu cũng tính theo chiều dài; đơn giá dưới giá tối thiểu chỉ cảnh báo đỏ, vẫn lưu.
+- **Trang báo giá**: ô tìm hiểu "mã/tên + KT mặt" (cửa dài ngoài bảng hiện "tính từ 1000×H"); ô "Kèm lưới lọc bụi" thêm lưới cùng KT,
+  cùng SL ngay sau cửa (SL đổi thì lưới theo, xoá cửa thì lưới bỏ theo); sửa KT mặt trong bảng thì CRM tra lại giá và KT cổ.
+  Cửa mới chèn ngay sau dòng cùng loại gần nhất. Không in mã AMIV.
+- **Kiểm thử**: `price-list.parse-sized.spec`, `price-list.sized.spec`, `quotes.price-lines.spec` (cửa gió), `tests/priceListSized.test.mjs`.
+  Đã chạy thử với tệp thật trên CSDL thử: 134 dòng cha, 1.354 mã (667 lưới), bỏ qua 49 hàng không có giá (đèn LED).

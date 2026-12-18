@@ -102,4 +102,18 @@ describe('Bảng giá — đọc dòng khi lưu nháp', () => {
     expect(r.rows[1].extra).toEqual({ cong_suat_kw: '2.8', xuat_xu: 'Nhật Bản' });
     expect(r.rows[2].extra).toEqual({});
   });
+  it('cửa gió nhựa (mục 8): KT mặt / KT cổ trống => điền từ bảng giá; lưu giá bán tối thiểu + hệ số riêng của mã', () => {
+    const cgnCols = [{ key: 'kt_mat', label: 'KT mặt', unit: 'mm' }, { key: 'kt_co', label: 'KT cổ', unit: 'mm' }];
+    const r = parseLines([
+      dto({ quantity: '2', priceKey: K('c'), extra: { kt_mat: '5600x150' } }),
+      dto({ quantity: '2', priceKey: K('d') }),
+    ], 'QUOTE', new Set(cgnCols.map((c) => c.key)), 10);
+    expect(r.errs).toEqual([]);
+    applyPriced(r, [
+      { index: 0, unitPriceVnd: 612000n, costPriceVnd: 599200n, vatPercent: null, faceSize: '5600x150', neckSize: '5578x128', minPriceVnd: 719040n, priceMarkup: null },
+      { index: 1, unitPriceVnd: 27000n, costPriceVnd: 20000n, vatPercent: null, faceSize: '1000x150', neckSize: '', minPriceVnd: null, priceMarkup: '1.3' },
+    ], 'QUOTE', cgnCols);
+    expect(r.rows[0]).toMatchObject({ extra: { kt_mat: '5600x150', kt_co: '5578x128' }, minPriceVnd: 719040n, priceMarkup: null, unitPriceVnd: 612000n });
+    expect(r.rows[1]).toMatchObject({ extra: { kt_mat: '1000x150' }, minPriceVnd: null, priceMarkup: '1.3' });
+  });
 });

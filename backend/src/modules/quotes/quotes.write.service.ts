@@ -117,13 +117,14 @@ const PRICE_KEY = /^[0-9a-f]{64}$/;
 // VAT theo dòng: model có mức VAT trong bảng giá => dùng mức đó (ghi đè mức gửi lên); VAT cho cả báo giá => bỏ qua mức của model.
 // Cột riêng nhận kW / xuất xứ của loại báo giá (tìm theo tên cột, không phân biệt dấu) — giống plExtra ở giao diện.
 const foldText = (s: unknown): string => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
-function listColumns(columns: unknown): { capacity: string[]; origin: string[] } {
-  const out = { capacity: [] as string[], origin: [] as string[] };
+function listColumns(columns: unknown): { capacity: string[]; origin: string[]; face: string[]; neck: string[] } {
+  const out = { capacity: [] as string[], origin: [] as string[], face: [] as string[], neck: [] as string[] };
   for (const c of Array.isArray(columns) ? columns : []) {
     if (typeof c !== 'object' || c === null) continue;
     const key = String((c as { key?: unknown }).key ?? ''); if (!key) continue;
     const n = foldText((c as { label?: unknown }).label) + ' ' + foldText(key);
     if (/kw|cong suat/.test(n)) out.capacity.push(key); else if (/xuat xu|nuoc san xuat|origin/.test(n)) out.origin.push(key);
+    else if (/kt mat|kich thuoc mat|kt_mat|face/.test(n)) out.face.push(key); else if (/kt co|kich thuoc co|kt_co|neck/.test(n)) out.neck.push(key);
   }
   return out;
 }
@@ -142,6 +143,10 @@ export function applyPriced(parsed: ParsedLines, priced: readonly PricedLineOut[
     const extra = { ...((row.extra ?? {}) as Record<string, string>) };
     const fill = (keys: string[], v: string | undefined) => { const t = (v ?? '').trim(); if (t) for (const k of keys) if (!String(extra[k] ?? '').trim()) extra[k] = t; };
     fill(lc.capacity, p.capacityKw); fill(lc.origin, p.origin);
+    // Bảng giá theo kích thước (mục 8): KT mặt / KT cổ trống => điền; giá bán tối thiểu + hệ số riêng của mã (lưới) lưu theo dòng.
+    fill(lc.face, p.faceSize); fill(lc.neck, p.neckSize);
+    if (p.minPriceVnd !== undefined) row.minPriceVnd = p.minPriceVnd;
+    if (p.priceMarkup !== undefined) row.priceMarkup = p.priceMarkup;
     row.extra = extra as Prisma.InputJsonValue;
   }
 }
@@ -324,7 +329,9 @@ export class QuotesWriteService {
       errs.push(...parsed.errs);
       // Bảng giá: dòng có priceKey lấy đơn giá + giá vốn do máy chủ tính từ bảng giá đang dùng của loại báo giá (giá nhập × hệ số).
       if (!parsed.errs.length) {
-        const pr = await priceQuoteLines(tx, q.templateId, dto.lines.map((l, i) => ({ kind: l.kind, priceKey: l.priceKey, priceFactor: (parsed.rows[i] as { priceFactor?: string | null } | undefined)?.priceFactor ?? null })));
+        const faceKeys = listColumns(cur.columns).face;
+        const faceOf = (l: { extra?: Record<string, unknown> | null }): string | null => { for (const k of faceKeys) { const v = l.extra?.[k]; if (typeof v === 'string' && v.trim()) return v; } return null; };
+        const pr = await priceQuoteLines(tx, q.templateId, dto.lines.map((l, i) => ({ kind: l.kind, priceKey: l.priceKey, priceFactor: (parsed.rows[i] as { priceFactor?: string | null } | undefined)?.priceFactor ?? null, faceSize: faceOf(l) })));
         errs.push(...pr.errs);
         applyPriced(parsed, pr.priced, cur.vatMode as VatMode, cur.columns);
       }
