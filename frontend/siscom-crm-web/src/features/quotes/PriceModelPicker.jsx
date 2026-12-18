@@ -1,7 +1,7 @@
 import React from 'react';
 import { Input } from '../../ds/index.js';
 import { fmtVnd } from './quotesModel.js';
-import { profitUnitPrice } from './priceListModel.js';
+import { itemUnitPrice } from './priceListModel.js';
 
 // Bảng giá (docs/PRICE_LIST_DESIGN.md mục 4): ô "Thêm model" của màn hình soạn báo giá. Gõ từ 2 ký tự => tối đa 20 gợi ý từ bảng giá đang dùng
 // (mã, dòng cha gần nhất, kW, GIÁ BÁN = giá nhập × hệ số lợi nhuận của báo giá — Owner 14/12/2026). Chọn => onPick(item); màn hình soạn tự chèn dòng cha và đưa con trỏ vào ô SL.
@@ -11,7 +11,7 @@ const list = { listStyle: 'none', margin: 0, padding: 0, maxHeight: 320, overflo
 const opt = (active) => ({ display: 'flex', gap: 10, alignItems: 'baseline', width: '100%', textAlign: 'left', padding: '6px 10px', border: 0, cursor: 'pointer', background: active ? 'var(--surface-sunken)' : 'transparent', color: 'inherit', font: 'var(--type-sm)' });
 const parentOf = (it) => { const p = it.path || []; return p.length ? p[p.length - 1].label.replace(/\s+/g, ' ') : ''; };
 
-export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListName, profitFactor }) {
+export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListName, profitFactor, filterFactor, sized }) {
   const ctl = ui.customerApi.quotes;
   const [q, setQ] = React.useState('');
   const [st, setSt] = React.useState({ items: [], loading: false, error: null, term: '' });
@@ -39,12 +39,14 @@ export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListNa
     else if (e.key === 'Escape') setQ('');
   };
   // Owner 14/12/2026: giá gợi ý = giá nhập × hệ số lợi nhuận đang nhập trên báo giá (không còn hệ số Quản trị).
-  const priceOf = (it) => { const p = it.costVnd ? profitUnitPrice(it.costVnd, profitFactor) : ''; return p || (it.unitPriceVnd ? fmtVnd(it.unitPriceVnd) : ''); };
+  // Cửa gió (mục 8): giá lưới = giá mua × hệ số lưới (itemUnitPrice); cửa dài ngoài bảng: máy chủ đã tính sẵn giá mua theo KT đã gõ.
+  const priceOf = (it) => { const p = itemUnitPrice(it, profitFactor, filterFactor); return p || (it.unitPriceVnd ? fmtVnd(it.unitPriceVnd) : ''); };
+  const codeOf = (it) => (it.derivedFrom && it.faceSize ? String(it.model).replace(it.derivedFrom, it.faceSize) : it.model);
   const term = q.trim();
   return (
     <div style={box} aria-label="Thêm model từ bảng giá">
       <div style={{ maxWidth: 420 }} onKeyDown={onKey}>
-        <Input label={'Thêm model' + (priceListName ? ' — ' + priceListName : '')} size="sm" autoComplete="off" maxLength={100} placeholder="Gõ mã model, ví dụ RXMQ5" value={q} onChange={(e) => setQ(e.target.value)} disabled={disabled} />
+        <Input label={'Thêm model' + (priceListName ? ' — ' + priceListName : '')} size="sm" autoComplete="off" maxLength={100} placeholder={sized ? 'Gõ mã hoặc tên + KT mặt, ví dụ khung viền 15mm 5600x150' : 'Gõ mã model, ví dụ RXMQ5'} value={q} onChange={(e) => setQ(e.target.value)} disabled={disabled} />
       </div>
       {term.length >= MIN ? (
         st.error ? <div role="alert" style={{ font: 'var(--type-caption)', color: 'var(--error-text)' }}>{st.error.title + (st.error.message ? ' — ' + st.error.message : '')}</div>
@@ -54,15 +56,15 @@ export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListNa
             {st.items.map((it, i) => (
               <li key={it.key} role="option" aria-selected={i === active}>
                 <button type="button" style={opt(i === active)} onMouseEnter={() => setActive(i)} onClick={() => pick(it)} disabled={disabled}>
-                  <b style={{ minWidth: 120 }}>{it.model}</b>
+                  <b style={{ minWidth: 120 }}>{codeOf(it)}</b>
                   <span style={{ flex: 1, minWidth: 0, color: 'var(--text-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{parentOf(it)}</span>
-                  <span style={{ whiteSpace: 'nowrap', color: 'var(--text-3)' }}>{it.capacityKw ? it.capacityKw + ' kW' : ''}</span>
+                  <span style={{ whiteSpace: 'nowrap', color: 'var(--text-3)' }}>{it.faceSize ? it.faceSize + (it.derivedFrom ? ' (tính từ ' + it.derivedFrom + ')' : '') : it.capacityKw ? it.capacityKw + ' kW' : ''}</span>
                   <span style={{ whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', minWidth: 110, textAlign: 'right' }}>{priceOf(it)}</span>
                 </button>
               </li>
             ))}
           </ul>
-      ) : <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Chọn model, hoặc gõ mã model ngay trong ô Nội dung của bảng rồi bấm Enter => CRM tự thêm dòng cha, kW, xuất xứ, đơn giá, VAT và đưa con trỏ vào ô số lượng. Đơn giá và VAT theo bảng giá, máy chủ tính lại khi lưu.</div>}
+      ) : <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{sized ? 'Gõ mã hoặc tên cửa kèm KT mặt (ví dụ 3000x150) rồi chọn: cửa dài ngoài bảng tính từ cửa dài 1000 cùng loại (từ 3800 mm nhân thêm hao hụt 1,07). Sửa KT mặt ngay trong bảng thì CRM tra lại giá; máy chủ tính lại khi lưu.' : 'Chọn model, hoặc gõ mã model ngay trong ô Nội dung của bảng rồi bấm Enter => CRM tự thêm dòng cha, kW, xuất xứ, đơn giá, VAT và đưa con trỏ vào ô số lượng. Đơn giá và VAT theo bảng giá, máy chủ tính lại khi lưu.'}</div>}
     </div>
   );
 }

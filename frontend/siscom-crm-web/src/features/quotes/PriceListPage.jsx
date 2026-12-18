@@ -13,7 +13,7 @@ const note = { font: 'var(--type-caption)', color: 'var(--text-3)' };
 const th = { padding: '6px 6px', textAlign: 'left', font: 'var(--type-caption)', color: 'var(--text-3)', fontWeight: 600, whiteSpace: 'nowrap', borderBottom: '1px solid var(--border-subtle)' };
 const td = { padding: '4px 6px', verticalAlign: 'middle', borderBottom: '1px solid var(--border-subtle)', font: 'var(--type-sm)' };
 const num = { ...td, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
-const REASON = { NO_STT: 'Có chữ, không giá, không STT', NO_PARENT: 'Có giá nhưng chưa có dòng cha phía trên', BAD_COST: 'Ô giá nhập không phải số nguyên dương', BAD_FORMULA: 'Công thức cột Số lượng không đọc được — hàng đi kèm này không tự thêm' };
+const REASON = { NO_COST: 'Có mã nhưng không có giá mua (hoa văn, màu, hàng chưa có giá)', NO_STT: 'Có chữ, không giá, không STT', NO_PARENT: 'Có giá nhưng chưa có dòng cha phía trên', BAD_COST: 'Ô giá nhập không phải số nguyên dương', BAD_FORMULA: 'Công thức cột Số lượng không đọc được — hàng đi kèm này không tự thêm' };
 const SOURCE = { ITEM: 'riêng model', NODE: 'theo dòng cha', ALL: 'chung' };
 const dt = (s) => (s ? new Date(s).toLocaleString('vi-VN') : '');
 const normFactor = (s) => String(s || '').trim().replace(',', '.');

@@ -82,7 +82,7 @@ describe('Báo giá — giá vốn [QB23]', () => {
   });
   // Owner 14/12/2026: thêm priceFactor (hệ số lợi nhuận) — đi cùng giá vốn vì hệ số + đơn giá suy ra giá nhập; dạng không giá vốn KHÔNG có.
   it('dạng CÓ giá vốn: thêm đúng HAI khoá costPriceVnd + priceFactor; chưa nhập => null', () => {
-    expect(Object.keys(toLineWithCost(line)).sort()).toEqual(['amountVnd', 'costPriceVnd', 'description', 'extra', 'kind', 'lineNo', 'note', 'priceFactor', 'priceKey', 'quantity', 'sectionLevel', 'unit', 'unitPriceVnd', 'vatPercent']);
+    expect(Object.keys(toLineWithCost(line)).sort()).toEqual(['amountVnd', 'costPriceVnd', 'description', 'extra', 'kind', 'lineNo', 'minPriceVnd', 'note', 'priceFactor', 'priceKey', 'priceMarkup', 'quantity', 'sectionLevel', 'unit', 'unitPriceVnd', 'vatPercent']);
     expect(toLineWithCost(line).costPriceVnd).toBe('250000');
     expect(toLineWithCost({ ...line, costPriceVnd: null }).costPriceVnd).toBeNull();
     expect(toLineWithCost({ ...line, priceFactor: { toString: () => '1.02' } }).priceFactor).toBe('1.02');

@@ -2,7 +2,7 @@
 // Tiền và số lượng luôn là CHUỖI (API trả chuỗi vì tổng có thể vượt số nguyên an toàn của JavaScript); mọi phép tính dùng BigInt, không Number.
 // Tạm tính ở đây CHỈ để người soạn thấy ngay; số chính thức luôn là số máy chủ trả về sau khi lưu (máy chủ bỏ qua mọi tổng của trình duyệt).
 
-import { parseProfitFactor, plNumbers, profitFactorText } from './priceListModel.js';
+import { faceOfExtra, FILTER_FACTOR_DEFAULT, isFilterRow, parseProfitFactor, plNumbers, profitFactorText } from './priceListModel.js';
 import { SALE_KEYS, normParam, pricingOf, validatePricing, regroupable, oneCharEdit } from './quotePricing.js';
 
 const QTY_RE = /^([0-9]{1,6})(?:\.([0-9]{1,3}))?$/;
@@ -91,6 +91,7 @@ export function validateDraft(f) {
   const lines = f.lines || [];
   if (lines.length > MAX_LINES) { e.lines = 'Tối đa ' + MAX_LINES + ' dòng mỗi phiên bản.'; return e; }
   if (f.vatMode === 'QUOTE' && f.vatPercent !== 8 && f.vatPercent !== 10 && lines.some((l) => l.kind === 'ITEM')) e.vatPercent = 'Chọn mức VAT cho cả báo giá.';
+  if (f.filterFactor !== undefined && parseProfitFactor(f.filterFactor) === null) e.filterFactor = 'Hệ số lưới từ 1 trở lên, tối đa 4 chữ số thập phân (ví dụ 1,2).';
   if (f.profitFactor !== undefined && parseProfitFactor(f.profitFactor) === null) e.profitFactor = 'Hệ số lợi nhuận từ 1 trở lên, tối đa 4 chữ số thập phân (ví dụ 1,02).';
   lines.forEach((l, i) => {
     const k = 'lines[' + i + '].';
@@ -121,7 +122,10 @@ export function toSaveBody(f, version) {
     if (l.kind !== 'ITEM') return { kind: 'SECTION', description: String(l.description || '').trim(), ...(txt(l.note) ? { note: txt(l.note) } : {}), ...pl, ...(l.sectionLevel ? { sectionLevel: l.sectionLevel } : {}) };
     const o = { kind: 'ITEM', description: String(l.description || '').trim(), unit: String(l.unit || '').trim(), quantity: normQty(l.quantity), ...(l.priceKey ? pl : { unitPriceVnd: normVnd(l.unitPriceVnd) }) };
     if (f.vatMode === 'LINE') o.vatPercent = l.vatPercent;
-    if (l.priceKey && f.profitFactor !== undefined && parseProfitFactor(f.profitFactor) !== null) o.priceFactor = parseProfitFactor(f.profitFactor);   // Owner 14/12/2026
+    if (l.priceKey && isFilterRow(l)) {   // lưới (Owner 18/12/2026): gửi hệ số lưới
+      const ff = parseProfitFactor(f.filterFactor === undefined ? FILTER_FACTOR_DEFAULT : f.filterFactor);
+      if (ff !== null) o.priceFactor = ff;
+    } else if (l.priceKey && f.profitFactor !== undefined && parseProfitFactor(f.profitFactor) !== null) o.priceFactor = parseProfitFactor(f.profitFactor);   // Owner 14/12/2026
     if (f.costVisible && !l.priceKey) o.costPriceVnd = String(l.costPriceVnd || '').trim() === '' ? null : normVnd(l.costPriceVnd);
     if (txt(l.note)) o.note = txt(l.note);
     const extra = Object.fromEntries(Object.entries(l.extra || {}).filter(([, v]) => String(v == null ? '' : v).trim() !== '').map(([k, v]) => [k, String(v).trim()]));
@@ -139,6 +143,7 @@ export const moveLine = (arr, i, d) => { const j = i + d; if (j < 0 || j >= arr.
 // Phiên bản của API => biểu mẫu soạn. Loại "một mức VAT": mức chung = mức của dòng hàng đầu (bản chép trong phiên bản);
 // chưa có dòng hàng => MẶC ĐỊNH 10 % (DEFAULT_VAT, Owner chốt 07/12/2026, thay quy tắc "để trống" Q7-R1-03 của 26/11); người soạn sửa được. Không lấy VAT của loại hiện tại vì loại có thể đã sửa / ngừng dùng.
 export const DEFAULT_VAT = 10;
+const rawFilter = (l) => l.kind === 'ITEM' && !!l.priceKey && !!l.priceMarkup && l.minPriceVnd == null;   // dòng lưới đã lưu
 export function fromVersion(v) {
   const items = (v.lines || []).filter((l) => l.kind === 'ITEM');
   const c = v.client || {}; const q = v.quoter || {};
@@ -150,12 +155,16 @@ export function fromVersion(v) {
     intro: v.intro || '', terms: v.terms || '', paymentInfo: v.paymentInfo || '', note: v.note || '',
     pricing: pricingOf(v),
     // Hệ số lợi nhuận của báo giá bảng giá (Owner 14/12/2026): lấy từ dòng model bảng giá đầu tiên; chưa có => 1,02.
-    profitFactor: profitFactorText(((v.lines || []).find((l) => l.kind === 'ITEM' && l.priceKey && l.priceFactor) || {}).priceFactor),
+    profitFactor: profitFactorText(((v.lines || []).find((l) => l.kind === 'ITEM' && l.priceKey && l.priceFactor && !rawFilter(l)) || {}).priceFactor),
+    // Hệ số lưới (Owner 18/12/2026): hệ số máy chủ đã dùng cho dòng lưới đầu tiên; chưa có => 1,2.
+    filterFactor: (((v.lines || []).find(rawFilter) || {}).priceMarkup || FILTER_FACTOR_DEFAULT).replace('.', ','),
     lines: (v.lines || []).map((l) => ({
       kind: l.kind, description: l.description || '', unit: l.unit || '', note: l.note || '', extra: { ...(l.extra || {}) },
       quantity: l.quantity == null ? '' : fmtQty(l.quantity).replace(/\./g, ''), unitPriceVnd: l.unitPriceVnd == null ? '' : liveVnd(l.unitPriceVnd),
       vatPercent: l.vatPercent == null ? null : l.vatPercent, costPriceVnd: l.costPriceVnd == null ? '' : liveVnd(l.costPriceVnd),
       priceKey: l.priceKey || null, sectionLevel: l.sectionLevel || null,
+      // Bảng giá theo kích thước (mục 8): KT đã tính giá, giá bán tối thiểu, hệ số riêng (lưới) — chỉ ở giao diện, không gửi lại.
+      ...(l.priceKey && l.kind === 'ITEM' && faceOfExtra(l.extra, v.columns) ? { plFace: faceOfExtra(l.extra, v.columns), minSellVnd: l.minPriceVnd == null ? '' : liveVnd(l.minPriceVnd), markup: l.priceMarkup || null } : {}),
     })),
   };
 }
