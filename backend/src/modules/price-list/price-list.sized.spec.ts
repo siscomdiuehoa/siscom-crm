@@ -1,4 +1,4 @@
-import { deriveNeck, lengthCost, markedPrice, resolveSized, searchSized, type SizedItem } from './price-list.sized';
+import { deriveNeck, lengthCost, markedPrice, resolveSized, searchSized, sizedSellPrice, type SizedItem } from './price-list.sized';
 import { parseProfitFactor } from './price-list.price';
 
 // MỌI số ở đây là giả.
@@ -92,5 +92,19 @@ describe('searchSized — ô "Thêm model" của bảng giá cửa gió', () => 
     const r = searchSized('TST-15B-5600x150', ITEMS, labels, 20);
     expect(r).toEqual([{ item: ITEMS[1], costVnd: 599200n, minSellVnd: 719040n, faceSize: '5600x150', neckSize: '5578x128', derived: true }]);
     expect(searchSized('TST-15B-5600x200', ITEMS, labels, 20)).toEqual([]);
+  });
+});
+
+describe('sizedSellPrice — Owner 18/12/2026: đơn giá = giá tối thiểu bán cho khách trực tiếp × hệ số lợi nhuận', () => {
+  const pf = (x: string) => parseProfitFactor(x) as bigint;
+  it('có giá tối thiểu => lấy giá tối thiểu (hệ số 1 => đúng bằng), không dùng giá mua', () => {
+    expect(String(sizedSellPrice(100_000n, 142_000n, null, pf('1')))).toBe('142000');
+    expect(String(sizedSellPrice(100_000n, 142_000n, null, pf('1.1')))).toBe('157000');   // 156.200 làm tròn lên nghìn
+  });
+  it('cửa dài: giá tối thiểu đã nhân theo chiều dài (và 1,07) => làm tròn lên nghìn', () => {
+    expect(String(sizedSellPrice(599_200n, 850_864n, null, pf('1')))).toBe('851000');
+  });
+  it('không có giá tối thiểu (lưới) => giá mua × hệ số riêng × hệ số lợi nhuận', () => {
+    expect(String(sizedSellPrice(20_000n, null, '1.3', pf('1')))).toBe('26000');
   });
 });

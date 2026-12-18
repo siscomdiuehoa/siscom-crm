@@ -8,7 +8,7 @@ import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liv
 import { colMinCh, sideStep, insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, headerLabels, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
 import { applyProfitFactor, accChoices, accChoose, accFromLines, insertModel, isOutdoorItem, lineModel, needsPositions, outdoorSystems, pickTyped, pickVariant, plNumbers, removeLineAt, replaceTyped, sameCode, swapLine, syncAccessories, variantCandidates } from './priceListModel.js';
-import { addFilterAfter, belowMin, faceOfExtra, familyOf, filterQuery, isSized, pendingResize, pickFilter, resizeAt, sizeCols, syncFilters } from './priceListModel.js';
+import { addFilterAfter, belowMin, faceOfExtra, familyOf, filterQuery, insertFamily, isSized, pendingResize, pickFamily, pickFilter, PROFIT_FACTOR_DEFAULT, resizeAt, sizeCols, syncFilters } from './priceListModel.js';
 import { PriceModelPicker } from './PriceModelPicker.jsx';
 
 // Báo giá Q7: màn hình SOẠN bản nháp (docs/QUOTES_DESIGN.md mục 8 điểm 2, mục 10). Hai khối đầu trang; bảng dòng hàng nhập trực tiếp với các cột
@@ -162,6 +162,19 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
       if (!r.ok) { ui.toast({ tone: 'danger', title: 'Không tìm được model', message: (r.error && r.error.message) || 'Thử lại sau.' }); return true; }
       const items = (r.data && r.data.items) || [];
       const it = pickTyped(items, text, fRef.current.lines);
+      const fam = !it && sizeCols(cols).face ? pickFamily(items, text) : null;
+      if (fam) {   // cửa gió (Owner 18/12/2026): gõ họ mã => dòng cha + dòng chờ KT mặt; nhập KT mặt thì CRM tính giá
+        const cur = fRef.current.lines[i];
+        if (!cur || String(cur.description || '').trim() !== text) return true;
+        const miss = needsPositions(fRef.current.lines, posRef.current);
+        if (miss.length) { const rp = await ctl.pricePositions(priceTemplateId, miss.slice(0, 500)); if (rp.ok) posRef.current = { ...posRef.current, ...rp.data }; }
+        const r2 = insertFamily(fRef.current.lines, i, fam.item, fam.family, cols, posRef.current);
+        fRef.current = { ...fRef.current, lines: r2.lines }; setF((x) => ({ ...x, lines: r2.lines })); setSavedAt(null);
+        if (fam.others.length) ui.toast({ tone: 'info', title: 'Đã chọn ' + fam.family, message: 'Cũng có: ' + fam.others.slice(0, 4).join(', ') + '. Gõ đủ mã nếu cần loại khác.' });
+        const fk = sizeCols(cols).face;
+        setTimeout(() => { const el = document.querySelector('input[data-r="' + r2.index + '"][data-k="extra.' + fk + '"]'); if (el) el.focus(); }, 0);
+        return true;
+      }
       if (!it) { ui.toast({ tone: 'info', title: items.length ? 'Có ' + items.length + ' model khớp "' + text + '"' : 'Không thấy model "' + text + '" trong bảng giá', message: items.length ? 'Gõ đủ mã model hoặc chọn trong ô "Thêm model".' : 'Dòng giữ nguyên như đã gõ (dòng gõ tay).' }); return true; }
       const cur = fRef.current.lines[i];
       if (!cur || String(cur.description || '').trim() !== text) return true;   // người lập đã sửa hàng trong lúc chờ
@@ -259,7 +272,12 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
           const now = fRef.current.lines; const l = now[job.index];
           if (!l || faceOfExtra(l.extra, cols) !== job.face) continue;   // người lập đã gõ tiếp
           const hit = r.ok ? ((r.data && r.data.items) || []).find((it) => familyOf(it.model) === familyOf(l.model) && it.faceSize === job.face) : null;
-          const out = hit ? resizeAt(now, job.index, hit, cols) : now.map((y, j) => (j === job.index ? { ...y, plFace: job.face, costPriceVnd: '', unitPriceVnd: '', minSellVnd: '' } : y));
+          let out = hit ? resizeAt(now, job.index, hit, cols) : now.map((y, j) => (j === job.index ? { ...y, plFace: job.face, costPriceVnd: '', unitPriceVnd: '', minSellVnd: '' } : y));
+          if (hit && !l.priceKey && withFilterRef.current && out.length < MAX_LINES) {   // dòng gõ họ mã vừa có KT: kèm lưới nếu đang bật
+            const fr = await ctl.priceSearch(priceTemplateId, filterQuery(hit));
+            const fi = fr.ok ? pickFilter((fr.data && fr.data.items) || [], hit) : null;
+            if (fi) out = addFilterAfter(out, job.index, fi, cols);
+          }
           if (!hit) ui.toast({ tone: 'warning', title: 'Dòng ' + (job.index + 1) + ': không tính được giá cho KT ' + job.face, message: 'Không có cửa dài 1000 cùng loại, cùng chiều cao. Chọn mã khác, hoặc xoá dòng rồi nhập tay.' });
           fRef.current = { ...fRef.current, lines: out };
           setF((x) => (x.lines === now ? { ...x, lines: out } : x)); setSavedAt(null);
@@ -268,6 +286,11 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     }, 500);
     return () => clearTimeout(t);
   }, [plInfo, f.lines, busy]);
+  // Cửa gió (Owner 18/12/2026): đơn giá = giá tối thiểu bán cho khách trực tiếp => hệ số mặc định 1 (báo giá chưa có dòng bảng giá nào).
+  React.useEffect(() => {
+    if (!plInfo || !sizedList) return;
+    setF((x) => (x.profitFactor === PROFIT_FACTOR_DEFAULT && !x.lines.some((l) => l.priceKey && l.kind === 'ITEM') ? { ...x, profitFactor: '1' } : x));
+  }, [plInfo, sizedList]);
   const lowRows = plInfo ? belowMin(f.lines) : [];
   const setProfitFactor = (e) => { const val = e.target.value; setF((x) => ({ ...x, profitFactor: val })); setErrs((er) => { const n = { ...er }; delete n.profitFactor; return n; }); setSavedAt(null); };
   const setPricing = (k) => (e) => {
@@ -494,7 +517,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
         {cfg ? pricingStrip() : null}
         {plInfo ? <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
           <div style={{ width: 160 }}><Input label="Hệ số lợi nhuận" size="sm" inputMode="decimal" autoComplete="off" maxLength={7} value={f.profitFactor == null ? '' : f.profitFactor} onChange={setProfitFactor} error={errs.profitFactor} disabled={busy} /></div>
-          <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)', paddingBottom: 6 }}>Đơn giá = giá nhập × hệ số, làm tròn lên nghìn. Mặc định 1,02; nhập 1 để xem tổng giá mua vào.</span>
+          <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)', paddingBottom: 6 }}>{sizedList ? 'Đơn giá cửa = giá tối thiểu bán cho khách trực tiếp × hệ số, làm tròn lên nghìn (mặc định 1 = đúng giá tối thiểu). Lưới = giá mua × 1,3 × hệ số.' : 'Đơn giá = giá nhập × hệ số, làm tròn lên nghìn. Mặc định 1,02; nhập 1 để xem tổng giá mua vào.'}</span>
         </div> : null}
         {plInfo ? <PriceModelPicker ui={ui} templateId={priceTemplateId} priceListName={plInfo.name} profitFactor={f.profitFactor} disabled={busy || f.lines.length >= MAX_LINES} onPick={addModel} sized={sizedList} /> : null}
         {plInfo && sizedList ? <label style={{ display: 'flex', gap: 8, alignItems: 'center', font: 'var(--type-sm)' }}><input type="checkbox" checked={withFilter} onChange={(e) => setWithFilter(e.target.checked)} disabled={busy} />Kèm lưới lọc bụi khi thêm cửa (lưới cùng KT, cùng SL; giá lưới = giá mua × 1,3 × hệ số lợi nhuận)</label> : null}

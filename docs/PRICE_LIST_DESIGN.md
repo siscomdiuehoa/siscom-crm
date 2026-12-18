@@ -157,10 +157,14 @@ Khi lưu nháp, ô Công suất / Xuất xứ còn trống của dòng bảng gi
   `quote_line.min_price_vnd / price_markup`. Rollback viết sẵn `docs/PRICE_ITEM_SIZES_ROLLBACK.sql.txt` (chỉ DB thử / khôi phục).
 - **Tính giá** (`price-list.sized.ts`): KT mặt có trong bảng → lấy đúng mã đó. Không có → lấy cửa dài 1000 cùng loại, cùng chiều cao:
   giá mua = giá cửa 1000 × (dài / 1000), nhân thêm 1,07 khi dài ≥ 3800 mm; KT cổ = dài + (cổ − mặt của cửa 1000). Khác chiều cao
-  → lỗi `PRICE_SIZE_MISMATCH`; không có cửa 1000 → `PRICE_SIZE_NO_BASE`. Đơn giá = ROUNDUP(giá mua × hệ số riêng × hệ số lợi nhuận, −3).
-  Giá tối thiểu cũng tính theo chiều dài; đơn giá dưới giá tối thiểu chỉ cảnh báo đỏ, vẫn lưu.
+  → lỗi `PRICE_SIZE_MISMATCH`; không có cửa 1000 → `PRICE_SIZE_NO_BASE`. Giá tối thiểu cũng tính theo chiều dài như trên.
+  **Owner 18/12/2026: đơn giá cửa = "Giá tối thiểu bán ra cho khách hàng trực tiếp" × hệ số lợi nhuận, làm tròn lên nghìn** (`sizedSellPrice`);
+  mã không có giá tối thiểu (lưới) = ROUNDUP(giá mua × 1,3 × hệ số lợi nhuận, −3). Hệ số mặc định 1 cho bảng giá này (báo giá mới);
+  người lập nâng hệ số thì đơn giá tăng theo; đơn giá dưới giá tối thiểu chỉ cảnh báo đỏ, vẫn lưu.
 - **Trang báo giá**: cửa chèn kèm dòng cha cấp 1–2 (dòng sản phẩm, loại cửa; bỏ dòng cha trùng tên hàng), nằm trong nhóm của nó. Ô tìm hiểu "mã/tên + KT mặt" (cửa dài ngoài bảng hiện "tính từ 1000×H"); ô "Kèm lưới lọc bụi" thêm lưới cùng KT,
   cùng SL ngay sau cửa (SL đổi thì lưới theo, xoá cửa thì lưới bỏ theo); sửa KT mặt trong bảng thì CRM tra lại giá và KT cổ.
-  Cửa mới chèn ngay sau dòng cùng loại gần nhất trong nhóm. Tên nhóm do bộ đọc đặt không lộ công thức giá; tiêu đề bảng bỏ "BẢNG GIÁ" và năm. Không in mã AMIV.
+  Cửa mới chèn ngay sau dòng cùng loại gần nhất trong nhóm. Gõ mã trong ô Nội dung rồi Enter: đủ mã → dòng model kèm dòng cha; chỉ
+  họ mã (ví dụ `AMS-NB`) → dòng cha + dòng chờ KT mặt của họ đó (họ đúng bằng chữ gõ, không có thì họ đứng trước trong bảng giá, báo các
+  họ khác); nhập KT mặt thì CRM tra giá, KT cổ (và lưới nếu đang bật "Kèm lưới"). Tên nhóm do bộ đọc đặt không lộ công thức giá; tiêu đề bảng bỏ "BẢNG GIÁ" và năm. Không in mã AMIV.
 - **Kiểm thử**: `price-list.parse-sized.spec`, `price-list.sized.spec`, `quotes.price-lines.spec` (cửa gió), `tests/priceListSized.test.mjs`.
   Đã chạy thử với tệp thật trên CSDL thử: 134 dòng cha, 1.354 mã (667 lưới), bỏ qua 49 hàng không có giá (đèn LED).

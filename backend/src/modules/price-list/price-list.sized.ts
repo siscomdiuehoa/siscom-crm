@@ -60,6 +60,15 @@ export function markedPrice(costVnd: bigint, markup: string | null, profitScaled
   return v > PRICE_MAX ? null : v;
 }
 
+// Owner 18/12/2026: đơn giá cửa = "Giá tối thiểu bán ra cho khách hàng trực tiếp" (theo KT, cửa dài đã nhân chiều dài và 1,07) × hệ số lợi nhuận,
+// làm tròn lên nghìn. Mã không có giá tối thiểu (lưới) => giá mua × hệ số riêng × hệ số lợi nhuận (Q7).
+export function sizedSellPrice(costVnd: bigint, minSellVnd: bigint | null, markup: string | null, profitScaled: bigint): bigint | null {
+  if (minSellVnd === null) return markedPrice(costVnd, markup, profitScaled);
+  const den = SCALE * 1000n;   // luôn làm tròn lên nghìn (cửa dài: giá tối thiểu sau nhân chiều dài không tròn)
+  const v = ((minSellVnd * profitScaled + den - 1n) / den) * 1000n;
+  return v > PRICE_MAX ? null : v;
+}
+
 // ───── Tìm mã trong bảng giá theo kích thước (ô "Thêm model" / gõ mã rồi Enter) ─────
 //   Khớp từng từ (bỏ dấu) trong mã + tên + dòng cha. Lưới chỉ hiện khi có chữ "lưới". Có KT D x R trong chữ gõ: chỉ mã đúng KT mặt;
 //   không có mã đúng KT => cửa 1000 x R cùng loại, tính sẵn cho KT đã gõ (resolveSized) — người lập chọn là được dòng cửa dài.

@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { insertModel, replaceTyped, applyProfitFactor, plExtra, markedUnitPrice, itemUnitPrice, belowMin, filterQuery, pickFilter, addFilterAfter, syncFilters, pendingResize, resizeLine, familyOf, pickTyped } from '../src/features/quotes/priceListModel.js';
 import { toSaveBody, fromVersion } from '../src/features/quotes/quotesModel.js';
+import { pickFamily, insertFamily, resizeAt as resizeAt2 } from '../src/features/quotes/priceListModel.js';
 
 const K = (c) => c.repeat(64);
 const L1 = { key: K('1'), level: 1, label: 'DÒNG SẢN PHẨM - THỬ', seq: 20 };
@@ -49,10 +50,11 @@ describe('chèn cửa: dòng cha, điền KT mặt / KT cổ', () => {
     const c = insertModel(b.lines, D5600, COLS, {});
     assert.equal(c.added, false); assert.equal(c.index, 3);
   });
-  it('gõ mã rồi Enter: thay đúng hàng đó, giữ SL; chọn đúng bản theo mã hiển thị', () => {
+  it('gõ đủ mã rồi Enter: hàng đã gõ thành dòng model kèm dòng cha, giữ SL; chọn đúng bản theo mã hiển thị', () => {
     const typed = { ...manual, description: 'TST-15B-5600x150', quantity: '4' };
     const r = replaceTyped([manual, typed], 1, D5600, COLS, {});
-    assert.equal(r.index, 1); assert.equal(r.lines[1].quantity, '4'); assert.equal(r.lines[1].plFace, '5600x150');
+    assert.deepEqual(r.lines.map((l) => l.kind + ':' + l.description), ['SECTION:DÒNG SẢN PHẨM - THỬ', 'SECTION:LOẠI CỬA GIÓ KHUNG VIỀN THỬ', 'ITEM:Cửa gió khung viền thử', 'ITEM:Nhân công']);
+    assert.equal(r.lines[r.index].quantity, '4'); assert.equal(r.lines[r.index].plFace, '5600x150');
     assert.equal(pickTyped([D1000, D5600], 'tst-15b-5600x150'), D5600);
   });
 });
@@ -142,5 +144,47 @@ describe('chỗ chèn cửa mới', () => {
     const c = insertModel(b, KT1, COLS, pos);
     const d = insertModel(c.lines, D5600, COLS, { ...pos, [L1K.key]: L1K.seq, [KT1.key]: KT1.seq });
     assert.deepEqual(d.lines.map((l) => (l.kind === 'SECTION' ? '#' + l.description : (l.model || l.description) + '')), ['#DÒNG SẢN PHẨM - THỬ', '#LOẠI CỬA GIÓ KHUNG VIỀN THỬ', 'TST-15B-1000x150', 'LUOI TST-15B-1000x150', 'TST-15B-5600x150', '#CỬA KHUẾCH TÁN THỬ', 'TST-KT-605x605']);
+  });
+});
+
+describe('Owner 18/12/2026: đơn giá = giá tối thiểu bán cho khách trực tiếp', () => {
+  it('kết quả tìm có giá tối thiểu => đơn giá = giá tối thiểu × hệ số (làm tròn lên nghìn); lưới (không giá tối thiểu) vẫn giá mua × 1,3', () => {
+    assert.equal(itemUnitPrice(D1000, '1'), '120.000');
+    assert.equal(itemUnitPrice({ ...D1000, minSellVnd: '142000' }, '1,1'), '157.000');
+    assert.equal(itemUnitPrice(LU1000, '1'), '26.000');
+  });
+  it('applyProfitFactor: dòng có giá tối thiểu (cửa dài: chưa tròn) => tròn lên nghìn', () => {
+    const l = { kind: 'ITEM', priceKey: K('a'), plFace: '5600x150', costPriceVnd: '599.200', minSellVnd: '850.864', markup: null, unitPriceVnd: '' };
+    assert.equal(applyProfitFactor([l], '1')[0].unitPriceVnd, '851.000');
+    assert.equal(applyProfitFactor([{ ...l, costPriceVnd: '' }], '1')[0].unitPriceVnd, '851.000');   // vai trò không thấy giá mua
+  });
+});
+
+describe('gõ họ mã (ví dụ AMS-NB) rồi Enter, nhập KT mặt sau', () => {
+  const W10 = { ...D1000, key: K('w'), seq: 40, model: 'AMS-NB-W10-1000x125', faceSize: '1000x125' };
+  const W10b = { ...W10, key: K('x'), seq: 41, model: 'AMS-NB-W10-800x95', faceSize: '800x95' };
+  const LB = { ...D1000, key: K('y'), seq: 90, model: 'AMS-NB-LB/WG-1000x125', faceSize: '1000x125' };
+  const NBA = { ...D1000, key: K('z'), seq: 60, model: 'AMS-NBA-W10-1000x125', faceSize: '1000x125' };
+  it('pickFamily: họ đúng bằng chữ gõ trước; không có => họ bắt đầu bằng chữ gõ + "-", lấy họ đứng trước trong bảng giá; báo họ khác', () => {
+    const r = pickFamily([LB, NBA, W10b, W10], 'ams-nb');
+    assert.equal(r.family, 'AMS-NB-W10'); assert.equal(r.item, W10); assert.deepEqual(r.others, ['AMS-NB-LB/WG']);
+    assert.equal(pickFamily([LB, W10], 'AMS-NB-LB/WG').family, 'AMS-NB-LB/WG');
+    assert.equal(pickFamily([NBA], 'AMS-NB'), null);
+    assert.equal(pickFamily([{ ...LU1000 }], 'LUOI'), null);
+  });
+  it('insertFamily: thay hàng đã gõ bằng dòng chờ KT (chưa có giá, chưa có khoá), kèm dòng cha, giữ SL', () => {
+    const typed = { ...manual, description: 'AMS-NB', quantity: '3' };
+    const r = insertFamily([manual, typed], 1, W10, 'AMS-NB-W10', COLS, {});
+    assert.deepEqual(r.lines.map((l) => l.kind), ['SECTION', 'SECTION', 'ITEM', 'ITEM']);
+    const l = r.lines[r.index];
+    assert.equal(l.plFamily, 'AMS-NB-W10'); assert.equal(l.model, 'AMS-NB-W10'); assert.equal(l.priceKey, null);
+    assert.equal(l.unitPriceVnd, ''); assert.deepEqual(l.extra, { kt_mat: '', kt_co: '' }); assert.equal(l.quantity, '3');
+    assert.deepEqual(pendingResize(r.lines, COLS), []);
+    const typedFace = r.lines.map((x, j) => (j === r.index ? { ...x, extra: { ...x.extra, kt_mat: '2400 x 125' } } : x));
+    assert.deepEqual(pendingResize(typedFace, COLS), [{ index: r.index, face: '2400x125', query: 'AMS-NB-W10 2400x125' }]);
+    const hit = { ...W10, faceSize: '2400x125', neckSize: '2404x129', derivedFrom: '1000x125' };
+    const done = resizeAt2(typedFace, r.index, hit, COLS)[r.index];
+    assert.equal(done.priceKey, W10.key); assert.equal(done.plFace, '2400x125'); assert.equal(done.model, 'AMS-NB-W10-2400x125'); assert.equal(done.quantity, '3');
+    assert.deepEqual(pendingResize(resizeAt2(typedFace, r.index, hit, COLS), COLS), []);
   });
 });

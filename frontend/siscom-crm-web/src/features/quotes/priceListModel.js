@@ -10,6 +10,7 @@ import { liveVnd } from './quotesModel.js';
 const oneLine = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
 const fold = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
 const isPl = (l) => !!(l && l.priceKey);
+const isPlx = (l) => isPl(l) || !!(l && l.plFamily);   // dòng bảng giá, kể cả dòng cửa gió chờ KT mặt
 const FACE_COL = /kt mat|kt_mat|kich thuoc mat|face/;
 const NECK_COL = /kt co|kt_co|kich thuoc co|neck/;
 
@@ -51,8 +52,10 @@ export function applyProfitFactor(lines, factorText) {
   if (pf === null) return lines;
   let changed = false;
   const out = (lines || []).map((l) => {
-    if (!l || l.kind !== 'ITEM' || !l.priceKey || !String(l.costPriceVnd || '').trim()) return l;
-    const p = l.markup ? markedUnitPrice(l.costPriceVnd, l.markup, pf) : profitUnitPrice(l.costPriceVnd, pf);
+    if (!l || l.kind !== 'ITEM' || !l.priceKey) return l;
+    const hasMin = !!String(l.minSellVnd || '').trim();   // cửa gió (Owner 18/12/2026): đơn giá theo giá tối thiểu bán cho khách trực tiếp
+    if (!hasMin && !String(l.costPriceVnd || '').trim()) return l;
+    const p = hasMin ? minUnitPrice(l.minSellVnd, pf) : l.markup ? markedUnitPrice(l.costPriceVnd, l.markup, pf) : profitUnitPrice(l.costPriceVnd, pf);
     if (!p || p === l.unitPriceVnd) return l;
     changed = true; return { ...l, unitPriceVnd: p };
   });
@@ -187,10 +190,11 @@ export function lineModel(l) {
 // Hàng i (dòng gõ tay vừa gõ mã) => bỏ hàng đó rồi chèn model + dòng cha như insertModel; SL đã gõ ở hàng đó được giữ.
 export function replaceTyped(lines, i, item, cols, pos) {
   const typed = (lines || [])[i];
-  if (isSized(item)) {   // cửa gió: thay đúng hàng đã gõ (không dòng cha), giữ SL đã gõ
+  if (isSized(item)) {   // cửa gió: hàng đã gõ thành dòng model kèm dòng cha (Owner 18/12/2026), giữ SL đã gõ
     const qty = typed && String(typed.quantity || '').trim();
-    const out = (lines || []).slice(); out[i] = { ...modelLine(item, cols), ...(qty ? { quantity: typed.quantity } : {}) };
-    return { lines: out, index: i, added: true };
+    const r = insertFlat((lines || []).filter((_, j) => j !== i), item, cols, pos);
+    if (!r.added || !qty) return r;
+    return { ...r, lines: r.lines.map((l, j) => (j === r.index ? { ...l, quantity: typed.quantity } : l)) };
   }
   const r = insertModel((lines || []).filter((_, j) => j !== i), item, cols, pos);
   const qty = typed && String(typed.quantity || '').trim();
@@ -370,13 +374,22 @@ export function markedUnitPrice(cost, markup, factor) {
   return groupVnd(((BigInt(c) * toScaled(mk) * toScaled(pf) + den - 1n) / den) * 1000n);
 }
 // Giá gợi ý của một kết quả tìm (ô "Thêm model").
-export const itemUnitPrice = (it, factor) => (it && it.costVnd ? markedUnitPrice(it.costVnd, it.markup, factor) : '');
+export const itemUnitPrice = (it, factor) => (it && it.minSellVnd ? minUnitPrice(it.minSellVnd, factor) : it && it.costVnd ? markedUnitPrice(it.costVnd, it.markup, factor) : '');
+// Owner 18/12/2026: đơn giá cửa gió = "Giá tối thiểu bán ra cho khách hàng trực tiếp" × hệ số lợi nhuận, luôn làm tròn lên nghìn
+// (giá tối thiểu của cửa dài đã nhân chiều dài, chưa tròn). Mirror sizedSellPrice (price-list.sized.ts).
+export function minUnitPrice(min, factor) {
+  const c = String(min == null ? '' : min).replace(/\D/g, '');
+  const pf = parseProfitFactor(factor);
+  if (!c || pf === null) return '';
+  const den = PF_SCALE * 1000n;
+  return groupVnd(((BigInt(c) * toScaled(pf) + den - 1n) / den) * 1000n);
+}
 const keyOf = (l) => l.priceKey + '|' + (l.plFace || '');
 // Bảng giá theo kích thước: chèn kèm dòng cha như VRV (Owner 18/12/2026 "hiện thư mục cha"), trừ dòng cha trùng tên hàng (cấp 3 của tệp AMIV
 // là chính tên hàng, in ra sẽ lặp). Cùng mã khác KT mặt (cửa dài tính từ cửa 1000) là dòng riêng.
-function insertFlat(cur0, item, cols, pos) {
-  const line = modelLine(item, cols);
-  const at = cur0.findIndex((l) => l.kind === 'ITEM' && isPl(l) && keyOf(l) === keyOf(line));
+function insertFlat(cur0, item, cols, pos, pending = null) {
+  const line = pending || modelLine(item, cols);
+  const at = pending ? -1 : cur0.findIndex((l) => l.kind === 'ITEM' && isPl(l) && keyOf(l) === keyOf(line));
   if (at >= 0) return { lines: cur0, index: at, added: false };
   const p = { ...(pos || {}) };
   const nodes = (item.path || []).filter((n) => fold(oneLine(n.label)) !== fold(oneLine(item.description)));
@@ -395,8 +408,8 @@ function insertFlat(cur0, item, cols, pos) {
   let i;
   if (pi >= 0) {   // cuối nhóm cha: tới dòng nhóm kế tiếp cùng cấp hoặc cấp trên
     const lv = cur[pi].sectionLevel || 1; i = pi + 1;
-    for (let j = pi + 1; j < cur.length && !(cur[j].kind === 'SECTION' && (cur[j].sectionLevel || 1) <= lv); j += 1) if (cur[j].kind === 'SECTION' || isPl(cur[j])) i = j + 1;
-  } else { i = 0; cur.forEach((l, j) => { if (isPl(l)) i = j + 1; }); }
+    for (let j = pi + 1; j < cur.length && !(cur[j].kind === 'SECTION' && (cur[j].sectionLevel || 1) <= lv); j += 1) if (cur[j].kind === 'SECTION' || isPlx(cur[j])) i = j + 1;
+  } else { i = 0; cur.forEach((l, j) => { if (isPlx(l)) i = j + 1; }); }
   if (!isFilterModel(item.model)) {   // ngay sau dòng cùng loại gần nhất (trong nhóm cha nếu có) và lưới của nó
     const lo = pi >= 0 ? pi : 0; let k = -1;
     cur.forEach((l, j) => { if (j >= lo && j < i && same(l)) k = j; });
@@ -447,7 +460,7 @@ export function syncFilters(lines) {
 export function pendingResize(lines, cols) {
   const out = [];
   (lines || []).forEach((l, i) => {
-    if (!l || l.kind !== 'ITEM' || !isPl(l) || !l.plFace) return;
+    if (!l || l.kind !== 'ITEM' || !((isPl(l) && l.plFace) || (!isPl(l) && l.plFamily))) return;   // dòng chờ KT (gõ họ mã) cũng tra
     const face = faceOfExtra(l.extra, cols);
     if (!face || face === l.plFace || !/^\d{2,5}x\d{2,4}$/.test(face)) return;
     out.push({ index: i, face, query: (isFilterModel(l.model) ? 'lưới ' : '') + familyOf(l.model).replace(/^LUOI\s+/, '') + ' ' + face });
@@ -470,4 +483,30 @@ export function resizeAt(lines, i, item, cols) {
     if (old.filterFor || !l.filterFor || l.filterFor !== keyOf(old)) return l;
     return { ...l, filterFor: keyOf(next), extra: fk ? { ...(l.extra || {}), [fk]: next.plFace } : l.extra };
   });
+}
+
+// ───── Gõ họ mã cửa gió trong ô Nội dung (Owner 18/12/2026: gõ "AMS-NB" => hiện dòng cha; nhập KT mặt => tính giá) ─────
+// Họ = mã bỏ KT. Họ đúng bằng chữ gõ trước; không có => các họ bắt đầu bằng chữ gõ + "-", lấy họ đứng trước trong bảng giá (số hàng nhỏ nhất).
+export function pickFamily(items, text) {
+  const t = codeOf(text); if (!t) return null;
+  const fams = new Map();
+  for (const it of Array.isArray(items) ? items : []) {
+    if (!it || !isSized(it) || isFilterModel(it.model)) continue;
+    const fam = familyOf(it.model); const c = codeOf(fam);
+    if (c !== t && !c.startsWith(t + '-')) continue;
+    const cur = fams.get(fam);
+    if (!cur || (it.seq ?? Infinity) < (cur.seq ?? Infinity)) fams.set(fam, it);
+  }
+  if (!fams.size) return null;
+  const list = [...fams.entries()].sort((a, b) => (codeOf(b[0]) === t) - (codeOf(a[0]) === t) || (a[1].seq ?? Infinity) - (b[1].seq ?? Infinity));
+  return { family: list[0][0], item: list[0][1], others: list.slice(1).map((x) => x[0]) };
+}
+// Hàng i (chữ đã gõ) => dòng chờ KT mặt của họ đó, kèm dòng cha; chưa có khoá, chưa có giá (nhập KT mặt => pendingResize tra giá).
+export function insertFamily(lines, i, item, family, cols, pos) {
+  const typed = (lines || [])[i];
+  const base = modelLine(item, cols);
+  const blank = Object.fromEntries(Object.keys(base.extra || {}).map((k) => [k, '']));
+  const qty = typed && String(typed.quantity || '').trim() ? typed.quantity : '';
+  const pending = { ...base, priceKey: null, plFace: '', model: family, plFamily: family, unitPriceVnd: '', costPriceVnd: '', minSellVnd: '', extra: blank, quantity: qty };
+  return insertFlat((lines || []).filter((_, j) => j !== i), item, cols, pos, pending);
 }

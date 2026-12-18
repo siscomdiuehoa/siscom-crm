@@ -9,7 +9,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { ReadOutcome } from '../file-reader';
 import { parsePriceSheet } from './price-list.parse';
 import { parseSizedSheets } from './price-list.parse-sized';
-import { markedPrice, resolveSized, searchSized, type SizedItem } from './price-list.sized';
+import { resolveSized, searchSized, sizedSellPrice, type SizedItem } from './price-list.sized';
 import { readStoredAccessories, storedAccessories } from './price-list.accessory';
 import { FACTOR_ALL, factorKeyOfItem, factorKeyOfNode, isFactorTarget, parseFactor, parseProfitFactor, PROFIT_FACTOR_DEFAULT, profitPrice, resolveFactor, sellPrice } from './price-list.price';
 
@@ -129,11 +129,11 @@ export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonl
     // Owner 14/12/2026: đơn giá = giá nhập × hệ số lợi nhuận của báo giá (thay hệ số Quản trị), mặc định 1.02.
     const pf = parseProfitFactor(l.priceFactor ?? PROFIT_FACTOR_DEFAULT);
     if (pf === null) { errs.push({ field: at + '.priceFactor', code: 'PRICE_FACTOR_TOO_LOW', message: 'Dòng ' + (index + 1) + ': hệ số lợi nhuận không được nhỏ hơn 1.' }); continue; }
-    if (it.faceSize) {   // mục 8: cửa gió theo kích thước — giá mua theo KT mặt, hệ số riêng của mã (lưới 1,3), giá bán tối thiểu
+    if (it.faceSize) {   // mục 8: cửa gió theo kích thước — giá theo KT mặt; đơn giá = giá tối thiểu × hệ số (lưới: giá mua × 1,3 × hệ số)
       const rs = resolveSized(sizedOf(it), sibs.get(it.nodeId) ?? [], l.faceSize);
       if (!rs.ok) { errs.push({ field: at + '.extra', code: rs.code, message: 'Dòng ' + (index + 1) + (rs.code === 'PRICE_SIZE_MISMATCH' ? ': KT mặt khác chiều cao của mã đã chọn — chọn mã đúng chiều cao.' : ': không có cửa dài 1000 cùng loại để tính KT mặt này — nhập giá tay (dòng gõ tay).') }); continue; }
       const mk = rs.item.itemKey === it.itemKey ? dec(it.markup) : dec(sibRows.find((x) => x.itemKey === rs.item.itemKey)?.markup ?? null);
-      const sell = markedPrice(rs.costVnd, mk, pf);
+      const sell = sizedSellPrice(rs.costVnd, rs.minSellVnd, mk, pf);   // Owner 18/12: đơn giá theo giá tối thiểu bán cho khách trực tiếp
       if (sell === null) { errs.push({ field: at + '.unitPriceVnd', code: 'AMOUNT_OUT_OF_RANGE', message: 'Dòng ' + (index + 1) + ': đơn giá tính ra vượt giới hạn.' }); continue; }
       priced.push({ index, unitPriceVnd: sell, costPriceVnd: rs.costVnd, vatPercent: vatOf(it.vatPercent), faceSize: rs.faceSize, neckSize: rs.neckSize, minPriceVnd: rs.minSellVnd, priceMarkup: mk });
       continue;
