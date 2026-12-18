@@ -103,7 +103,7 @@ function slot(lines, s, p) {
 // lines: dòng của biểu mẫu soạn; item: một gợi ý của GET /price-lists/search; pos: { khoá: số hàng } của các dòng đang có.
 export function insertModel(lines, item, cols, pos) {
   const cur = lines || [];
-  if (isSized(item)) return insertFlat(cur, item, cols);
+  if (isSized(item)) return insertFlat(cur, item, cols, pos);
   const at = cur.findIndex((l) => l.kind === 'ITEM' && l.priceKey === item.key);
   if (at >= 0) return { lines: cur, index: at, added: false };
   const p = { ...(pos || {}) };
@@ -372,19 +372,38 @@ export function markedUnitPrice(cost, markup, factor) {
 // Giá gợi ý của một kết quả tìm (ô "Thêm model").
 export const itemUnitPrice = (it, factor) => (it && it.costVnd ? markedUnitPrice(it.costVnd, it.markup, factor) : '');
 const keyOf = (l) => l.priceKey + '|' + (l.plFace || '');
-function insertFlat(cur, item, cols) {
+// Bảng giá theo kích thước: chèn kèm dòng cha như VRV (Owner 18/12/2026 "hiện thư mục cha"), trừ dòng cha trùng tên hàng (cấp 3 của tệp AMIV
+// là chính tên hàng, in ra sẽ lặp). Cùng mã khác KT mặt (cửa dài tính từ cửa 1000) là dòng riêng.
+function insertFlat(cur0, item, cols, pos) {
   const line = modelLine(item, cols);
-  const at = cur.findIndex((l) => l.kind === 'ITEM' && isPl(l) && keyOf(l) === keyOf(line));
-  if (at >= 0) return { lines: cur, index: at, added: false };
+  const at = cur0.findIndex((l) => l.kind === 'ITEM' && isPl(l) && keyOf(l) === keyOf(line));
+  if (at >= 0) return { lines: cur0, index: at, added: false };
+  const p = { ...(pos || {}) };
+  const nodes = (item.path || []).filter((n) => fold(oneLine(n.label)) !== fold(oneLine(item.description)));
+  for (const n of nodes) p[n.key] = n.seq;
+  if (p[item.key] === undefined) p[item.key] = item.seq;
+  const cur = cur0.slice();
+  for (const n of nodes) {
+    if (cur.some((l) => l.kind === 'SECTION' && l.priceKey === n.key)) continue;
+    cur.splice(slot(cur, n.seq, p), 0, sectionLine(n));
+  }
+  const parent = nodes.length ? nodes[nodes.length - 1].key : null;
+  const pi = parent ? cur.findIndex((l) => l.kind === 'SECTION' && l.priceKey === parent) : -1;
   // Chèn ngay sau dòng cùng loại (cùng tên hàng) gần nhất và lưới đi kèm dòng đó; không có thì sau dòng bảng giá cuối cùng.
   const same = (l) => l.kind === 'ITEM' && isPl(l) && oneLine(l.description).toLowerCase() === oneLine(line.description).toLowerCase();
   const isFilterLine = (l) => l.kind === 'ITEM' && isPl(l) && (!!l.filterFor || isFilterModel(l.model) || /^lưới lọc/i.test(oneLine(l.description)));
-  let i = 0; cur.forEach((l, j) => { if (isPl(l)) i = j + 1; });
-  if (!isFilterModel(item.model)) {
-    let k = -1; cur.forEach((l, j) => { if (same(l)) k = j; });
+  let i;
+  if (pi >= 0) {   // cuối nhóm cha: tới dòng nhóm kế tiếp cùng cấp hoặc cấp trên
+    const lv = cur[pi].sectionLevel || 1; i = pi + 1;
+    for (let j = pi + 1; j < cur.length && !(cur[j].kind === 'SECTION' && (cur[j].sectionLevel || 1) <= lv); j += 1) if (cur[j].kind === 'SECTION' || isPl(cur[j])) i = j + 1;
+  } else { i = 0; cur.forEach((l, j) => { if (isPl(l)) i = j + 1; }); }
+  if (!isFilterModel(item.model)) {   // ngay sau dòng cùng loại gần nhất (trong nhóm cha nếu có) và lưới của nó
+    const lo = pi >= 0 ? pi : 0; let k = -1;
+    cur.forEach((l, j) => { if (j >= lo && j < i && same(l)) k = j; });
+    if (k < 0 && pi < 0) cur.forEach((l, j) => { if (same(l)) k = j; });
     if (k >= 0) { i = k + 1; while (i < cur.length && isFilterLine(cur[i])) i += 1; }
   }
-  const out = cur.slice(); out.splice(i, 0, line);
+  const out = cur; out.splice(i, 0, line);
   return { lines: out, index: i, added: true };
 }
 // Chỉ số các dòng có đơn giá dưới giá bán tối thiểu (cảnh báo đỏ, vẫn lưu được — Owner 18/12/2026).

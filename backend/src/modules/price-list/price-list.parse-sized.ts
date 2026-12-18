@@ -18,8 +18,8 @@ export const SIZED_UNIT = 'Cái';
 export const FILTER_MARKUP = '1.3';   // Owner 18/12/2026 (Q5 + Q7): giá bán lưới = giá mua lưới × 1,3
 export const FILTER_PREFIX = 'LUOI ';
 const VARIANTS: ReadonlyArray<{ tier: string; mult: bigint; label: string }> = [   // Q4: hệ số so với Standard, ×10
-  { tier: 'Eco/Plus', mult: 12n, label: 'AMIV ECO / PLUS (phi tiêu chuẩn = Standard × 1,2)' },
-  { tier: 'Luxury', mult: 13n, label: 'AMIV LUXURY (phi tiêu chuẩn = Standard × 1,3)' },
+  { tier: 'Eco/Plus', mult: 12n, label: 'AMIV ECO / PLUS (phi tiêu chuẩn)' },
+  { tier: 'Luxury', mult: 13n, label: 'AMIV LUXURY (phi tiêu chuẩn)' },
 ];
 const COST_MAX = 999_999_999_999n;
 const SIZE_MAX = 30;
@@ -83,6 +83,8 @@ function moneyOf(c: Cell | undefined): bigint | null | 'bad' {
   return v === 0n ? null : v > COST_MAX ? 'bad' : v;
 }
 const isCodeLike = (s: string): boolean => !/\s/.test(s) && /-/.test(s) && /\d+x\d+$/i.test(s);
+// Tiêu đề bảng làm dòng cha in cho khách: bỏ "BẢNG GIÁ" đầu và năm cuối ("BẢNG GIÁ CỬA KHUẾCH TÁN 2026" => "CỬA KHUẾCH TÁN").
+const groupTitle = (t: string): string => oneLine(t.replace(/^\s*b[ảa]ng\s+gi[áa]\s*[-:]?\s*/i, '').replace(/\s*(n[ăa]m\s*)?20\d\d\s*$/i, '')) || t;
 const tierOf = (label: string): string | null => { const m = /\bamiv\s+([a-z]+)/i.exec(normalizeForMatch(label)); return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) : null; };
 const ceilDiv = (a: bigint, b: bigint): bigint => (a + b - 1n) / b;
 const roundThousand = (v: bigint): bigint => ((v + 500n) / 1000n) * 1000n;
@@ -131,7 +133,7 @@ function parseOne(sheet: string, rows: readonly Row[], h: { at: number; cols: Co
       continue;
     }
     // Hàng có giá: một mã. Trang không có hàng "DÒNG SẢN PHẨM" / mục: dòng cha gốc = tiêu đề bảng (hoặc tên trang).
-    if (open[0] === null && open[1] === null) addNode(1, title || sheet, 2 * (seqBase + h.at));
+    if (open[0] === null && open[1] === null) addNode(1, groupTitle(title) || sheet, 2 * (seqBase + h.at));
     let model = code; let desc = '';
     if (name && code && !isCodeLike(name)) {   // ô Tên gộp dọc => bộ đọc chép tên xuống mọi hàng: cùng tên với dòng cha cấp 3 đang mở => không mở lại
       if (open[2] === null || nodes[open[2]].label !== cut(name, LABEL_MAX)) addNode(3, name, 2 * (seqBase + r.n));

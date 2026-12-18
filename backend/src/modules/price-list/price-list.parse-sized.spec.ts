@@ -120,7 +120,12 @@ describe('parseSizedSheets — tệp cửa gió nhựa AMIV', () => {
     expect(by('Hộp cho cửa gió thử 605')).toMatchObject({ faceSize: '363x363', costVnd: 90000n });
     expect(by('TKT-R-310')).toMatchObject({ faceSize: '310', neckSize: 'D250' });
     let n: number | null = by('TKT-S2-605x605').nodeIndex; while (r.nodes[n!].parentIndex !== null) n = r.nodes[n!].parentIndex;
-    expect(r.nodes[n!].label).toBe('BẢNG GIÁ CỬA KHUẾCH TÁN THỬ');
+    expect(r.nodes[n!].label).toBe('CỬA KHUẾCH TÁN THỬ');   // dòng cha in cho khách: bỏ chữ "BẢNG GIÁ" và năm
+  });
+  it('tên nhóm Eco/Plus, Luxury không lộ công thức giá (dòng cha in cho khách)', () => {
+    const labels = r.nodes.map((x) => x.label);
+    expect(labels).toEqual(expect.arrayContaining(['AMIV ECO / PLUS (phi tiêu chuẩn)', 'AMIV LUXURY (phi tiêu chuẩn)']));
+    expect(labels.join('|')).not.toMatch(/×|Standard x/);
   });
   it('khoá và seq không trùng', () => {
     expect(new Set(r.items.map((x) => x.key)).size).toBe(r.items.length);
