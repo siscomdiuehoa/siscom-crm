@@ -25,8 +25,8 @@ export function roman(n) {
 // Đơn giá dòng bảng giá = giá nhập × hệ số, làm tròn LÊN nghìn (hệ số đúng 1 => đúng giá nhập) — giống máy chủ (price-list.price.ts profitPrice).
 // Ô hiện dấu phẩy thập phân; gửi máy chủ dạng chấm. Máy chủ tính lại khi lưu.
 export const PROFIT_FACTOR_DEFAULT = '1,02';
-// Hệ số lưới lọc bụi (Owner 18/12/2026 C3): một ô cho cả báo giá, mặc định 1,3; đơn giá lưới = giá mua × hệ số lưới.
-export const FILTER_FACTOR_DEFAULT = '1,3';
+// Hệ số lưới lọc bụi (Owner 18/12/2026 C3): một ô cho cả báo giá, mặc định 1,2; đơn giá lưới = giá mua × hệ số lưới.
+export const FILTER_FACTOR_DEFAULT = '1,2';
 const PF_SCALE = 10000n;
 // Chữ trong ô => chuỗi gửi máy chủ ('1.05'); null nếu sai mẫu hoặc dưới 1.
 export function parseProfitFactor(s) {
@@ -349,7 +349,7 @@ export function accRuleText(a, all) {
 
 // ───── Bảng giá theo kích thước (cửa gió nhựa — docs/PRICE_LIST_DESIGN.md mục 8, Owner chốt 18/12/2026) ─────
 // Mã có KT mặt (faceSize): chèn PHẲNG (không dòng cha), điền KT mặt / KT cổ; cửa dài ngoài bảng do máy chủ tính sẵn (derivedFrom = KT của cửa 1000 gốc,
-// priceKey vẫn là khoá cửa 1000) => cùng khoá khác KT là hai dòng khác nhau. Đơn giá = ROUNDUP(giá mua × hệ số riêng (lưới 1,3) × hệ số lợi nhuận, -3);
+// priceKey vẫn là khoá cửa 1000) => cùng khoá khác KT là hai dòng khác nhau. Đơn giá = ROUNDUP(giá mua × hệ số lưới (mặc định 1,2), -3);
 // máy chủ tính lại khi lưu (price-list.sized.ts). Dòng giữ plFace (KT đã tính giá), minSellVnd, markup, filterFor — chỉ ở giao diện, không gửi lên.
 export const isSized = (it) => !!(it && it.faceSize);
 export const sizeText = (s) => String(s == null ? '' : s).trim().replace(/\s*[x×X*]\s*/g, 'x').replace(/\s+/g, '');

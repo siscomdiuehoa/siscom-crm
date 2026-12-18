@@ -15,7 +15,7 @@ import type { ParsedItem, ParsedNode, ParseResult, Skipped } from './price-list.
 //   Khối "AMIV STANDARD" của trang phi tiêu chuẩn => thêm bản Eco/Plus (× 1,2) và Luxury (× 1,3) — Q4.
 
 export const SIZED_UNIT = 'Cái';
-export const FILTER_MARKUP = '1.3';   // Owner 18/12/2026 (Q5 + Q7): giá bán lưới = giá mua lưới × 1,3
+export const FILTER_MARKUP = '1.2';   // Owner 18/12/2026: hệ số lưới mặc định 1,2 (thay Q7 = 1,3); người lập đổi được ở ô "Hệ số lưới"
 export const FILTER_PREFIX = 'LUOI ';
 const VARIANTS: ReadonlyArray<{ tier: string; mult: bigint; label: string }> = [   // Q4: hệ số so với Standard, ×10
   { tier: 'Eco/Plus', mult: 12n, label: 'AMIV ECO / PLUS (phi tiêu chuẩn)' },

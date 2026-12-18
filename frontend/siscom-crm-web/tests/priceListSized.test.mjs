@@ -23,11 +23,11 @@ describe('giá có hệ số riêng (mirror price-list.sized.ts markedPrice)', (
     assert.equal(markedUnitPrice('599.200', null, '1.02'), '612.000');
     assert.equal(markedUnitPrice('20.000', '1.3', '1.02'), '27.000');
     assert.equal(markedUnitPrice('20.000', '1.3', '1'), '26.000');
-    assert.equal(itemUnitPrice(LU1000, '1,02'), '26.000');   // lưới: giá mua × hệ số lưới 1,3, không nhân hệ số lợi nhuận (C4)
+    assert.equal(itemUnitPrice(LU1000, '1,02'), '24.000');   // lưới: giá mua × hệ số lưới mặc định 1,2, không nhân hệ số lợi nhuận (C4)
   });
   it('applyProfitFactor dùng hệ số riêng của dòng', () => {
     const lines = [{ kind: 'ITEM', priceKey: K('b'), costPriceVnd: '20.000', markup: '1.3', unitPriceVnd: '' }];
-    assert.equal(applyProfitFactor(lines, '1,02')[0].unitPriceVnd, '26.000');
+    assert.equal(applyProfitFactor(lines, '1,02')[0].unitPriceVnd, '24.000');
   });
 });
 
@@ -148,10 +148,10 @@ describe('chỗ chèn cửa mới', () => {
 });
 
 describe('Owner 18/12/2026: đơn giá = giá tối thiểu bán cho khách trực tiếp', () => {
-  it('kết quả tìm có giá tối thiểu => đơn giá = giá tối thiểu × hệ số (làm tròn lên nghìn); lưới (không giá tối thiểu) vẫn giá mua × 1,3', () => {
+  it('kết quả tìm có giá tối thiểu => đơn giá = giá tối thiểu × hệ số (làm tròn lên nghìn); lưới (không giá tối thiểu) = giá mua × hệ số lưới (mặc định 1,2)', () => {
     assert.equal(itemUnitPrice(D1000, '1'), '120.000');
     assert.equal(itemUnitPrice({ ...D1000, minSellVnd: '142000' }, '1,1'), '157.000');
-    assert.equal(itemUnitPrice(LU1000, '1'), '26.000');
+    assert.equal(itemUnitPrice(LU1000, '1'), '24.000');
   });
   it('applyProfitFactor: dòng có giá tối thiểu (cửa dài: chưa tròn) => tròn lên nghìn', () => {
     const l = { kind: 'ITEM', priceKey: K('a'), plFace: '5600x150', costPriceVnd: '599.200', minSellVnd: '850.864', markup: null, unitPriceVnd: '' };
@@ -202,13 +202,13 @@ describe('Owner 18/12/2026: SL lưới = 1/2 SL cửa (lẻ thì giảm 1), sử
     const hand = b.map((l, j) => (j === f ? { ...l, quantity: '7' } : l));
     assert.equal(syncFilters(hand.map((l, j) => (j === a.index ? { ...l, quantity: '6' } : l)))[f].quantity, '7');
   });
-  it('applyProfitFactor: lưới = giá mua × hệ số lưới (mặc định 1,3), cửa = giá tối thiểu × hệ số lợi nhuận', () => {
-    assert.equal(FILTER_FACTOR_DEFAULT, '1,3');
+  it('applyProfitFactor: lưới = giá mua × hệ số lưới (mặc định 1,2 — Owner 18/12/2026), cửa = giá tối thiểu × hệ số lợi nhuận', () => {
+    assert.equal(FILTER_FACTOR_DEFAULT, '1,2');
     const door = { kind: 'ITEM', priceKey: K('a'), costPriceVnd: '100.000', minSellVnd: '120.000', markup: null, unitPriceVnd: '' };
     const lu = { kind: 'ITEM', priceKey: K('b'), costPriceVnd: '20.000', minSellVnd: '', markup: '1.3', unitPriceVnd: '' };
     const out = applyProfitFactor([door, lu], '1,1', '1,5');
     assert.equal(out[0].unitPriceVnd, '132.000'); assert.equal(out[1].unitPriceVnd, '30.000');
-    assert.equal(applyProfitFactor([lu], '1,1')[0].unitPriceVnd, '26.000');
+    assert.equal(applyProfitFactor([lu], '1,1')[0].unitPriceVnd, '24.000');
     assert.equal(itemUnitPrice(LU1000, '1,1', '1,5'), '30.000');
   });
   it('lưu: dòng lưới gửi hệ số lưới, dòng cửa gửi hệ số lợi nhuận; mở lại: hệ số lợi nhuận lấy từ dòng cửa, hệ số lưới từ dòng lưới', () => {
@@ -222,6 +222,6 @@ describe('Owner 18/12/2026: SL lưới = 1/2 SL cửa (lẻ thì giảm 1), sử
       { kind: 'ITEM', description: 'Cửa', priceKey: K('a'), extra: { kt_mat: '1000x150' }, unitPriceVnd: '132000', costPriceVnd: '100000', minPriceVnd: '120000', priceMarkup: null, priceFactor: '1.1' }] };
     const f = fromVersion(v);
     assert.equal(f.profitFactor, '1,1'); assert.equal(f.filterFactor, '1,5');
-    assert.equal(fromVersion({ vatMode: 'QUOTE', lines: [] }).filterFactor, '1,3');
+    assert.equal(fromVersion({ vatMode: 'QUOTE', lines: [] }).filterFactor, '1,2');
   });
 });

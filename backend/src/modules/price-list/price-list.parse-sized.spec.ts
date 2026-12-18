@@ -85,8 +85,9 @@ describe('parseSizedSheets — tệp cửa gió nhựa AMIV', () => {
     expect([n1.level, n1.label, n2.level, n2.label, n3.level, n3.label]).toEqual([1, 'DÒNG SẢN PHẨM - THỬ SAVE AIR', 2, 'LOẠI CỬA GIÓ KHUNG VIỀN 15MM', 3, 'Cửa gió khung viền thử nan bầu dục']);
     expect(by('TST-15B-1000x150').nodeIndex).toBe(it.nodeIndex);
   });
-  it('lưới lọc: mã "LUOI <mã>", giá mua = giá lưới, hệ số 1,3; cửa không có giá lưới thì không có lưới', () => {
+  it('lưới lọc: mã "LUOI <mã>", giá mua = giá lưới, hệ số 1,2 (Owner 18/12/2026); cửa không có giá lưới thì không có lưới', () => {
     const lu = by(FILTER_PREFIX + 'TST-15B-1000x150');
+    expect(FILTER_MARKUP).toBe('1.2');
     expect(lu).toMatchObject({ costVnd: 30000n, markup: FILTER_MARKUP, faceSize: '1000x150', minSellVnd: null });
     expect(lu.description).toBe('Lưới lọc bụi');   // KT nằm ở cột KT mặt (cửa dài dùng chung lưới 1000)
     expect(r.items.some((x) => x.model === FILTER_PREFIX + 'TST-15B-1200x150')).toBe(false);

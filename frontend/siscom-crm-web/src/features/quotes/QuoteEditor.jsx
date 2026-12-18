@@ -136,7 +136,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     const r0 = fromRow === null ? insertModel(cur, item, cols, posRef.current) : replaceTyped(cur, fromRow, item, cols, posRef.current);
     let r = fromRow !== null && sheet ? { ...r0, lines: padLines(r0.lines, cur.length) } : r0;
     if (r.added && r.lines.length > MAX_LINES) { ui.toast({ tone: 'warning', title: 'Đã đủ ' + MAX_LINES + ' dòng', message: 'Không thêm được model ' + item.model + '.' }); return; }
-    // Cửa gió (mục 8): "Kèm lưới lọc" bật => thêm lưới cùng loại, cùng KT ngay sau cửa (giá lưới = giá mua × 1,3 × hệ số).
+    // Cửa gió (mục 8): "Kèm lưới lọc" bật => thêm lưới cùng loại, cùng KT ngay sau cửa (giá lưới = giá mua × hệ số lưới).
     if (r.added && withFilterRef.current && isSized(item) && !/^LUOI\s/i.test(item.model) && r.lines.length < MAX_LINES) {
       const fr = await ctl.priceSearch(priceTemplateId, filterQuery(item));
       const fi = fr.ok ? pickFilter((fr.data && fr.data.items) || [], item) : null;
@@ -519,7 +519,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
         {plInfo ? <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
           <div style={{ width: 160 }}><Input label="Hệ số lợi nhuận" size="sm" inputMode="decimal" autoComplete="off" maxLength={7} value={f.profitFactor == null ? '' : f.profitFactor} onChange={setProfitFactor} error={errs.profitFactor} disabled={busy} /></div>
           {sizedList ? <div style={{ width: 120 }}><Input label="Hệ số lưới" size="sm" inputMode="decimal" autoComplete="off" maxLength={7} value={f.filterFactor == null ? FILTER_FACTOR_DEFAULT : f.filterFactor} onChange={setFilterFactor} error={errs.filterFactor} disabled={busy} /></div> : null}
-          <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)', paddingBottom: 6 }}>{sizedList ? 'Đơn giá cửa = giá tối thiểu bán cho khách trực tiếp × hệ số, làm tròn lên nghìn (mặc định 1 = đúng giá tối thiểu). Lưới = giá mua × hệ số lưới (mặc định 1,3), không nhân hệ số lợi nhuận.' : 'Đơn giá = giá nhập × hệ số, làm tròn lên nghìn. Mặc định 1,02; nhập 1 để xem tổng giá mua vào.'}</span>
+          <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)', paddingBottom: 6 }}>{sizedList ? 'Đơn giá cửa = giá tối thiểu bán cho khách trực tiếp × hệ số, làm tròn lên nghìn (mặc định 1 = đúng giá tối thiểu). Lưới = giá mua × hệ số lưới (mặc định 1,2), không nhân hệ số lợi nhuận.' : 'Đơn giá = giá nhập × hệ số, làm tròn lên nghìn. Mặc định 1,02; nhập 1 để xem tổng giá mua vào.'}</span>
         </div> : null}
         {plInfo ? <PriceModelPicker ui={ui} templateId={priceTemplateId} priceListName={plInfo.name} profitFactor={f.profitFactor} filterFactor={f.filterFactor} disabled={busy || f.lines.length >= MAX_LINES} onPick={addModel} sized={sizedList} /> : null}
         {plInfo && sizedList ? <label style={{ display: 'flex', gap: 8, alignItems: 'center', font: 'var(--type-sm)' }}><input type="checkbox" checked={withFilter} onChange={(e) => setWithFilter(e.target.checked)} disabled={busy} />Kèm lưới lọc bụi khi thêm cửa (lưới cùng KT; SL = nửa SL cửa, lẻ thì giảm 1, sửa tay được; giá lưới = giá mua × hệ số lưới)</label> : null}

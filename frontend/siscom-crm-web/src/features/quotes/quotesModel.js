@@ -91,7 +91,7 @@ export function validateDraft(f) {
   const lines = f.lines || [];
   if (lines.length > MAX_LINES) { e.lines = 'Tối đa ' + MAX_LINES + ' dòng mỗi phiên bản.'; return e; }
   if (f.vatMode === 'QUOTE' && f.vatPercent !== 8 && f.vatPercent !== 10 && lines.some((l) => l.kind === 'ITEM')) e.vatPercent = 'Chọn mức VAT cho cả báo giá.';
-  if (f.filterFactor !== undefined && parseProfitFactor(f.filterFactor) === null) e.filterFactor = 'Hệ số lưới từ 1 trở lên, tối đa 4 chữ số thập phân (ví dụ 1,3).';
+  if (f.filterFactor !== undefined && parseProfitFactor(f.filterFactor) === null) e.filterFactor = 'Hệ số lưới từ 1 trở lên, tối đa 4 chữ số thập phân (ví dụ 1,2).';
   if (f.profitFactor !== undefined && parseProfitFactor(f.profitFactor) === null) e.profitFactor = 'Hệ số lợi nhuận từ 1 trở lên, tối đa 4 chữ số thập phân (ví dụ 1,02).';
   lines.forEach((l, i) => {
     const k = 'lines[' + i + '].';
@@ -156,7 +156,7 @@ export function fromVersion(v) {
     pricing: pricingOf(v),
     // Hệ số lợi nhuận của báo giá bảng giá (Owner 14/12/2026): lấy từ dòng model bảng giá đầu tiên; chưa có => 1,02.
     profitFactor: profitFactorText(((v.lines || []).find((l) => l.kind === 'ITEM' && l.priceKey && l.priceFactor && !rawFilter(l)) || {}).priceFactor),
-    // Hệ số lưới (Owner 18/12/2026): hệ số máy chủ đã dùng cho dòng lưới đầu tiên; chưa có => 1,3.
+    // Hệ số lưới (Owner 18/12/2026): hệ số máy chủ đã dùng cho dòng lưới đầu tiên; chưa có => 1,2.
     filterFactor: (((v.lines || []).find(rawFilter) || {}).priceMarkup || FILTER_FACTOR_DEFAULT).replace('.', ','),
     lines: (v.lines || []).map((l) => ({
       kind: l.kind, description: l.description || '', unit: l.unit || '', note: l.note || '', extra: { ...(l.extra || {}) },
