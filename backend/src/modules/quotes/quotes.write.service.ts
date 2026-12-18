@@ -331,7 +331,7 @@ export class QuotesWriteService {
       if (!parsed.errs.length) {
         const faceKeys = listColumns(cur.columns).face;
         const faceOf = (l: { extra?: Record<string, unknown> | null }): string | null => { for (const k of faceKeys) { const v = l.extra?.[k]; if (typeof v === 'string' && v.trim()) return v; } return null; };
-        const pr = await priceQuoteLines(tx, q.templateId, dto.lines.map((l, i) => ({ kind: l.kind, priceKey: l.priceKey, priceFactor: (parsed.rows[i] as { priceFactor?: string | null } | undefined)?.priceFactor ?? null, faceSize: faceOf(l) })));
+        const pr = await priceQuoteLines(tx, q.templateId, dto.lines.map((l, i) => ({ kind: l.kind, priceKey: l.priceKey, priceFactor: (parsed.rows[i] as { priceFactor?: string | null } | undefined)?.priceFactor ?? null, factorSent: l.priceFactor !== undefined && l.priceFactor !== null, faceSize: faceOf(l) })));
         errs.push(...pr.errs);
         applyPriced(parsed, pr.priced, cur.vatMode as VatMode, cur.columns);
       }

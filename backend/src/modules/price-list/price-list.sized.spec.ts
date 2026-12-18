@@ -1,4 +1,4 @@
-import { deriveNeck, lengthCost, markedPrice, resolveSized, searchSized, sizedSellPrice, type SizedItem } from './price-list.sized';
+import { deriveNeck, lengthCost, markedPrice, resolveSized, searchSized, sizedLinePrice, sizedSellPrice, type SizedItem } from './price-list.sized';
 import { parseProfitFactor } from './price-list.price';
 
 // MỌI số ở đây là giả.
@@ -48,8 +48,8 @@ describe('resolveSized', () => {
     const r = resolveSized(L1000, SIB, '5600x150');
     expect(r).toMatchObject({ ok: true, item: L1000, costVnd: 119840n, neckSize: '', derived: true });
   });
-  it('chiều cao khác => PRICE_SIZE_MISMATCH; không có cửa 1000 cùng họ => PRICE_SIZE_NO_BASE', () => {
-    expect(resolveSized(D1000, SIB, '5600x200')).toEqual({ ok: false, code: 'PRICE_SIZE_MISMATCH' });
+  it('thấp hơn mọi chiều cao trong bảng => PRICE_SIZE_MISMATCH; không có cửa 1000 cùng họ => PRICE_SIZE_NO_BASE', () => {
+    expect(resolveSized(D1000, SIB, '5600x90')).toEqual({ ok: false, code: 'PRICE_SIZE_MISMATCH' });
     const lone = mk('TSY-1-600x150', '600x150', '578x128', 50000);
     expect(resolveSized(lone, [lone], '2400x150')).toEqual({ ok: false, code: 'PRICE_SIZE_NO_BASE' });
   });
@@ -91,7 +91,7 @@ describe('searchSized — ô "Thêm model" của bảng giá cửa gió', () => 
   it('KT ngoài bảng => cửa 1000 cùng loại, tính sẵn giá + KT cổ cho KT đã gõ', () => {
     const r = searchSized('TST-15B-5600x150', ITEMS, labels, 20);
     expect(r).toEqual([{ item: ITEMS[1], costVnd: 599200n, minSellVnd: 719040n, faceSize: '5600x150', neckSize: '5578x128', derived: true }]);
-    expect(searchSized('TST-15B-5600x200', ITEMS, labels, 20)).toEqual([]);
+    expect(searchSized('TST-15B-5600x90', ITEMS, labels, 20)).toEqual([]);   // thấp hơn mọi chiều cao (C1=A: 200 thì tính theo 150)
   });
 });
 
@@ -106,5 +106,45 @@ describe('sizedSellPrice — Owner 18/12/2026: đơn giá = giá tối thiểu b
   });
   it('không có giá tối thiểu (lưới) => giá mua × hệ số riêng × hệ số lợi nhuận', () => {
     expect(String(sizedSellPrice(20_000n, null, '1.3', pf('1')))).toBe('26000');
+  });
+});
+
+describe('chiều cao không có trong bảng (Owner 18/12/2026, C1=A): lấy chiều cao nhỏ hơn gần nhất', () => {
+  const H125 = mk('TST-15B-1000x125', '1000x125', '1004x129', 87000, 95000);
+  const H125b = mk('TST-15B-1200x125', '1200x125', '1204x129', 99000, 110000);
+  const H95 = mk('TST-15B-1000x95', '1000x95', '1004x99', 70000, 80000);
+  const L125 = mk('LUOI TST-15B-1000x125', '1000x125', '', 15000);
+  const S = [...SIB, H125, H125b, H95, L125];
+  it('1000x130 = giá 1000x125 (giá mua, giá tối thiểu giữ nguyên); KT cổ giữ độ chênh: 1004x134', () => {
+    expect(resolveSized(H125, S, '1000x130')).toMatchObject({ ok: true, item: H125, costVnd: 87000n, minSellVnd: 95000n, faceSize: '1000x130', neckSize: '1004x134', derived: true });
+  });
+  it('1200x140 => 1200x125; 1000x100 => 1000x95; 1000x200 => 1000x150', () => {
+    expect(resolveSized(H125, S, '1200x140')).toMatchObject({ ok: true, item: H125b, costVnd: 99000n, neckSize: '1204x144' });
+    expect(resolveSized(H125, S, '1000x100')).toMatchObject({ ok: true, item: H95, costVnd: 70000n, neckSize: '1004x104' });
+    expect(resolveSized(H125, S, '1000x200')).toMatchObject({ ok: true, item: D1000, costVnd: 100000n, neckSize: '978x178' });
+  });
+  it('cửa dài 4200x130 = giá 1000x125 × 4,2 × 1,07', () => {
+    expect(resolveSized(H125, S, '4200x130')).toMatchObject({ ok: true, item: H125, costVnd: lengthCost(87000n, 4200), minSellVnd: lengthCost(95000n, 4200), neckSize: '4204x134' });
+  });
+  it('lưới 1000x130 = lưới 1000x125', () => {
+    expect(resolveSized(L125, S, '1000x130')).toMatchObject({ ok: true, item: L125, costVnd: 15000n, neckSize: '' });
+  });
+  it('ô tìm "TST-15B 1000x130" => cửa 1000x125 tính sẵn cho 1000x130', () => {
+    const items = S.map((x, i) => ({ ...x, description: 'Cửa thử', seq: i }));
+    const r = searchSized('TST-15B 1000x130', items, () => '', 10);
+    expect(r.map((h) => [h.item.model, h.faceSize, h.neckSize])).toEqual([['TST-15B-1000x125', '1000x130', '1004x134']]);
+  });
+});
+
+describe('sizedLinePrice — đơn giá dòng khi lưu (Owner 18/12/2026 C3/C4: hệ số lưới chỉnh được, lưới không nhân hệ số lợi nhuận)', () => {
+  it('cửa: giá tối thiểu × hệ số lợi nhuận', () => {
+    expect(String(sizedLinePrice('TST-15B-1000x125', 87000n, 95000n, null, '1.1', true)?.sell)).toBe('105000');
+  });
+  it('lưới: giá mua × hệ số lưới người lập gửi (không nhân hệ số lợi nhuận); không gửi => hệ số riêng của mã (1,3)', () => {
+    expect(sizedLinePrice('LUOI TST-15B-1000x125', 20000n, null, '1.3', '1.5', true)).toEqual({ sell: 30000n, markup: '1.5' });
+    expect(sizedLinePrice('LUOI TST-15B-1000x125', 20000n, null, '1.3', '1.02', false)).toEqual({ sell: 26000n, markup: '1.3' });
+  });
+  it('hệ số dưới 1 => null', () => {
+    expect(sizedLinePrice('LUOI TST-15B-1000x125', 20000n, null, '1.3', '0.9', true)).toBeNull();
   });
 });

@@ -9,7 +9,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { ReadOutcome } from '../file-reader';
 import { parsePriceSheet } from './price-list.parse';
 import { parseSizedSheets } from './price-list.parse-sized';
-import { resolveSized, searchSized, sizedSellPrice, type SizedItem } from './price-list.sized';
+import { resolveSized, searchSized, sizedLinePrice, type SizedItem } from './price-list.sized';
 import { readStoredAccessories, storedAccessories } from './price-list.accessory';
 import { FACTOR_ALL, factorKeyOfItem, factorKeyOfNode, isFactorTarget, parseFactor, parseProfitFactor, PROFIT_FACTOR_DEFAULT, profitPrice, resolveFactor, sellPrice } from './price-list.price';
 
@@ -101,7 +101,7 @@ function userItem(it: ItemRow, paths: ReadonlyMap<string, NodeRow[]>, factors: R
 
 // ───── Tính giá các dòng báo giá lấy từ bảng giá (gọi từ đường lưu nháp của báo giá, trong transaction của nó) ─────
 // faceSize: KT mặt người lập gõ ở dòng (bảng giá theo kích thước, mục 8) — khác KT của mã => tính theo cửa cùng họ (price-list.sized.ts).
-export interface PricedLineIn { kind: 'ITEM' | 'SECTION'; priceKey?: string | null; priceFactor?: string | null; faceSize?: string | null }
+export interface PricedLineIn { kind: 'ITEM' | 'SECTION'; priceKey?: string | null; priceFactor?: string | null; factorSent?: boolean; faceSize?: string | null }
 export interface PricedLineOut { index: number; unitPriceVnd: bigint; costPriceVnd: bigint; vatPercent: 8 | 10 | null; capacityKw?: string; origin?: string; faceSize?: string; neckSize?: string; minPriceVnd?: bigint | null; priceMarkup?: string | null }
 export interface PriceLineErr { field: string; code: string; message: string }
 export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonly PricedLineIn[]): Promise<{ priced: PricedLineOut[]; errs: PriceLineErr[] }> {
@@ -133,9 +133,11 @@ export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonl
       const rs = resolveSized(sizedOf(it), sibs.get(it.nodeId) ?? [], l.faceSize);
       if (!rs.ok) { errs.push({ field: at + '.extra', code: rs.code, message: 'Dòng ' + (index + 1) + (rs.code === 'PRICE_SIZE_MISMATCH' ? ': KT mặt khác chiều cao của mã đã chọn — chọn mã đúng chiều cao.' : ': không có cửa dài 1000 cùng loại để tính KT mặt này — nhập giá tay (dòng gõ tay).') }); continue; }
       const mk = rs.item.itemKey === it.itemKey ? dec(it.markup) : dec(sibRows.find((x) => x.itemKey === rs.item.itemKey)?.markup ?? null);
-      const sell = sizedSellPrice(rs.costVnd, rs.minSellVnd, mk, pf);   // Owner 18/12: đơn giá theo giá tối thiểu bán cho khách trực tiếp
+      const r = sizedLinePrice(rs.item.model, rs.costVnd, rs.minSellVnd, mk, l.priceFactor, l.factorSent === true);   // Owner 18/12: cửa theo giá tối thiểu; lưới × hệ số lưới
+      if (r === null) { errs.push({ field: at + '.priceFactor', code: 'PRICE_FACTOR_TOO_LOW', message: 'Dòng ' + (index + 1) + ': hệ số không được nhỏ hơn 1.' }); continue; }
+      const sell = r.sell;
       if (sell === null) { errs.push({ field: at + '.unitPriceVnd', code: 'AMOUNT_OUT_OF_RANGE', message: 'Dòng ' + (index + 1) + ': đơn giá tính ra vượt giới hạn.' }); continue; }
-      priced.push({ index, unitPriceVnd: sell, costPriceVnd: rs.costVnd, vatPercent: vatOf(it.vatPercent), faceSize: rs.faceSize, neckSize: rs.neckSize, minPriceVnd: rs.minSellVnd, priceMarkup: mk });
+      priced.push({ index, unitPriceVnd: sell, costPriceVnd: rs.costVnd, vatPercent: vatOf(it.vatPercent), faceSize: rs.faceSize, neckSize: rs.neckSize, minPriceVnd: rs.minSellVnd, priceMarkup: r.markup });
       continue;
     }
     const sell = profitPrice(it.costVnd, pf);

@@ -8,7 +8,7 @@ import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liv
 import { colMinCh, sideStep, insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, headerLabels, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
 import { applyProfitFactor, accChoices, accChoose, accFromLines, insertModel, isOutdoorItem, lineModel, needsPositions, outdoorSystems, pickTyped, pickVariant, plNumbers, removeLineAt, replaceTyped, sameCode, swapLine, syncAccessories, variantCandidates } from './priceListModel.js';
-import { addFilterAfter, belowMin, faceOfExtra, familyOf, filterQuery, insertFamily, isSized, pendingResize, pickFamily, pickFilter, PROFIT_FACTOR_DEFAULT, resizeAt, sizeCols, syncFilters } from './priceListModel.js';
+import { addFilterAfter, belowMin, faceOfExtra, familyOf, filterQuery, FILTER_FACTOR_DEFAULT, insertFamily, isSized, pendingResize, pickFamily, pickFilter, PROFIT_FACTOR_DEFAULT, resizeAt, sizeCols, syncFilters } from './priceListModel.js';
 import { PriceModelPicker } from './PriceModelPicker.jsx';
 
 // Báo giá Q7: màn hình SOẠN bản nháp (docs/QUOTES_DESIGN.md mục 8 điểm 2, mục 10). Hai khối đầu trang; bảng dòng hàng nhập trực tiếp với các cột
@@ -248,8 +248,8 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   // Dòng model có giá nhập nhận lại đơn giá = giá nhập × hệ số (làm tròn lên nghìn) mỗi khi dòng hoặc hệ số đổi; máy chủ tính lại khi lưu.
   React.useEffect(() => {
     if (!plInfo) return;
-    setF((x) => { const lines = applyProfitFactor(x.lines, x.profitFactor); return lines === x.lines ? x : { ...x, lines }; });
-  }, [plInfo, f.lines, f.profitFactor]);
+    setF((x) => { const lines = applyProfitFactor(x.lines, x.profitFactor, x.filterFactor); return lines === x.lines ? x : { ...x, lines }; });
+  }, [plInfo, f.lines, f.profitFactor, f.filterFactor]);
   // Cửa gió (mục 8): lưới đi theo SL cửa, cửa bị xoá thì lưới bỏ theo; gõ KT mặt khác => tra lại bảng giá (cửa dài tính từ cửa 1000).
   const [withFilter, setWithFilter] = React.useState(false);
   const withFilterRef = React.useRef(false); withFilterRef.current = withFilter;
@@ -292,6 +292,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     setF((x) => (x.profitFactor === PROFIT_FACTOR_DEFAULT && !x.lines.some((l) => l.priceKey && l.kind === 'ITEM') ? { ...x, profitFactor: '1' } : x));
   }, [plInfo, sizedList]);
   const lowRows = plInfo ? belowMin(f.lines) : [];
+  const setFilterFactor = (e) => { const val = e.target.value; setF((x) => ({ ...x, filterFactor: val })); setErrs((er) => { const n = { ...er }; delete n.filterFactor; return n; }); setSavedAt(null); };
   const setProfitFactor = (e) => { const val = e.target.value; setF((x) => ({ ...x, profitFactor: val })); setErrs((er) => { const n = { ...er }; delete n.profitFactor; return n; }); setSavedAt(null); };
   const setPricing = (k) => (e) => {
     const val = e && e.target ? e.target.value : e; const typed = isTypedInput(e);
@@ -517,10 +518,11 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
         {cfg ? pricingStrip() : null}
         {plInfo ? <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
           <div style={{ width: 160 }}><Input label="Hệ số lợi nhuận" size="sm" inputMode="decimal" autoComplete="off" maxLength={7} value={f.profitFactor == null ? '' : f.profitFactor} onChange={setProfitFactor} error={errs.profitFactor} disabled={busy} /></div>
-          <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)', paddingBottom: 6 }}>{sizedList ? 'Đơn giá cửa = giá tối thiểu bán cho khách trực tiếp × hệ số, làm tròn lên nghìn (mặc định 1 = đúng giá tối thiểu). Lưới = giá mua × 1,3 × hệ số.' : 'Đơn giá = giá nhập × hệ số, làm tròn lên nghìn. Mặc định 1,02; nhập 1 để xem tổng giá mua vào.'}</span>
+          {sizedList ? <div style={{ width: 120 }}><Input label="Hệ số lưới" size="sm" inputMode="decimal" autoComplete="off" maxLength={7} value={f.filterFactor == null ? FILTER_FACTOR_DEFAULT : f.filterFactor} onChange={setFilterFactor} error={errs.filterFactor} disabled={busy} /></div> : null}
+          <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)', paddingBottom: 6 }}>{sizedList ? 'Đơn giá cửa = giá tối thiểu bán cho khách trực tiếp × hệ số, làm tròn lên nghìn (mặc định 1 = đúng giá tối thiểu). Lưới = giá mua × hệ số lưới (mặc định 1,3), không nhân hệ số lợi nhuận.' : 'Đơn giá = giá nhập × hệ số, làm tròn lên nghìn. Mặc định 1,02; nhập 1 để xem tổng giá mua vào.'}</span>
         </div> : null}
-        {plInfo ? <PriceModelPicker ui={ui} templateId={priceTemplateId} priceListName={plInfo.name} profitFactor={f.profitFactor} disabled={busy || f.lines.length >= MAX_LINES} onPick={addModel} sized={sizedList} /> : null}
-        {plInfo && sizedList ? <label style={{ display: 'flex', gap: 8, alignItems: 'center', font: 'var(--type-sm)' }}><input type="checkbox" checked={withFilter} onChange={(e) => setWithFilter(e.target.checked)} disabled={busy} />Kèm lưới lọc bụi khi thêm cửa (lưới cùng KT, cùng SL; giá lưới = giá mua × 1,3 × hệ số lợi nhuận)</label> : null}
+        {plInfo ? <PriceModelPicker ui={ui} templateId={priceTemplateId} priceListName={plInfo.name} profitFactor={f.profitFactor} filterFactor={f.filterFactor} disabled={busy || f.lines.length >= MAX_LINES} onPick={addModel} sized={sizedList} /> : null}
+        {plInfo && sizedList ? <label style={{ display: 'flex', gap: 8, alignItems: 'center', font: 'var(--type-sm)' }}><input type="checkbox" checked={withFilter} onChange={(e) => setWithFilter(e.target.checked)} disabled={busy} />Kèm lưới lọc bụi khi thêm cửa (lưới cùng KT; SL = nửa SL cửa, lẻ thì giảm 1, sửa tay được; giá lưới = giá mua × hệ số lưới)</label> : null}
         {accBar()}
         {cols.length ? <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{'Cột riêng của loại báo giá này: ' + cols.map((c) => c.label + (c.unit ? ' (' + c.unit + ')' : '')).join(', ') + '.'}</div> : null}
         {errs.lines ? errText(errs.lines) : null}

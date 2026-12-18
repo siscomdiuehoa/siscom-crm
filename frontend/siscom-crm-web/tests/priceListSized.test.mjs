@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { insertModel, replaceTyped, applyProfitFactor, plExtra, markedUnitPrice, itemUnitPrice, belowMin, filterQuery, pickFilter, addFilterAfter, syncFilters, pendingResize, resizeLine, familyOf, pickTyped } from '../src/features/quotes/priceListModel.js';
 import { toSaveBody, fromVersion } from '../src/features/quotes/quotesModel.js';
-import { pickFamily, insertFamily, resizeAt as resizeAt2 } from '../src/features/quotes/priceListModel.js';
+import { pickFamily, insertFamily, resizeAt as resizeAt2, filterQty, FILTER_FACTOR_DEFAULT } from '../src/features/quotes/priceListModel.js';
 
 const K = (c) => c.repeat(64);
 const L1 = { key: K('1'), level: 1, label: 'DÒNG SẢN PHẨM - THỬ', seq: 20 };
@@ -23,11 +23,11 @@ describe('giá có hệ số riêng (mirror price-list.sized.ts markedPrice)', (
     assert.equal(markedUnitPrice('599.200', null, '1.02'), '612.000');
     assert.equal(markedUnitPrice('20.000', '1.3', '1.02'), '27.000');
     assert.equal(markedUnitPrice('20.000', '1.3', '1'), '26.000');
-    assert.equal(itemUnitPrice(LU1000, '1,02'), '27.000');
+    assert.equal(itemUnitPrice(LU1000, '1,02'), '26.000');   // lưới: giá mua × hệ số lưới 1,3, không nhân hệ số lợi nhuận (C4)
   });
   it('applyProfitFactor dùng hệ số riêng của dòng', () => {
     const lines = [{ kind: 'ITEM', priceKey: K('b'), costPriceVnd: '20.000', markup: '1.3', unitPriceVnd: '' }];
-    assert.equal(applyProfitFactor(lines, '1,02')[0].unitPriceVnd, '27.000');
+    assert.equal(applyProfitFactor(lines, '1,02')[0].unitPriceVnd, '26.000');
   });
 });
 
@@ -78,14 +78,14 @@ describe('lưới đi theo cửa', () => {
     const other = { ...LU1000, model: 'LUOI TSX-15B-1000x150' };
     assert.equal(pickFilter([other, LU1000], D5600), LU1000);
   });
-  it('thêm lưới ngay sau cửa, cùng SL; SL cửa đổi => SL lưới đổi; xoá cửa => bỏ lưới', () => {
+  it('thêm lưới ngay sau cửa, SL = nửa SL cửa; SL cửa đổi => SL lưới đổi; xoá cửa => bỏ lưới', () => {
     const a = insertModel([manual], D5600, COLS, {});
     const lines = a.lines.map((l, j) => (j === a.index ? { ...l, quantity: '3' } : l));
     const luDerived = { ...LU1000, faceSize: '5600x150', costVnd: '119840', derivedFrom: '1000x150' };
     const b = addFilterAfter(lines, a.index, luDerived, COLS); const f = a.index + 1;
-    assert.equal(b[f].model, 'LUOI TST-15B-5600x150'); assert.equal(b[f].quantity, '3'); assert.deepEqual(b[f].extra, { kt_mat: '5600x150' });
+    assert.equal(b[f].model, 'LUOI TST-15B-5600x150'); assert.equal(b[f].quantity, '1'); assert.deepEqual(b[f].extra, { kt_mat: '5600x150' });
     const c = syncFilters(b.map((l, j) => (j === a.index ? { ...l, quantity: '5' } : l)));
-    assert.equal(c[f].quantity, '5');
+    assert.equal(c[f].quantity, '2');
     assert.deepEqual(syncFilters([b[f], manual]).map((l) => l.description), ['Nhân công']);
     assert.equal(syncFilters(b), b);
   });
@@ -113,7 +113,7 @@ describe('đổi KT mặt trên dòng', () => {
 describe('lưu / mở lại', () => {
   it('không gửi trường giao diện (plFace, minSellVnd, markup, filterFor); mở lại có giá tối thiểu + hệ số riêng', () => {
     const a = insertModel([], D5600, COLS, {});
-    const body = toSaveBody({ vatMode: 'QUOTE', vatPercent: 10, profitFactor: '1,02', lines: [{ ...a.lines[a.index], quantity: '1', filterFor: 'x' }] }, 1);
+    const body = toSaveBody({ vatMode: 'QUOTE', vatPercent: 10, profitFactor: '1,02', lines: [{ ...a.lines[a.index], quantity: '1', filterFor: 'x', filterQtyFrom: '2' }] }, 1);
     assert.deepEqual(Object.keys(body.lines[0]).sort(), ['description', 'extra', 'kind', 'priceFactor', 'priceKey', 'quantity', 'unit']);
     const f = fromVersion({ vatMode: 'QUOTE', lines: [{ kind: 'ITEM', description: 'x', priceKey: K('a'), extra: { kt_mat: '5600x150' }, unitPriceVnd: '612000', costPriceVnd: '599200', minPriceVnd: '719040', priceMarkup: null, priceFactor: '1.02' }] });
     assert.equal(f.lines[0].minSellVnd, '719.040'); assert.equal(f.lines[0].plFace, '5600x150'); assert.equal(f.lines[0].markup, null);
@@ -186,5 +186,42 @@ describe('gõ họ mã (ví dụ AMS-NB) rồi Enter, nhập KT mặt sau', () =
     const done = resizeAt2(typedFace, r.index, hit, COLS)[r.index];
     assert.equal(done.priceKey, W10.key); assert.equal(done.plFace, '2400x125'); assert.equal(done.model, 'AMS-NB-W10-2400x125'); assert.equal(done.quantity, '3');
     assert.deepEqual(pendingResize(resizeAt2(typedFace, r.index, hit, COLS), COLS), []);
+  });
+});
+
+describe('Owner 18/12/2026: SL lưới = 1/2 SL cửa (lẻ thì giảm 1), sửa tay được; hệ số lưới chỉnh được, không nhân hệ số lợi nhuận', () => {
+  it('filterQty: 3 → 1, 5 → 2, 4 → 2; 1 cửa vẫn 1 lưới (SL phải > 0); trống => trống', () => {
+    assert.deepEqual(['3', '5', '4', '1', '', '10'].map(filterQty), ['1', '2', '2', '1', '', '5']);
+  });
+  it('SL lưới đã sửa tay thì giữ khi SL cửa đổi; chưa sửa thì theo nửa SL cửa', () => {
+    const a = insertModel([], D1000, COLS, {});
+    const lines = a.lines.map((l, j) => (j === a.index ? { ...l, quantity: '4' } : l));
+    const b = addFilterAfter(lines, a.index, LU1000, COLS); const f = a.index + 1;
+    assert.equal(b[f].quantity, '2');
+    assert.equal(syncFilters(b.map((l, j) => (j === a.index ? { ...l, quantity: '6' } : l)))[f].quantity, '3');
+    const hand = b.map((l, j) => (j === f ? { ...l, quantity: '7' } : l));
+    assert.equal(syncFilters(hand.map((l, j) => (j === a.index ? { ...l, quantity: '6' } : l)))[f].quantity, '7');
+  });
+  it('applyProfitFactor: lưới = giá mua × hệ số lưới (mặc định 1,3), cửa = giá tối thiểu × hệ số lợi nhuận', () => {
+    assert.equal(FILTER_FACTOR_DEFAULT, '1,3');
+    const door = { kind: 'ITEM', priceKey: K('a'), costPriceVnd: '100.000', minSellVnd: '120.000', markup: null, unitPriceVnd: '' };
+    const lu = { kind: 'ITEM', priceKey: K('b'), costPriceVnd: '20.000', minSellVnd: '', markup: '1.3', unitPriceVnd: '' };
+    const out = applyProfitFactor([door, lu], '1,1', '1,5');
+    assert.equal(out[0].unitPriceVnd, '132.000'); assert.equal(out[1].unitPriceVnd, '30.000');
+    assert.equal(applyProfitFactor([lu], '1,1')[0].unitPriceVnd, '26.000');
+    assert.equal(itemUnitPrice(LU1000, '1,1', '1,5'), '30.000');
+  });
+  it('lưu: dòng lưới gửi hệ số lưới, dòng cửa gửi hệ số lợi nhuận; mở lại: hệ số lợi nhuận lấy từ dòng cửa, hệ số lưới từ dòng lưới', () => {
+    const door = { ...insertModel([], D1000, COLS, {}).lines.at(-1), quantity: '2' };
+    const lu = { ...addFilterAfter([door], 0, LU1000, COLS)[1] };
+    const body = toSaveBody({ vatMode: 'QUOTE', vatPercent: 10, profitFactor: '1,1', filterFactor: '1,5', lines: [door, lu] }, 1);
+    assert.deepEqual(body.lines.map((l) => l.priceFactor), ['1.1', '1.5']);
+    assert.equal(body.filterFactor, undefined);
+    const v = { vatMode: 'QUOTE', lines: [
+      { kind: 'ITEM', description: 'Lưới lọc bụi', priceKey: K('b'), extra: { kt_mat: '1000x150' }, unitPriceVnd: '30000', costPriceVnd: '20000', minPriceVnd: null, priceMarkup: '1.5', priceFactor: '1.5' },
+      { kind: 'ITEM', description: 'Cửa', priceKey: K('a'), extra: { kt_mat: '1000x150' }, unitPriceVnd: '132000', costPriceVnd: '100000', minPriceVnd: '120000', priceMarkup: null, priceFactor: '1.1' }] };
+    const f = fromVersion(v);
+    assert.equal(f.profitFactor, '1,1'); assert.equal(f.filterFactor, '1,5');
+    assert.equal(fromVersion({ vatMode: 'QUOTE', lines: [] }).filterFactor, '1,3');
   });
 });

@@ -25,6 +25,8 @@ export function roman(n) {
 // Đơn giá dòng bảng giá = giá nhập × hệ số, làm tròn LÊN nghìn (hệ số đúng 1 => đúng giá nhập) — giống máy chủ (price-list.price.ts profitPrice).
 // Ô hiện dấu phẩy thập phân; gửi máy chủ dạng chấm. Máy chủ tính lại khi lưu.
 export const PROFIT_FACTOR_DEFAULT = '1,02';
+// Hệ số lưới lọc bụi (Owner 18/12/2026 C3): một ô cho cả báo giá, mặc định 1,3; đơn giá lưới = giá mua × hệ số lưới.
+export const FILTER_FACTOR_DEFAULT = '1,3';
 const PF_SCALE = 10000n;
 // Chữ trong ô => chuỗi gửi máy chủ ('1.05'); null nếu sai mẫu hoặc dưới 1.
 export function parseProfitFactor(s) {
@@ -47,12 +49,18 @@ export function profitUnitPrice(cost, factor) {
   return groupVnd(((BigInt(c) * scaled + denom - 1n) / denom) * 1000n);
 }
 // Tính lại đơn giá các dòng model bảng giá theo hệ số; hệ số sai hoặc không có gì đổi => trả đúng mảng cũ.
-export function applyProfitFactor(lines, factorText) {
+export function applyProfitFactor(lines, factorText, filterText = FILTER_FACTOR_DEFAULT) {
   const pf = parseProfitFactor(factorText);
   if (pf === null) return lines;
+  const ff = parseProfitFactor(filterText);
   let changed = false;
   const out = (lines || []).map((l) => {
     if (!l || l.kind !== 'ITEM' || !l.priceKey) return l;
+    if (isFilterRow(l)) {   // lưới (Owner 18/12/2026 C3/C4): giá mua × hệ số lưới, không nhân hệ số lợi nhuận
+      const p = ff === null || !String(l.costPriceVnd || '').trim() ? '' : profitUnitPrice(l.costPriceVnd, ff);
+      if (!p || p === l.unitPriceVnd) return l;
+      changed = true; return { ...l, unitPriceVnd: p };
+    }
     const hasMin = !!String(l.minSellVnd || '').trim();   // cửa gió (Owner 18/12/2026): đơn giá theo giá tối thiểu bán cho khách trực tiếp
     if (!hasMin && !String(l.costPriceVnd || '').trim()) return l;
     const p = hasMin ? minUnitPrice(l.minSellVnd, pf) : l.markup ? markedUnitPrice(l.costPriceVnd, l.markup, pf) : profitUnitPrice(l.costPriceVnd, pf);
@@ -347,6 +355,15 @@ export const isSized = (it) => !!(it && it.faceSize);
 export const sizeText = (s) => String(s == null ? '' : s).trim().replace(/\s*[x×X*]\s*/g, 'x').replace(/\s+/g, '');
 export const familyOf = (m) => oneLine(String(m || '').replace(/-?\d{2,5}\s*[x×]\s*\d{2,4}/i, '')).toUpperCase();
 const isFilterModel = (m) => /^LUOI\s/i.test(String(m || ''));
+// Dòng lưới của báo giá: mã LUOI…, hoặc (mở lại từ máy chủ, không có mã) có hệ số riêng mà không có giá tối thiểu — chỉ lưới có hệ số riêng.
+export const isFilterRow = (l) => !!(l && l.kind === 'ITEM' && l.priceKey && (isFilterModel(l.model) || (l.markup && !String(l.minSellVnd || '').trim())));
+// Owner 18/12/2026: SL lưới = nửa SL cửa, lẻ thì giảm 1 (3 → 1, 5 → 2); ít nhất 1 vì SL phải > 0. Người lập sửa tay được.
+export function filterQty(q) {
+  const t = String(q == null ? '' : q).trim().replace(/\./g, '').replace(',', '.');
+  const n = Number(t);
+  if (!t || !Number.isFinite(n) || n <= 0) return '';
+  return String(Math.max(1, Math.floor(n / 2)));
+}
 const shownModel = (it) => (it && it.derivedFrom && it.faceSize ? String(it.model).replace(it.derivedFrom, it.faceSize) : it && it.model);
 // Cột KT mặt / KT cổ của loại báo giá (theo tên cột, không phân biệt dấu).
 export function sizeCols(cols) {
@@ -374,7 +391,7 @@ export function markedUnitPrice(cost, markup, factor) {
   return groupVnd(((BigInt(c) * toScaled(mk) * toScaled(pf) + den - 1n) / den) * 1000n);
 }
 // Giá gợi ý của một kết quả tìm (ô "Thêm model").
-export const itemUnitPrice = (it, factor) => (it && it.minSellVnd ? minUnitPrice(it.minSellVnd, factor) : it && it.costVnd ? markedUnitPrice(it.costVnd, it.markup, factor) : '');
+export const itemUnitPrice = (it, factor, filterFactor = FILTER_FACTOR_DEFAULT) => (it && isFilterModel(it.model) ? (it.costVnd && parseProfitFactor(filterFactor) !== null ? profitUnitPrice(it.costVnd, parseProfitFactor(filterFactor)) : '') : it && it.minSellVnd ? minUnitPrice(it.minSellVnd, factor) : it && it.costVnd ? markedUnitPrice(it.costVnd, it.markup, factor) : '');
 // Owner 18/12/2026: đơn giá cửa gió = "Giá tối thiểu bán ra cho khách hàng trực tiếp" × hệ số lợi nhuận, luôn làm tròn lên nghìn
 // (giá tối thiểu của cửa dài đã nhân chiều dài, chưa tròn). Mirror sizedSellPrice (price-list.sized.ts).
 export function minUnitPrice(min, factor) {
@@ -441,7 +458,7 @@ export function addFilterAfter(lines, i, filter, cols) {
   const door = (lines || [])[i];
   if (!door) return lines;
   const out = lines.slice();
-  out.splice(i + 1, 0, { ...modelLine(filter, cols), quantity: door.quantity || '', filterFor: keyOf(door) });
+  out.splice(i + 1, 0, { ...modelLine(filter, cols), quantity: filterQty(door.quantity), filterQtyFrom: door.quantity || '', filterFor: keyOf(door) });
   return out;
 }
 export function syncFilters(lines) {
@@ -452,7 +469,11 @@ export function syncFilters(lines) {
     if (!l.filterFor) { out.push(l); continue; }
     const d = doors.get(l.filterFor);
     if (!d) { changed = true; continue; }
-    if ((d.quantity || '') !== (l.quantity || '')) { changed = true; out.push({ ...l, quantity: d.quantity || '' }); } else out.push(l);
+    // SL lưới = nửa SL cửa (filterQty); người lập đã sửa tay (SL khác nửa SL cửa lần trước) thì giữ nguyên.
+    const dq = d.quantity || ''; const from = l.filterQtyFrom;
+    if (from !== undefined && from === dq) { out.push(l); continue; }
+    const auto = from === undefined || (l.quantity || '') === filterQty(from);
+    changed = true; out.push({ ...l, filterQtyFrom: dq, ...(auto ? { quantity: filterQty(dq) } : {}) });
   }
   return changed ? out : cur;
 }
