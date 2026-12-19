@@ -19,7 +19,11 @@ export interface ExportVersion {
   quoter: { name: string | null; title: string | null; phone: string | null; email: string | null };
   subtotalVnd: string | null; base8Vnd: string | null; base10Vnd: string | null; vat8Vnd: string | null; vat10Vnd: string | null; totalVnd: string | null;
   lines: readonly ExportLine[];
+  showImages?: boolean;   // ô "Kèm hình ảnh minh hoạ" (PRICE_LIST_DESIGN mục 9)
 }
+// Hình minh hoạ của dòng (theo priceKey: khoá mã => hình mã, khoá dòng cha => hình nhóm), lấy từ bảng giá đang dùng lúc tải tệp.
+export interface ExportImage { bytes: Buffer; type: 'png' | 'jpeg' }
+export type ExportImages = ReadonlyMap<string, ExportImage>;
 
 // Thông tin liên hệ CÔNG KHAI của công ty (như đầu trang bản in siscom-v1 / siscom-pl1).
 export const COMPANY = {
@@ -110,3 +114,22 @@ export function logoPng(): Buffer {
   return logoCache;
 }
 export function pngSize(b: Buffer): { w: number; h: number } { return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) }; }
+// Kích thước JPEG: đọc khung SOFn đầu tiên. Không đọc được => null (bên gọi dùng khung mặc định).
+export function jpegSize(b: Buffer): { w: number; h: number } | null {
+  let i = 2;
+  while (i + 9 < b.length) {
+    if (b[i] !== 0xff) return null;
+    const m = b[i + 1]; const len = b.readUInt16BE(i + 2);
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: b.readUInt16BE(i + 7), h: b.readUInt16BE(i + 5) };
+    if (len < 2) return null;
+    i += 2 + len;
+  }
+  return null;
+}
+export function imageSize(img: ExportImage): { w: number; h: number } {
+  const s = img.type === 'png' ? (img.bytes.length >= 24 ? pngSize(img.bytes) : null) : jpegSize(img.bytes);
+  return s && s.w > 0 && s.h > 0 ? s : { w: 4, h: 3 };
+}
+// Ảnh có cho dòng này không: chỉ khi tick ô hình và dòng có priceKey trùng ảnh.
+export const lineImage = (v: ExportVersion, images: ExportImages | undefined, l: ExportLine): ExportImage | null =>
+  v.showImages === true && images && l.priceKey ? images.get(l.priceKey) ?? null : null;

@@ -164,6 +164,23 @@ export async function priceQuoteLines(tx: Tx, templateId: string, lines: readonl
   return { priced, errs };
 }
 
+// ───── Hình minh hoạ cho tệp PDF / Excel (mục 9): theo khoá của dòng báo giá (khoá mã => hình mã, khoá dòng cha => hình nhóm), bản đang dùng ─────
+type ImageTx = Pick<Tx, 'priceList' | 'priceListVersion' | 'priceItem' | 'priceNode'>;
+export async function priceImages(tx: ImageTx, templateId: string, keys: ReadonlyArray<string | null | undefined>): Promise<Map<string, { bytes: Buffer; type: 'png' | 'jpeg' }>> {
+  const out = new Map<string, { bytes: Buffer; type: 'png' | 'jpeg' }>();
+  const ks = [...new Set(keys.filter((k): k is string => typeof k === 'string' && /^[0-9a-f]{64}$/.test(k)))];
+  if (ks.length === 0) return out;
+  const pl = await tx.priceList.findUnique({ where: { templateId }, select: { id: true } });
+  const active = pl ? await tx.priceListVersion.findFirst({ where: { priceListId: pl.id, status: 'ACTIVE' }, select: { id: true } }) : null;
+  if (!active) return out;
+  const items = await tx.priceItem.findMany({ where: { versionId: active.id, itemKey: { in: ks }, image: { not: null } }, select: { itemKey: true, image: true, imageType: true } });
+  const nodes = await tx.priceNode.findMany({ where: { versionId: active.id, nodeKey: { in: ks }, image: { not: null } }, select: { nodeKey: true, image: true, imageType: true } });
+  const put = (k: string, b: Uint8Array | null, t: string | null) => { if (b && (t === 'png' || t === 'jpeg')) out.set(k, { bytes: Buffer.from(b), type: t }); };
+  for (const i of items) put(i.itemKey, i.image, i.imageType);
+  for (const n of nodes) put(n.nodeKey, n.image, n.imageType);
+  return out;
+}
+
 const on = (config: ConfigService | undefined, key: string): boolean => config?.get<unknown>(key) === true;
 // Nút tải tệp: công tắc riêng PRICE_LIST_UPLOAD_ENABLED (production chỉ bật khi đạt K7, env.validation + os-memory-guard), hoặc công tắc
 // đọc tệp của khách QUOTE_FILE_READER_ENABLED (máy dev / bản thử; production cấm).

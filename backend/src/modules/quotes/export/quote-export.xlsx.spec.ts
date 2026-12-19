@@ -136,3 +136,34 @@ describe('Q10 — tệp Excel báo giá (bộ ghi tự viết)', () => {
     expect(fs.map((c) => c.v)).toContain('3300');
   });
 });
+
+// Owner 19/12/2026 (HDPE Q2=A, Q3=A): ô "Kèm hình ảnh minh hoạ" => cột Hình ảnh cuối; ảnh neo vào ô của dòng nhóm / dòng mã.
+describe('Q10 — Excel có hình minh hoạ', () => {
+  const withKeys = (show: boolean): ExportVersion => { const v = fakeVrv('SENT'); v.lines[1] = { ...v.lines[1], priceKey: 'n:DN' }; return { ...v, showImages: show }; };
+  const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x1e, 0x00, 0x28, 0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0]);   // SOF0 40 x 30
+  const images = new Map([['n:DN', { bytes: PNG, type: 'png' as const }], ['m:B2', { bytes: JPG, type: 'jpeg' as const }]]);
+  it('tick => cột "Hình ảnh" cuối, ảnh neo đúng ô dòng nhóm / dòng mã, có tệp ảnh + kiểu jpeg, hàng có ảnh cao hơn', () => {
+    const f = unzip(buildQuoteXlsx(withKeys(true), 'BG-0099', PNG, images));
+    const sheet = f.get('xl/worksheets/sheet1.xml')!; const m = cells(sheet);
+    const head = [...m.values()].find((c) => c.text === 'Hình ảnh')!;
+    const col = /^[A-Z]+/.exec(head.ref)![0];
+    const lastCol = [...m.values()].filter((c) => c.ref.endsWith(head.ref.slice(col.length))).map((c) => /^[A-Z]+/.exec(c.ref)![0]).sort().pop();
+    expect(col).toBe(lastCol);
+    const rowOf = (t: string) => Number(/\d+$/.exec([...m.values()].find((c) => c.text === t)!.ref)![0]);
+    const drawing = f.get('xl/drawings/drawing1.xml')!;
+    const anchors = [...drawing.matchAll(/<xdr:from><xdr:col>(\d+)<\/xdr:col><xdr:colOff>\d+<\/xdr:colOff><xdr:row>(\d+)<\/xdr:row>/g)].map((x) => [Number(x[1]), Number(x[2]) + 1]);
+    const ci = col.charCodeAt(0) - 65;
+    expect(anchors).toEqual(expect.arrayContaining([[ci, rowOf('Dàn nóng thử, Model:')], [ci, rowOf('MODEL-B2')]]));
+    expect(anchors.length).toBe(3);   // logo + 2 ảnh
+    expect([...f.keys()]).toEqual(expect.arrayContaining(['xl/media/image2.png', 'xl/media/image3.jpeg']));
+    expect(f.get('[Content_Types].xml')).toContain('Extension="jpeg" ContentType="image/jpeg"');
+    expect(f.get('xl/drawings/_rels/drawing1.xml.rels')).toContain('../media/image3.jpeg');
+    expect(sheet).toMatch(new RegExp('<row r="' + rowOf('MODEL-B2') + '" ht="\\d+'));
+  });
+  it('không tick => chỉ có logo, không có cột Hình ảnh', () => {
+    const f = unzip(buildQuoteXlsx(withKeys(false), 'BG-0099', PNG, images));
+    expect(f.get('xl/worksheets/sheet1.xml')).not.toContain('Hình ảnh');
+    expect((f.get('xl/drawings/drawing1.xml')!.match(/<xdr:pic>/g) ?? []).length).toBe(1);
+    expect([...f.keys()].filter((k) => k.startsWith('xl/media/'))).toEqual(['xl/media/image1.png']);
+  });
+});

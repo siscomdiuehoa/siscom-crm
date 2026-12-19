@@ -1,6 +1,6 @@
 import type { Cell, Extract, Row, TableBlock } from '../file-reader';
 import { importTargetRefusal, parseImportArgs } from './price-list.import';
-import { writePriceDraft } from './price-list.service';
+import { priceImages, writePriceDraft } from './price-list.service';
 import { zipFiles } from '../quotes/export/quote-export.xlsx';
 
 // Owner 14/12/2026 ("Theo đề xuất"): nạp bảng giá trên VPS bằng lệnh chạy dưới giới hạn bộ nhớ của hệ điều hành, thay cho nút tải trên
@@ -119,5 +119,32 @@ describe('writePriceDraft — dùng chung cho nút tải trên web và lệnh n�
     const reader = { read: async () => ({ ok: true as const, extract: EXTRACT }) };
     await writePriceDraft(f.prisma as never, f.audit, reader as never, { pl: { id: 'p1', code: 'VRV_DAIKIN' }, buffer: Buffer.from('x'), sourceName: 'gia.xlsx', actorEmployeeId: 'e1' });
     expect(f.rows.items.every((i) => (i.tierPrices ?? null) === null && (i.image ?? null) === null)).toBe(true);
+  });
+});
+
+// Owner 19/12/2026 (HDPE Q2=A): tải PDF / Excel có tick hình => lấy hình theo khoá của dòng từ bảng giá đang dùng.
+describe('priceImages — hình của các dòng báo giá', () => {
+  const K = (c: string) => c.repeat(64);
+  function fakeTx(active: boolean) {
+    const seen: string[] = [];
+    return {
+      seen,
+      priceList: { findUnique: async () => ({ id: 'p1' }) },
+      priceListVersion: { findFirst: async (a: { where: { status: string } }) => { seen.push('ver:' + a.where.status); return active ? { id: 'v1' } : null; } },
+      priceItem: { findMany: async (a: { where: { itemKey: { in: string[] } } }) => { seen.push('items:' + a.where.itemKey.in.length); return [{ itemKey: K('a'), image: new Uint8Array([1, 2]), imageType: 'png' }]; } },
+      priceNode: { findMany: async (a: { where: { nodeKey: { in: string[] } } }) => { seen.push('nodes:' + a.where.nodeKey.in.length); return [{ nodeKey: K('b'), image: new Uint8Array([3]), imageType: 'jpeg' }]; } },
+    };
+  }
+  it('trả hình mã + hình dòng cha theo khoá; bỏ khoá sai mẫu / trùng', async () => {
+    const tx = fakeTx(true);
+    const m = await priceImages(tx as never, 't1', [K('a'), K('a'), K('b'), 'm:sai', null]);
+    expect([...m.keys()].sort()).toEqual([K('a'), K('b')]);
+    expect(m.get(K('a'))).toEqual({ bytes: Buffer.from([1, 2]), type: 'png' });
+    expect(m.get(K('b'))!.type).toBe('jpeg');
+    expect(tx.seen).toEqual(['ver:ACTIVE', 'items:2', 'nodes:2']);
+  });
+  it('không có khoá hợp lệ / không có bản đang dùng => rỗng', async () => {
+    expect((await priceImages(fakeTx(true) as never, 't1', ['x'])).size).toBe(0);
+    expect((await priceImages(fakeTx(false) as never, 't1', [K('a')])).size).toBe(0);
   });
 });

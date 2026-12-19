@@ -1,5 +1,5 @@
 import { crc32, deflateRawSync } from 'node:zlib';
-import { COMPANY, dmy, ExportVersion, exportLayout, extraOf, pngSize } from './quote-export.layout';
+import { COMPANY, dmy, ExportVersion, exportLayout, extraOf, pngSize, ExportImages, imageSize, lineImage } from './quote-export.layout';
 
 // Q10 — Tải Excel (docs/QUOTES_DESIGN.md mục 35). Bộ ghi .xlsx TỰ VIẾT, không thư viện (Owner 08/12/2026, phương án A): một trang tính, header có logo,
 // công thức ở cột Thành tiền và các dòng tổng, MỖI ô công thức kèm sẵn giá trị CRM đã lưu. Mọi nội dung người dùng nhập là ô CHỮ (chống chèn công thức,
@@ -105,13 +105,22 @@ const STYLES = X + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreads
 const isInt = (s: string | null) => s !== null && /^-?\d+$/.test(s);
 const isNum = (s: string | null) => s !== null && /^-?\d+(\.\d+)?$/.test(s);
 
-export function buildQuoteXlsx(v: ExportVersion, quoteCode: string, logo: Buffer): Buffer {
+export function buildQuoteXlsx(v: ExportVersion, quoteCode: string, logo: Buffer, images?: ExportImages): Buffer {
   const L = exportLayout(v, quoteCode); const cols = L.columns;
   const lineVat = v.vatMode === 'LINE';
   // Cột: TT | Nội dung | cột riêng… | ĐVT | SL | Đơn giá | [VAT %] | Thành tiền | Ghi chú
   const cDvt = 2 + cols.length; const cSl = cDvt + 1; const cGia = cDvt + 2; const cVat = lineVat ? cDvt + 3 : -1;
-  const cTien = cDvt + (lineVat ? 4 : 3); const cNote = cTien + 1; const last = cNote;
-  const widths = [6, 38, ...cols.map(() => 12), 7, 9, 14, ...(lineVat ? [7] : []), 16, 16];
+  // Ô "Kèm hình ảnh minh hoạ" (Owner 19/12/2026): cột Hình ảnh CUỐI; ảnh neo vào ô của dòng (nhóm / mã), hàng có ảnh cao 42pt.
+  const img = v.showImages === true;
+  const cTien = cDvt + (lineVat ? 4 : 3); const cNote = cTien + 1; const cImg = cNote + 1; const last = img ? cImg : cNote;
+  const widths = [6, 38, ...cols.map(() => 12), 7, 9, 14, ...(lineVat ? [7] : []), 16, 16, ...(img ? [13] : [])];
+  const pics: Array<{ r: number; im: NonNullable<ReturnType<typeof lineImage>> }> = [];
+  const picCell = (r: number, l: (typeof L.rows)[number]['line']) => {
+    if (!img) return;
+    sh.blank(cImg, r, S.td);
+    const im = lineImage(v, images, l);
+    if (im) { pics.push({ r, im }); sh.heights.set(r, 42); }
+  };
   const sh = new Sheet(); let r = 1;
   // Owner 14/12/2026: bỏ dòng "BẢN NHÁP" ở đầu tệp Excel (tên tệp cũng không còn _NHAP).
   const top = r;   // logo neo tại hàng này, cột A–B
@@ -136,13 +145,13 @@ export function buildQuoteXlsx(v: ExportVersion, quoteCode: string, logo: Buffer
   r++;
   const headRow = r;
   const H = L.labels;
-  [H.tt, H.description, ...cols.map((x) => x.label + (x.unit ? ' (' + x.unit + ')' : '')), H.unit, H.quantity, H.unit_price, ...(lineVat ? [H.vat] : []), H.amount, H.note]
+  [H.tt, H.description, ...cols.map((x) => x.label + (x.unit ? ' (' + x.unit + ')' : '')), H.unit, H.quantity, H.unit_price, ...(lineVat ? [H.vat] : []), H.amount, H.note, ...(img ? ['Hình ảnh'] : [])]
     .forEach((t, i) => sh.text(i, r, t, S.th));
   sh.heights.set(r, 30); r++;
   const first = r;
   for (const { line: l, no } of L.rows) {
     if (l.kind !== 'ITEM') {
-      sh.text(0, r, L.sectionNumbers ? no : '', S.secC); sh.text(1, r, l.description, S.sec); sh.merge(1, r, last, r, S.sec); r++; continue;
+      sh.text(0, r, L.sectionNumbers ? no : '', S.secC); sh.text(1, r, l.description, S.sec); sh.merge(1, r, img ? cImg - 1 : last, r, S.sec); picCell(r, l); r++; continue;
     }
     sh.text(0, r, no, S.tdC); sh.text(1, r, l.description, S.td);
     // Owner 14/12/2026: Công suất / Xuất xứ / ĐVT / SL / Đơn giá / VAT % / Thành tiền căn giữa theo chiều dọc (chữ căn giữa, tiền căn phải).
@@ -155,13 +164,14 @@ export function buildQuoteXlsx(v: ExportVersion, quoteCode: string, logo: Buffer
     else sh.blank(cTien, r, S.tdMoneyMid);
     sh.text(cNote, r, l.note ?? '', S.td);
     if (l.description.length > 40) sh.heights.set(r, 27);
+    picCell(r, l);
     r++;
   }
   const lastItem = Math.max(first, r - 1);
   const amounts = ref(cTien, first) + ':' + ref(cTien, lastItem);
   const tot = (label: string, f: string, cached: string | null, strong = false) => {
     sh.text(0, r, label, strong ? S.totLB : S.totL); sh.merge(0, r, cTien - 1, r, strong ? S.totLB : S.totL);
-    sh.formula(cTien, r, f, cached, strong ? S.moneyB : S.tdMoney); sh.merge(cTien, r, cNote, r, strong ? S.moneyB : S.tdMoney);
+    sh.formula(cTien, r, f, cached, strong ? S.moneyB : S.tdMoney); sh.merge(cTien, r, last, r, strong ? S.moneyB : S.tdMoney);
     r++; return r - 1;
   };
   const rSub = tot('Tổng giá trị trước VAT', 'SUM(' + amounts + ')', v.subtotalVnd);
@@ -174,7 +184,7 @@ export function buildQuoteXlsx(v: ExportVersion, quoteCode: string, logo: Buffer
   }
   tot('Tổng giá trị sau VAT', [rSub, ...vatRefs].map((x) => ref(cTien, x)).join('+'), v.totalVnd, true);
   r++;
-  sh.text(0, r, 'Ghi chú:', S.bold); sh.text(cTien, r, 'Hiệu lực đến: ' + dmy(v.validUntil), S.right); sh.merge(cTien, r, cNote, r); r++;
+  sh.text(0, r, 'Ghi chú:', S.bold); sh.text(cTien, r, 'Hiệu lực đến: ' + dmy(v.validUntil), S.right); sh.merge(cTien, r, last, r); r++;
   for (const line of String(v.terms ?? '').split('\n')) { sh.text(0, r, '    ' + line, S.wrap); sh.merge(0, r, last, r); r++; }
   r++;
   if (v.paymentInfo) { sh.text(0, r, 'Thông tin tài khoản: ' + v.paymentInfo, S.wrap); sh.merge(0, r, last, r); r += 2; }
@@ -187,10 +197,20 @@ export function buildQuoteXlsx(v: ExportVersion, quoteCode: string, logo: Buffer
     + '<xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>38100</xdr:colOff><xdr:row>' + (top - 1) + '</xdr:row><xdr:rowOff>57150</xdr:rowOff></xdr:from><xdr:ext cx="' + cx + '" cy="' + cy + '"/>'
     + '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Logo" descr="Logo công ty"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>'
     + '<xdr:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
-    + '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>';
+    + '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>'
+    + pics.map((p, i) => {
+      // Khung 80 x 50 px trong ô, giữ tỉ lệ ảnh.
+      const d = imageSize(p.im); const k = Math.min(80 / d.w, 50 / d.h); const w = Math.max(1, Math.round(d.w * k * 9525)); const hh = Math.max(1, Math.round(d.h * k * 9525));
+      return '<xdr:oneCellAnchor><xdr:from><xdr:col>' + cImg + '</xdr:col><xdr:colOff>28575</xdr:colOff><xdr:row>' + (p.r - 1) + '</xdr:row><xdr:rowOff>28575</xdr:rowOff></xdr:from><xdr:ext cx="' + w + '" cy="' + hh + '"/>'
+        + '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="' + (i + 3) + '" name="Hinh ' + (i + 1) + '" descr="Hình minh hoạ"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>'
+        + '<xdr:blipFill><a:blip r:embed="rId' + (i + 2) + '"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
+        + '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + w + '" cy="' + hh + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>';
+    }).join('')
+    + '</xdr:wsDr>';
+  const media = pics.map((p, i): [string, Buffer] => ['xl/media/image' + (i + 2) + '.' + p.im.type, p.im.bytes]);
   const sheetName = L.codeLabel.replace(/[\\/?*[\]:']/g, '-').slice(0, 31) || 'BaoGia';
   return zipFiles([
-    ['[Content_Types].xml', X + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
+    ['[Content_Types].xml', X + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>' + (pics.some((p) => p.im.type === 'jpeg') ? '<Default Extension="jpeg" ContentType="image/jpeg"/>' : '')
       + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
       + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>'],
     ['_rels/.rels', X + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="' + REL + '/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
@@ -201,7 +221,9 @@ export function buildQuoteXlsx(v: ExportVersion, quoteCode: string, logo: Buffer
     ['xl/worksheets/sheet1.xml', sh.xml(widths, L.landscape)],
     ['xl/worksheets/_rels/sheet1.xml.rels', X + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="' + REL + '/drawing" Target="../drawings/drawing1.xml"/></Relationships>'],
     ['xl/drawings/drawing1.xml', drawing],
-    ['xl/drawings/_rels/drawing1.xml.rels', X + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="' + REL + '/image" Target="../media/image1.png"/></Relationships>'],
+    ['xl/drawings/_rels/drawing1.xml.rels', X + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="' + REL + '/image" Target="../media/image1.png"/>'
+      + media.map(([name], i) => '<Relationship Id="rId' + (i + 2) + '" Type="' + REL + '/image" Target="../media/' + name.slice('xl/media/'.length) + '"/>').join('') + '</Relationships>'],
     ['xl/media/image1.png', logo],
+    ...media,
   ]);
 }
