@@ -1,5 +1,5 @@
 import { crc32, deflateRawSync } from 'node:zlib';
-import { COMPANY, dmy, ExportVersion, exportLayout, extraOf, pngSize, ExportImages, imageSize, lineImage } from './quote-export.layout';
+import { COMPANY, dmy, ExportVersion, exportLayout, extraOf, pngSize, ExportImages, ExportImage, imageSize, placeImages } from './quote-export.layout';
 
 // Q10 — Tải Excel (docs/QUOTES_DESIGN.md mục 35). Bộ ghi .xlsx TỰ VIẾT, không thư viện (Owner 08/12/2026, phương án A): một trang tính, header có logo,
 // công thức ở cột Thành tiền và các dòng tổng, MỖI ô công thức kèm sẵn giá trị CRM đã lưu. Mọi nội dung người dùng nhập là ô CHỮ (chống chèn công thức,
@@ -114,11 +114,12 @@ export function buildQuoteXlsx(v: ExportVersion, quoteCode: string, logo: Buffer
   const img = v.showImages === true;
   const cTien = cDvt + (lineVat ? 4 : 3); const cNote = cTien + 1; const cImg = cNote + 1; const last = img ? cImg : cNote;
   const widths = [6, 38, ...cols.map(() => 12), 7, 9, 14, ...(lineVat ? [7] : []), 16, 16, ...(img ? [13] : [])];
-  const pics: Array<{ r: number; im: NonNullable<ReturnType<typeof lineImage>> }> = [];
+  const pics: Array<{ r: number; im: ExportImage }> = [];
+  const placed = placeImages(v, images);
   const picCell = (r: number, l: (typeof L.rows)[number]['line']) => {
     if (!img) return;
     sh.blank(cImg, r, S.td);
-    const im = lineImage(v, images, l);
+    const im = placed.get(l.lineNo) ?? null;
     if (im) { pics.push({ r, im }); sh.heights.set(r, 42); }
   };
   const sh = new Sheet(); let r = 1;

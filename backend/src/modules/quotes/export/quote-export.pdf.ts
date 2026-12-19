@@ -1,5 +1,5 @@
 import { join, resolve } from 'node:path';
-import { ASSET_DIR, COMPANY, dmy, ExportImages, ExportVersion, exportLayout, extraOf, fmtQty, fmtVnd, lineImage, pngSize } from './quote-export.layout';
+import { ASSET_DIR, COMPANY, dmy, ExportImages, ExportVersion, exportLayout, extraOf, fmtQty, fmtVnd, placeImages, pngSize } from './quote-export.layout';
 
 // Q9 — Tải PDF (docs/QUOTES_DESIGN.md mục 35). Dựng trên MÁY CHỦ bằng pdfmake@0.3.16 (Owner duyệt 08/12/2026, ghim cứng) + phông Arimo (OFL-1.1, nhúng vào tệp),
 // theo bố cục in siscom-v1 / siscom-pl1 (Owner chốt mẫu 08/12/2026). Không đọc URL nào (setUrlAccessPolicy chặn hết): ảnh logo / con dấu là data URL.
@@ -48,7 +48,8 @@ export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Bu
   const img = v.showImages === true;
   const nCols = 7 + cols.length + (L.vatColumn ? 1 : 0) + (img ? 1 : 0);
   const IMG_W = px(64); const IMG_H = px(52);
-  const imgCell = (l: (typeof L.rows)[number]['line']) => { const im = lineImage(v, images, l); return im ? { image: 'data:image/' + im.type + ';base64,' + im.bytes.toString('base64'), fit: [IMG_W, IMG_H], alignment: 'center', verticalAlignment: 'middle' } : { text: '' }; };
+  const placed = placeImages(v, images);
+  const imgCell = (l: (typeof L.rows)[number]['line']) => { const im = placed.get(l.lineNo) ?? null; return im ? { image: 'data:image/' + im.type + ';base64,' + im.bytes.toString('base64'), fit: [IMG_W, IMG_H], alignment: 'center', verticalAlignment: 'middle' } : { text: '' }; };
   // Owner 14/12/2026: tên / model thiết bị trên MỘT hàng như bản Excel. Cột số vừa đủ (đơn giá tới hàng tỷ, thành tiền tới chục tỷ không xuống hàng);
   // phần còn lại của khổ giấy dồn cho cột Nội dung ('*': pdfmake tự trừ lề trang, lề trong ô, đường kẻ).
   const fixedAfter = [22, 24, 54, ...(L.vatColumn ? [20] : []), 60, 36, ...(img ? [IMG_W] : [])];

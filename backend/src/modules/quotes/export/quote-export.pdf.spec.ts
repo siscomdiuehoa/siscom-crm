@@ -181,20 +181,21 @@ describe('Q9 PDF — pdfmake chỉ được đọc đúng hai tệp phông Arimo
   });
 });
 
-// Owner 19/12/2026 (HDPE Q2=A, Q3=A): ô "Kèm hình ảnh minh hoạ" => cột Hình ảnh cuối bảng; hình dòng cha ở dòng tiêu đề nhóm, hình riêng ở dòng mã.
+// Owner 19/12/2026 (HDPE Q2=A): ô "Kèm hình ảnh minh hoạ" => cột Hình ảnh cuối bảng. Owner sửa Q3 19/12 tối: hình nhóm KHÔNG ở dòng tiêu đề nhóm
+// mà xuống dòng mã đầu tiên của nhóm (như tệp Excel gốc); hình riêng ở dòng mã.
 describe('Q9 — PDF có hình minh hoạ', () => {
   const withKeys = () => { const v = fakeVrv('SENT'); v.lines[1] = { ...v.lines[1], priceKey: 'n:DN' }; return v; };
   const images = new Map([['n:DN', { bytes: tinyPng(), type: 'png' as const }], ['m:B2', { bytes: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]), type: 'jpeg' as const }]]);
   type C = { text?: unknown; image?: string; colSpan?: number; fit?: number[] };
-  it('tick => cột "Hình ảnh" cuối; hình dòng cha ở dòng tiêu đề nhóm, hình mã ở dòng mã (đúng loại ảnh); dòng khác để trống', () => {
+  it('tick => cột "Hình ảnh" cuối; hình nhóm xuống dòng mã đầu của nhóm, hình mã ở dòng mã (đúng loại ảnh); dòng tiêu đề nhóm để trống', () => {
     const def = quotePdfDefinition({ ...withKeys(), showImages: true }, 'BG-0099', logo, null, images);
     const [body, totals] = tableBodies(def) as C[][][];
     const n = body[0].length;
     expect(String(body[0][n - 1].text)).toBe('Hình ảnh');
     const rowOf = (t: string) => body.find((r) => json(r).includes(t))!;
-    expect(rowOf('Dàn nóng thử')[n - 1].image).toMatch(/^data:image\/png;base64,/);
+    expect(rowOf('Dàn nóng thử')[n - 1].image).toBeUndefined();
+    expect(rowOf('MODEL-A1')[n - 1].image).toMatch(/^data:image\/png;base64,/);
     expect(rowOf('MODEL-B2')[n - 1].image).toMatch(/^data:image\/jpeg;base64,/);
-    expect(rowOf('MODEL-A1')[n - 1].image).toBeUndefined();
     expect(rowOf('Hệ thống điều hoà thử')[n - 1].image).toBeUndefined();
     for (const r of [...body, ...totals]) expect(r.length).toBe(n);
     expect(totals.every((r) => r.reduce((s, c) => s + (c.colSpan ?? 0), 0) + r.filter((c) => c.colSpan === undefined && json(c) !== '{}').length === n)).toBe(true);

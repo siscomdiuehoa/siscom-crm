@@ -130,6 +130,26 @@ export function imageSize(img: ExportImage): { w: number; h: number } {
   const s = img.type === 'png' ? (img.bytes.length >= 24 ? pngSize(img.bytes) : null) : jpegSize(img.bytes);
   return s && s.w > 0 && s.h > 0 ? s : { w: 4, h: 3 };
 }
-// Ảnh có cho dòng này không: chỉ khi tick ô hình và dòng có priceKey trùng ảnh.
-export const lineImage = (v: ExportVersion, images: ExportImages | undefined, l: ExportLine): ExportImage | null =>
-  v.showImages === true && images && l.priceKey ? images.get(l.priceKey) ?? null : null;
+// Hình của từng dòng (theo lineNo), chỉ khi tick ô hình. Owner 19/12/2026 tối: hình nhóm KHÔNG ở dòng tiêu đề nhóm mà xuống dòng mã
+// đầu tiên bên dưới chưa có hình riêng (như tệp Excel gốc: hình nằm cạnh các dòng mã). Nhóm có hình mà không còn dòng mã nào trước nhóm
+// có hình kế tiếp => để hình ở dòng tiêu đề nhóm cho khỏi mất.
+export function placeImages(v: ExportVersion, images: ExportImages | undefined): ReadonlyMap<number, ExportImage> {
+  const out = new Map<number, ExportImage>();
+  if (v.showImages !== true || !images || images.size === 0) return out;
+  // Hình nhóm chờ dòng mã trong chính nhóm đó (kể cả nhóm con); gặp nhóm cùng cấp hoặc cấp trên => hết phạm vi, để ở dòng tiêu đề nhóm.
+  let pending: { lineNo: number; level: number; im: ExportImage } | null = null;
+  const flush = () => { if (pending) out.set(pending.lineNo, pending.im); pending = null; };
+  for (const l of v.lines) {
+    const im = l.priceKey ? images.get(l.priceKey) ?? null : null;
+    if (l.kind === 'SECTION') {
+      const level = l.sectionLevel ?? 1;
+      if (pending && (im || level <= pending.level)) flush();
+      if (im) pending = { lineNo: l.lineNo, level, im };
+      continue;
+    }
+    if (im) { out.set(l.lineNo, im); continue; }
+    if (pending) { out.set(l.lineNo, pending.im); pending = null; }
+  }
+  flush();
+  return out;
+}

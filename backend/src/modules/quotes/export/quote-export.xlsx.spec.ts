@@ -153,7 +153,7 @@ describe('Q10 — Excel có hình minh hoạ', () => {
     const drawing = f.get('xl/drawings/drawing1.xml')!;
     const anchors = [...drawing.matchAll(/<xdr:from><xdr:col>(\d+)<\/xdr:col><xdr:colOff>\d+<\/xdr:colOff><xdr:row>(\d+)<\/xdr:row>/g)].map((x) => [Number(x[1]), Number(x[2]) + 1]);
     const ci = col.charCodeAt(0) - 65;
-    expect(anchors).toEqual(expect.arrayContaining([[ci, rowOf('Dàn nóng thử, Model:')], [ci, rowOf('MODEL-B2')]]));
+    expect(anchors).toEqual(expect.arrayContaining([[ci, rowOf('MODEL-A1')], [ci, rowOf('MODEL-B2')]]));   // hình nhóm xuống dòng mã đầu của nhóm (Owner 19/12 tối)
     expect(anchors.length).toBe(3);   // logo + 2 ảnh
     expect([...f.keys()]).toEqual(expect.arrayContaining(['xl/media/image2.png', 'xl/media/image3.jpeg']));
     expect(f.get('[Content_Types].xml')).toContain('Extension="jpeg" ContentType="image/jpeg"');
