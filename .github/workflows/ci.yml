@@ -191,6 +191,8 @@ jobs:
           echo 'DAT (RED mong doi): AI_R1_ROLLBACK_REFUSE_TEST.sql.txt - rollback tu choi o 15 tinh huong'
           # Bang gia (20261211000000_price_list) moi hon AI R1-2 => rollback TRUOC (Owner cho phep sua ci.yml 14/12/2026)
           # Ten cot co dinh (20261215000000_quote_fixed_labels) moi nhat => rollback truoc (Owner duyet sua CI 15/12/2026)
+          # Ong gio nhua HDPE (20261219000000_price_tiers_images) moi nhat => rollback truoc (Owner duyet sua CI 19/12/2026)
+          bash scripts/ci/pg-sql-check.sh docs/PRICE_TIERS_IMAGES_ROLLBACK.sql.txt run app
           bash scripts/ci/pg-sql-check.sh docs/PRICE_ITEM_SIZES_ROLLBACK.sql.txt run app
           bash scripts/ci/pg-sql-check.sh docs/QUOTE_FIXED_LABELS_ROLLBACK.sql.txt run app
           bash scripts/ci/pg-sql-check.sh docs/QUOTE_LINE_PRICE_FACTOR_ROLLBACK.sql.txt run app
@@ -290,6 +292,7 @@ jobs:
           done
           echo 'DAT (RED mong doi): AI_R1_ROLLBACK_REFUSE_TEST.sql.txt - rollback tu choi o 15 tinh huong (migrator)'
           # Bang gia (20261211000000_price_list) moi hon AI R1-2 => rollback TRUOC (Owner cho phep sua ci.yml 14/12/2026)
+          bash scripts/ci/pg-sql-check.sh docs/PRICE_TIERS_IMAGES_ROLLBACK.sql.txt run migrator
           bash scripts/ci/pg-sql-check.sh docs/PRICE_ITEM_SIZES_ROLLBACK.sql.txt run migrator
           bash scripts/ci/pg-sql-check.sh docs/QUOTE_FIXED_LABELS_ROLLBACK.sql.txt run migrator
           bash scripts/ci/pg-sql-check.sh docs/QUOTE_LINE_PRICE_FACTOR_ROLLBACK.sql.txt run migrator
