@@ -8,7 +8,7 @@
 --   nen can DA AP ca hai migration.
 -- Tu 20261204010000_quote_user_template_default (muc 29): file nay kiem CA bang mac dinh theo loai bao gia (muc 8c, Q200-Q205) nen can DA AP ca ba migration.
 -- Tu 20261204020000_quote_template_starter (muc 32): file nay kiem CA cot starter + CHECK C-10 (muc 2c, Q210-Q218) nen can DA AP ca bon migration.
--- Tu 20261215000000_quote_fixed_labels (muc 36): cot fixed_labels bi khoa sau khi gui (Q110 tu lay cot, Q111 dem 39 cot khoa) nen can DA AP ca migration nay.
+-- Tu 20261215000000_quote_fixed_labels (muc 36): cot fixed_labels bi khoa sau khi gui (Q110 tu lay cot, Q111 dem cot khoa) nen can DA AP ca migration nay. Tu 20261219000000_price_tiers_images: them price_tier, show_images => 41 cot khoa.
 -- In "PASS|n" va (neu co) "FAIL|n". Ky vong: khong co FAIL.
 \set ON_ERROR_STOP on
 \pset pager off
@@ -24,6 +24,7 @@ DO $$ BEGIN
   IF to_regclass('public.quote_user_template_default') IS NULL THEN RAISE EXCEPTION 'Chua ap migration 20261204010000_quote_user_template_default.'; END IF;
   IF to_regprocedure('public.fn_quote_starter_ok(jsonb)') IS NULL THEN RAISE EXCEPTION 'Chua ap migration 20261204020000_quote_template_starter.'; END IF;
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'quote_version' AND column_name = 'fixed_labels') THEN RAISE EXCEPTION 'Chua ap migration 20261215000000_quote_fixed_labels.'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'quote_version' AND column_name = 'price_tier') THEN RAISE EXCEPTION 'Chua ap migration 20261219000000_price_tiers_images.'; END IF;
 END $$;
 BEGIN;
 CREATE TEMP TABLE res (ok boolean, label text) ON COMMIT DROP;
@@ -328,7 +329,7 @@ BEGIN
         INSERT INTO res VALUES (v_ok, 'Q110 B1/B9 phien ban da gui: doi cot ' || c.column_name || ' bi tu choi' || CASE WHEN v_ok THEN '' ELSE ' [' || v_state || '/' || coalesce(v_cons, '') || ']' END);
     END;
   END LOOP;
-  INSERT INTO res VALUES (n = 39, 'Q111 B9 quote_version co 45 cot = 39 cot khoa sau khi gui (ke ca pricing, fixed_labels) + 6 cot duoc phep doi (dang co ' || (n + 6) || ')');
+  INSERT INTO res VALUES (n = 41, 'Q111 B9 quote_version co 47 cot = 41 cot khoa sau khi gui (ke ca pricing, fixed_labels, price_tier, show_images) + 6 cot duoc phep doi (dang co ' || (n + 6) || ')');
 END $b1$;
 SELECT pg_temp.expect_err('Q194 R-Q2a phien ban da gui: doi mot so cua pricing (cau hinh van hop le) bi tu choi', $q$ UPDATE quote_version SET pricing = pg_temp.pr('{"factor":"3"}') WHERE id = '6b000000-0000-4000-8000-000000000091' $q$, '23001', 'QUOTE_VERSION_LOCKED');
 SELECT pg_temp.expect_err('Q195 R-Q2a phien ban da gui: dat pricing ve NULL bi tu choi', $q$ UPDATE quote_version SET pricing = NULL WHERE id = '6b000000-0000-4000-8000-000000000091' $q$, '23001', 'QUOTE_VERSION_LOCKED');
