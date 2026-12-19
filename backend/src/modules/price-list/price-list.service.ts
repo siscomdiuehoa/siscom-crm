@@ -270,7 +270,14 @@ export class PriceListService implements OnModuleInit {
   async forTemplates(ctx: RequestCtx) {
     this.user(ctx);
     const rows = await this.prisma.priceList.findMany({ where: { templateId: { not: null } }, select: { code: true, name: true, templateId: true, versions: { where: { status: 'ACTIVE' }, select: { id: true } } }, orderBy: { code: 'asc' } });
-    return rows.map((r) => ({ code: r.code, name: r.name, templateId: r.templateId, hasActive: r.versions.length > 0 }));
+    // Bảng giá nhiều mức (mục 9): tiers => hiện ô Mức giá; images => hiện ô "Kèm hình ảnh minh hoạ".
+    return Promise.all(rows.map(async (r) => {
+      const vid = r.versions[0]?.id;
+      const tiers = vid ? (await this.prisma.priceItem.findFirst({ where: { versionId: vid, tierPrices: { not: Prisma.DbNull } }, select: { id: true } })) !== null : false;
+      const images = vid ? (await this.prisma.priceItem.findFirst({ where: { versionId: vid, image: { not: null } }, select: { id: true } })) !== null
+        || (await this.prisma.priceNode.findFirst({ where: { versionId: vid, image: { not: null } }, select: { id: true } })) !== null : false;
+      return { code: r.code, name: r.name, templateId: r.templateId, hasActive: r.versions.length > 0, tiers, images };
+    }));
   }
 
   // ───── Người lập báo giá: tìm model trong bảng giá đang dùng; trả GIÁ BÁN và GIÁ VỐN (Owner 12/12/2026), không trả hệ số ─────

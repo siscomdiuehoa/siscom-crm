@@ -99,6 +99,7 @@ export function validateDraft(f) {
     if (l.kind !== 'ITEM') return;
     if (qtyOf(l.quantity) === null) e[k + 'quantity'] = 'Số lượng > 0, tối đa 3 chữ số thập phân.';
     if (!l.priceKey && vndOf(l.unitPriceVnd) === null) e[k + 'unitPriceVnd'] = 'Đơn giá là số nguyên đồng, tối đa 12 chữ số.';   // dòng bảng giá: máy chủ tính
+    else if (l.priceKey && l.plTier && !String(l.minSellVnd || '').trim() && vndOf(l.unitPriceVnd) === null) e[k + 'unitPriceVnd'] = 'Mức giá đang chọn chưa có giá cho model này — nhập đơn giá.';
     if (String(l.costPriceVnd || '').trim() !== '' && vndOf(l.costPriceVnd) === null) e[k + 'costPriceVnd'] = 'Giá vốn là số nguyên đồng, tối đa 12 chữ số.';
     if (f.vatMode === 'LINE' && l.vatPercent !== 8 && l.vatPercent !== 10) e[k + 'vatPercent'] = 'Chọn VAT của dòng.';
   });
@@ -116,12 +117,16 @@ export function toSaveBody(f, version) {
   for (const k of HEAD) b[k] = txt(f[k]);
   if (f.quoterName !== undefined) b.quoterName = String(f.quoterName).trim();
   for (const k of ['intro', 'terms', 'paymentInfo']) if (f[k] !== undefined) b[k] = String(f[k] == null ? '' : f[k]);
+  // Bảng giá nhiều mức (mục 9): mức giá của báo giá + ô "Kèm hình ảnh minh hoạ".
+  if (f.priceTier) b.priceTier = f.priceTier;
+  if (f.showImages !== undefined) b.showImages = !!f.showImages;
   b.lines = (f.lines || []).map((l) => {
     // Bảng giá: dòng tiêu đề / model lấy từ bảng giá mang priceKey (+ cấp tiêu đề); dòng model KHÔNG gửi đơn giá / giá vốn — máy chủ tính khi lưu.
     const pl = l.priceKey ? { priceKey: l.priceKey } : {};
     if (l.kind !== 'ITEM') return { kind: 'SECTION', description: String(l.description || '').trim(), ...(txt(l.note) ? { note: txt(l.note) } : {}), ...pl, ...(l.sectionLevel ? { sectionLevel: l.sectionLevel } : {}) };
     const o = { kind: 'ITEM', description: String(l.description || '').trim(), unit: String(l.unit || '').trim(), quantity: normQty(l.quantity), ...(l.priceKey ? pl : { unitPriceVnd: normVnd(l.unitPriceVnd) }) };
     if (f.vatMode === 'LINE') o.vatPercent = l.vatPercent;
+    if (l.priceKey && l.plTier && !String(l.minSellVnd || '').trim()) o.unitPriceVnd = normVnd(l.unitPriceVnd);   // mức thiếu giá: giá gõ tay
     if (l.priceKey && isFilterRow(l)) {   // lưới (Owner 18/12/2026): gửi hệ số lưới
       const ff = parseProfitFactor(f.filterFactor === undefined ? FILTER_FACTOR_DEFAULT : f.filterFactor);
       if (ff !== null) o.priceFactor = ff;
@@ -154,6 +159,7 @@ export function fromVersion(v) {
     projectName: v.projectName || '', quoterName: q.name || '', quoterTitle: q.title || '', quoterPhone: q.phone || '', quoterEmail: q.email || '',
     intro: v.intro || '', terms: v.terms || '', paymentInfo: v.paymentInfo || '', note: v.note || '',
     pricing: pricingOf(v),
+    priceTier: v.priceTier || null, showImages: !!v.showImages,
     // Hệ số lợi nhuận của báo giá bảng giá (Owner 14/12/2026): lấy từ dòng model bảng giá đầu tiên; chưa có => 1,02.
     profitFactor: profitFactorText(((v.lines || []).find((l) => l.kind === 'ITEM' && l.priceKey && l.priceFactor && !rawFilter(l)) || {}).priceFactor),
     // Hệ số lưới (Owner 18/12/2026): hệ số máy chủ đã dùng cho dòng lưới đầu tiên; chưa có => 1,2.
@@ -164,6 +170,8 @@ export function fromVersion(v) {
       vatPercent: l.vatPercent == null ? null : l.vatPercent, costPriceVnd: l.costPriceVnd == null ? '' : liveVnd(l.costPriceVnd),
       priceKey: l.priceKey || null, sectionLevel: l.sectionLevel || null,
       // Bảng giá theo kích thước (mục 8): KT đã tính giá, giá bán tối thiểu, hệ số riêng (lưới) — chỉ ở giao diện, không gửi lại.
+      // Bảng giá nhiều mức: giá của mức đã lưu (min); không có => dòng gõ tay.
+      ...(v.priceTier && l.priceKey && l.kind === 'ITEM' ? { plTier: true, minSellVnd: l.minPriceVnd == null ? '' : liveVnd(l.minPriceVnd) } : {}),
       ...(l.priceKey && l.kind === 'ITEM' && faceOfExtra(l.extra, v.columns) ? { plFace: faceOfExtra(l.extra, v.columns), minSellVnd: l.minPriceVnd == null ? '' : liveVnd(l.minPriceVnd), markup: l.priceMarkup || null } : {}),
     })),
   };

@@ -1,6 +1,6 @@
 import type { Cell, Extract, Row, TableBlock } from '../file-reader';
 import { importTargetRefusal, parseImportArgs } from './price-list.import';
-import { priceImages, writePriceDraft } from './price-list.service';
+import { priceImages, PriceListService, writePriceDraft } from './price-list.service';
 import { zipFiles } from '../quotes/export/quote-export.xlsx';
 
 // Owner 14/12/2026 ("Theo đề xuất"): nạp bảng giá trên VPS bằng lệnh chạy dưới giới hạn bộ nhớ của hệ điều hành, thay cho nút tải trên
@@ -146,5 +146,28 @@ describe('priceImages — hình của các dòng báo giá', () => {
   it('không có khoá hợp lệ / không có bản đang dùng => rỗng', async () => {
     expect((await priceImages(fakeTx(true) as never, 't1', ['x'])).size).toBe(0);
     expect((await priceImages(fakeTx(false) as never, 't1', [K('a')])).size).toBe(0);
+  });
+});
+
+// Owner 19/12/2026 (HDPE Q1=A, Q2=A): giao diện chỉ hiện ô Mức giá / Kèm hình khi bảng giá đang dùng có mức giá / có hình.
+describe('forTemplates — cờ mức giá + hình của bảng giá đang dùng', () => {
+  it('tiers / images theo bản ACTIVE; không có bản đang dùng => false', async () => {
+    const prisma = {
+      priceList: { findMany: async () => [
+        { code: 'ONG_GIO_HDPE', name: 'HDPE', templateId: 't1', versions: [{ id: 'v1' }] },
+        { code: 'VRV_DAIKIN', name: 'VRV', templateId: 't2', versions: [{ id: 'v2' }] },
+        { code: 'X', name: 'X', templateId: 't3', versions: [] },
+      ] },
+      priceItem: { findFirst: async (a: { where: { versionId: string; tierPrices?: unknown; image?: unknown } }) => (a.where.versionId === 'v1' ? { id: 'i' } : null) },
+      priceNode: { findFirst: async () => null },
+    };
+    const actors = { scopeFor: () => 'ALL' };
+    const svc = new PriceListService(prisma as never, actors as never, {} as never, {} as never, undefined);
+    const r = await svc.forTemplates({ actor: {} } as never);
+    expect(r).toEqual([
+      { code: 'ONG_GIO_HDPE', name: 'HDPE', templateId: 't1', hasActive: true, tiers: true, images: true },
+      { code: 'VRV_DAIKIN', name: 'VRV', templateId: 't2', hasActive: true, tiers: false, images: false },
+      { code: 'X', name: 'X', templateId: 't3', hasActive: false, tiers: false, images: false },
+    ]);
   });
 });

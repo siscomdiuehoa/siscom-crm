@@ -11,7 +11,7 @@ const list = { listStyle: 'none', margin: 0, padding: 0, maxHeight: 320, overflo
 const opt = (active) => ({ display: 'flex', gap: 10, alignItems: 'baseline', width: '100%', textAlign: 'left', padding: '6px 10px', border: 0, cursor: 'pointer', background: active ? 'var(--surface-sunken)' : 'transparent', color: 'inherit', font: 'var(--type-sm)' });
 const parentOf = (it) => { const p = it.path || []; return p.length ? p[p.length - 1].label.replace(/\s+/g, ' ') : ''; };
 
-export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListName, profitFactor, filterFactor, sized }) {
+export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListName, profitFactor, filterFactor, sized, tier }) {
   const ctl = ui.customerApi.quotes;
   const [q, setQ] = React.useState('');
   const [st, setSt] = React.useState({ items: [], loading: false, error: null, term: '' });
@@ -40,7 +40,7 @@ export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListNa
   };
   // Owner 14/12/2026: giá gợi ý = giá nhập × hệ số lợi nhuận đang nhập trên báo giá (không còn hệ số Quản trị).
   // Cửa gió (mục 8): giá lưới = giá mua × hệ số lưới (itemUnitPrice); cửa dài ngoài bảng: máy chủ đã tính sẵn giá mua theo KT đã gõ.
-  const priceOf = (it) => { const p = itemUnitPrice(it, profitFactor, filterFactor); return p || (it.unitPriceVnd ? fmtVnd(it.unitPriceVnd) : ''); };
+  const priceOf = (it) => { const p = itemUnitPrice(it, profitFactor, filterFactor, tier); return p || (it.tierPrices ? '' : it.unitPriceVnd ? fmtVnd(it.unitPriceVnd) : ''); };   // nhiều mức: mức thiếu giá => trống
   const codeOf = (it) => (it.derivedFrom && it.faceSize ? String(it.model).replace(it.derivedFrom, it.faceSize) : it.model);
   const term = q.trim();
   return (
