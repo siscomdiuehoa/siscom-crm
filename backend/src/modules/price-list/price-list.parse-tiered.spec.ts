@@ -78,7 +78,7 @@ describe('parseTieredSheet — bảng giá nhiều mức (ống gió nhựa HDPE
     const it = r.items.find((i) => i.model === 'Cút thử DN75')!;
     expect(it.description).toBe('Cút thử DN75');
     expect(it.unit).toBe('cái');
-    expect(byModel('TG75').description).toBe('Ống thử DN75 (Đường kính ngoài: 75 mm; Quy cách: 50m/cuộn)');
+    expect(byModel('TG75').description).toBe('Ống thử DN75');   // Owner 19/12/2026: chỉ tên, không kèm thông số dài
     expect(byModel('TG75').unit).toBe('m');
   });
 

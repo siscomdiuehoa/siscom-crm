@@ -83,7 +83,6 @@ function moneyOf(c: Cell | undefined): bigint | null | 'bad' {
   return v === 0n ? null : v > COST_MAX ? 'bad' : v;
 }
 // "- Đường kính ngoài: 75 mm\n- Quy cách: 50m/cuộn" => "Đường kính ngoài: 75 mm; Quy cách: 50m/cuộn".
-const specText = (s: string): string => s.split(/\r?\n/).map((l) => oneLine(l.replace(/^\s*[-•+]\s*/, ''))).filter(Boolean).join('; ');
 
 function parseOne(sheet: string, rows: readonly Row[], h: { at: number; cols: Cols }): { nodes: ParsedNode[]; items: ParsedItem[]; skipped: Skipped[] } {
   const nodes: ParsedNode[] = []; const items: ParsedItem[] = []; const skipped: Skipped[] = [];
@@ -129,9 +128,8 @@ function parseOne(sheet: string, rows: readonly Row[], h: { at: number; cols: Co
     if (open[0] === null && open[1] === null) addNode(1, sheet || 'Bảng giá', h.at + 1);
     const nodeIndex = (open[1] ?? open[0]) as number;
     const model = cut(code || name, MODEL_MAX);
-    const spec = specText(cellAt(r, h.cols.spec)?.text ?? '');
-    const specNew = spec && !normalizeForMatch(name).includes(normalizeForMatch(spec));   // "DN75" đã có trong tên => không lặp
-    const description = cut(name && specNew ? name + ' (' + spec + ')' : name || code, LABEL_MAX);
+    // Owner 19/12/2026: nội dung chỉ ghi tên (vd "Ống HDPE DN75"), không kèm cột Thông số dài.
+    const description = cut(name || code, LABEL_MAX);
     const key = sha(uniq(nodes[nodeIndex].key + '\u001f' + keyPart(model) + '\u001f' + keyPart(name), usedItem));
     items.push({
       key, nodeIndex, seq: 2 * r.n, model, description, capacityKw: '', origin: '', unit: cut(textAt(r, h.cols.unit), UNIT_MAX) || DEFAULT_UNIT, costVnd: cost, vatPercent: null,

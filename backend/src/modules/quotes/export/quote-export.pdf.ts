@@ -68,11 +68,12 @@ export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Bu
       continue;
     }
     body.push([
-      { text: no, alignment: 'center', noWrap: true }, { text: l.description },
+      // Owner 19/12/2026: mọi ô của dòng hàng căn giữa theo chiều dọc (cả TT, Nội dung, Ghi chú).
+      { text: no, alignment: 'center', noWrap: true, ...mid }, { text: l.description, ...mid },
       ...cols.map((x) => ({ text: extraOf(l, x.key), alignment: 'center', ...mid })),
       { text: l.unit ?? '', alignment: 'center', ...mid }, { text: fmtQty(l.quantity), alignment: 'center', noWrap: true, ...mid }, { text: fmtVnd(l.unitPriceVnd), alignment: 'right', noWrap: true, ...mid },
       ...(L.vatColumn ? [{ text: l.vatPercent === null ? '' : String(l.vatPercent), alignment: 'center', ...mid }] : []),
-      { text: fmtVnd(l.amountVnd), alignment: 'right', noWrap: true, ...mid }, { text: l.note ?? '' },
+      { text: fmtVnd(l.amountVnd), alignment: 'right', noWrap: true, ...mid }, { text: l.note ?? '', ...mid },
       ...(img ? [imgCell(l)] : []),
     ]);
   }

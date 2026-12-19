@@ -34,7 +34,8 @@ describe('Q9 — định nghĩa PDF báo giá', () => {
     expect(info.margin![3]).toBe(9);
   });
   // Owner 14/12/2026: "PDF cũng căn giữa theo chiều dọc như Excel, kể cả đầu mục phía trên".
-  it('dòng tiêu đề bảng và 7 cột số liệu của dòng hàng căn giữa theo chiều dọc; Nội dung vẫn bám trên', () => {
+  // Owner 19/12/2026: "các ô nội dung … căn vào giữa trên và dưới ở từng ô" => mọi ô của dòng hàng (kể cả TT, Nội dung, Ghi chú) căn giữa dọc.
+  it('dòng tiêu đề bảng và MỌI ô của dòng hàng căn giữa theo chiều dọc', () => {
     const def = quotePdfDefinition(fakeVrv('SENT'), 'BG-0099', logo, seal);
     const body = tableBodies(def)[0] as Array<Array<{ text?: string; verticalAlignment?: string; colSpan?: number }>>;
     const head = body[0].map((c) => String(c.text ?? ''));
@@ -45,7 +46,7 @@ describe('Q9 — định nghĩa PDF báo giá', () => {
     expect(itemRows.length).toBeGreaterThan(0);
     for (const r of itemRows) {
       for (const i of want) expect([head[i], r[i].verticalAlignment]).toEqual([head[i], 'middle']);
-      expect(r[1].verticalAlignment).toBeUndefined();
+      for (let i = 0; i < head.length; i++) expect([head[i], r[i].verticalAlignment]).toEqual([head[i], 'middle']);
     }
   });
   // Owner 14/12/2026: "text ở ô công suất cho nó ra giữa ô" — cột riêng (Công suất, Xuất xứ...) căn giữa.
