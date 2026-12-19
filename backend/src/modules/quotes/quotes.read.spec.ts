@@ -96,8 +96,8 @@ describe('Báo giá — giá vốn [QB23]', () => {
     subtotalVnd: 9000000000000000n, base8Vnd: 0n, base10Vnd: 9000000000000000n, vat8Vnd: 0n, vat10Vnd: 900000000000000n, totalVnd: 9900000000000000n, note: null, rejectReason: null,
     createdById: 'e', createdAt: new Date(), updatedAt: new Date(), sentAt: new Date(), decidedAt: null, createdBy: emp, sentBy: emp, decidedBy: null, lines: [line],
   };
-  const VERSION_KEYS = ['client', 'codeSnapshot', 'columns', 'costVisible', 'createdAt', 'createdBy', 'daysLeft', 'decidedAt', 'decidedBy', 'fixedLabels', 'intro', 'itemName', 'lines', 'note', 'paymentInfo', 'pricing', 'printTemplate', 'projectName',
-    'quoteDate', 'quoter', 'rejectReason', 'sentAt', 'sentBy', 'state', 'status', 'subtotalVnd', 'base8Vnd', 'base10Vnd', 'vat8Vnd', 'vat10Vnd', 'totalVnd', 'suggestedFileName', 'templateName', 'terms', 'title', 'updatedAt',
+  const VERSION_KEYS = ['client', 'codeSnapshot', 'columns', 'costVisible', 'createdAt', 'createdBy', 'daysLeft', 'decidedAt', 'decidedBy', 'fixedLabels', 'intro', 'itemName', 'lines', 'note', 'paymentInfo', 'priceTier', 'pricing', 'printTemplate', 'projectName',
+    'quoteDate', 'quoter', 'rejectReason', 'sentAt', 'sentBy', 'showImages', 'state', 'status', 'subtotalVnd', 'base8Vnd', 'base10Vnd', 'vat8Vnd', 'vat10Vnd', 'totalVnd', 'suggestedFileName', 'templateName', 'terms', 'title', 'updatedAt',
     'validUntil', 'vatMode', 'versionNo'].sort();
   it('chi tiết phiên bản: danh sách khoá cố định ở cả hai dạng; dạng có giá vốn thêm ĐÚNG khoá margin (Q5); không lộ id nội bộ / createdById', () => {
     const without = toVersionDetail(version, 'BG-0012', '2026-11-24', false);

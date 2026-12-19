@@ -1,5 +1,5 @@
 import { join, resolve } from 'node:path';
-import { ASSET_DIR, COMPANY, dmy, ExportVersion, exportLayout, extraOf, fmtQty, fmtVnd, pngSize } from './quote-export.layout';
+import { ASSET_DIR, COMPANY, dmy, ExportImages, ExportVersion, exportLayout, extraOf, fmtQty, fmtVnd, placeImages, pngSize } from './quote-export.layout';
 
 // Q9 — Tải PDF (docs/QUOTES_DESIGN.md mục 35). Dựng trên MÁY CHỦ bằng pdfmake@0.3.16 (Owner duyệt 08/12/2026, ghim cứng) + phông Arimo (OFL-1.1, nhúng vào tệp),
 // theo bố cục in siscom-v1 / siscom-pl1 (Owner chốt mẫu 08/12/2026). Không đọc URL nào (setUrlAccessPolicy chặn hết): ảnh logo / con dấu là data URL.
@@ -42,36 +42,45 @@ const info = (rows: Array<[string, string | null]>) => ({
 const dataUrl = (png: Buffer) => 'data:image/png;base64,' + png.toString('base64');
 
 // Định nghĩa tài liệu (hàm THUẦN — bài kiểm đọc trực tiếp). seal: data URL PNG của con dấu, null = chưa cấu hình.
-export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Buffer, seal: string | null) {
+export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Buffer, seal: string | null, images?: ExportImages) {
   const L = exportLayout(v, quoteCode); const c = v.client; const q = v.quoter; const cols = L.columns;
-  const nCols = 7 + cols.length + (L.vatColumn ? 1 : 0);
+  // Ô "Kèm hình ảnh minh hoạ" (Owner 19/12/2026): cột Hình ảnh CUỐI bảng — dòng tiêu đề nhóm vẫn gộp liền một khối bên trái.
+  const img = v.showImages === true;
+  const nCols = 7 + cols.length + (L.vatColumn ? 1 : 0) + (img ? 1 : 0);
+  const IMG_W = px(64); const IMG_H = px(52);
+  const placed = placeImages(v, images);
+  const imgCell = (l: (typeof L.rows)[number]['line']) => { const im = placed.get(l.lineNo) ?? null; return im ? { image: 'data:image/' + im.type + ';base64,' + im.bytes.toString('base64'), fit: [IMG_W, IMG_H], alignment: 'center', verticalAlignment: 'middle' } : { text: '' }; };
   // Owner 14/12/2026: tên / model thiết bị trên MỘT hàng như bản Excel. Cột số vừa đủ (đơn giá tới hàng tỷ, thành tiền tới chục tỷ không xuống hàng);
   // phần còn lại của khổ giấy dồn cho cột Nội dung ('*': pdfmake tự trừ lề trang, lề trong ô, đường kẻ).
-  const fixedAfter = [22, 24, 54, ...(L.vatColumn ? [20] : []), 60, 36];
+  const fixedAfter = [22, 24, 54, ...(L.vatColumn ? [20] : []), 60, 36, ...(img ? [IMG_W] : [])];
   const fixed = [16, ...cols.map(() => 36), ...fixedAfter];
   const widths: Array<number | string> = [fixed[0], '*', ...fixed.slice(1)];
   // Owner 14/12/2026: tiêu đề bảng và 7 cột số liệu của dòng hàng căn giữa theo chiều dọc (như Excel); Nội dung bám trên.
   const th = (t: string) => ({ text: t, bold: true, alignment: 'center', fillColor: '#f0f0f0', verticalAlignment: 'middle' });
   const mid = { verticalAlignment: 'middle' } as const;
   const H = L.labels;
-  const head = [th(H.tt), th(H.description), ...cols.map((x) => th(x.label + (x.unit ? ' (' + x.unit + ')' : ''))), th(H.unit), th(H.quantity), th(H.unit_price), ...(L.vatColumn ? [th(H.vat)] : []), th(H.amount), th(H.note)];
+  const head = [th(H.tt), th(H.description), ...cols.map((x) => th(x.label + (x.unit ? ' (' + x.unit + ')' : ''))), th(H.unit), th(H.quantity), th(H.unit_price), ...(L.vatColumn ? [th(H.vat)] : []), th(H.amount), th(H.note), ...(img ? [th('Hình ảnh')] : [])];
   const body: object[][] = [head];
   for (const { line: l, no } of L.rows) {
     if (l.kind !== 'ITEM') {
-      body.push([{ text: L.sectionNumbers ? no : '', bold: true, alignment: 'center', noWrap: true }, { text: l.description, bold: true, colSpan: nCols - 1 }, ...Array.from({ length: nCols - 2 }, () => ({}))]);
+      const sp = nCols - 1 - (img ? 1 : 0);
+      body.push([{ text: L.sectionNumbers ? no : '', bold: true, alignment: 'center', noWrap: true }, { text: l.description, bold: true, colSpan: sp, ...mid }, ...Array.from({ length: sp - 1 }, () => ({})), ...(img ? [imgCell(l)] : [])]);
       continue;
     }
     body.push([
-      { text: no, alignment: 'center', noWrap: true }, { text: l.description },
+      // Owner 19/12/2026: mọi ô của dòng hàng căn giữa theo chiều dọc (cả TT, Nội dung, Ghi chú).
+      { text: no, alignment: 'center', noWrap: true, ...mid }, { text: l.description, ...mid },
       ...cols.map((x) => ({ text: extraOf(l, x.key), alignment: 'center', ...mid })),
       { text: l.unit ?? '', alignment: 'center', ...mid }, { text: fmtQty(l.quantity), alignment: 'center', noWrap: true, ...mid }, { text: fmtVnd(l.unitPriceVnd), alignment: 'right', noWrap: true, ...mid },
       ...(L.vatColumn ? [{ text: l.vatPercent === null ? '' : String(l.vatPercent), alignment: 'center', ...mid }] : []),
-      { text: fmtVnd(l.amountVnd), alignment: 'right', noWrap: true, ...mid }, { text: l.note ?? '' },
+      { text: fmtVnd(l.amountVnd), alignment: 'right', noWrap: true, ...mid }, { text: l.note ?? '', ...mid },
+      ...(img ? [imgCell(l)] : []),
     ]);
   }
+  const vSpan = img ? 3 : 2;   // ô số tiền gộp Thành tiền + Ghi chú (+ Hình ảnh)
   const totalRow = (label: string, value: string | null, strong = false) => [
-    { text: label, alignment: 'right', bold: strong, colSpan: nCols - 2 }, ...Array.from({ length: nCols - 3 }, () => ({})),
-    { text: fmtVnd(value), alignment: 'right', bold: strong, colSpan: 2, noWrap: true }, {},
+    { text: label, alignment: 'right', bold: strong, colSpan: nCols - vSpan }, ...Array.from({ length: nCols - vSpan - 1 }, () => ({})),
+    { text: fmtVnd(value), alignment: 'right', bold: strong, colSpan: vSpan, noWrap: true }, ...Array.from({ length: vSpan - 1 }, () => ({})),
   ];
   const totals = [totalRow('Tổng giá trị trước VAT', v.subtotalVnd), ...L.vatRows.map((r) => totalRow('VAT ' + r.percent + ' %', r.value)), totalRow('Tổng giá trị sau VAT', v.totalVnd, true)];
 
@@ -123,6 +132,6 @@ export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Bu
   };
 }
 
-export async function buildQuotePdf(v: ExportVersion, quoteCode: string, logo: Buffer, seal: string | null): Promise<Buffer> {
-  return Buffer.from(await pdfmake().createPdf(quotePdfDefinition(v, quoteCode, logo, seal)).getBuffer());
+export async function buildQuotePdf(v: ExportVersion, quoteCode: string, logo: Buffer, seal: string | null, images?: ExportImages): Promise<Buffer> {
+  return Buffer.from(await pdfmake().createPdf(quotePdfDefinition(v, quoteCode, logo, seal, images)).getBuffer());
 }

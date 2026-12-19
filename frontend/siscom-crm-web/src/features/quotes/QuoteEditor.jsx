@@ -9,6 +9,7 @@ import { colMinCh, sideStep, insertAbovePinned, isBlankLine, padLines, rowIndex,
 import { emptyLine, fmtVnd, fromVersion, headerLabels, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
 import { applyProfitFactor, accChoices, accChoose, accFromLines, insertModel, isOutdoorItem, lineModel, needsPositions, outdoorSystems, pickTyped, pickVariant, plNumbers, removeLineAt, replaceTyped, sameCode, swapLine, syncAccessories, variantCandidates } from './priceListModel.js';
 import { addFilterAfter, belowMin, faceOfExtra, familyOf, filterQuery, FILTER_FACTOR_DEFAULT, insertFamily, isSized, pendingResize, pickFamily, pickFilter, PROFIT_FACTOR_DEFAULT, resizeAt, sizeCols, syncFilters } from './priceListModel.js';
+import { applyTier, TIER_DEFAULT, TIER_OPTIONS } from './priceListModel.js';
 import { PriceModelPicker } from './PriceModelPicker.jsx';
 
 // Báo giá Q7: màn hình SOẠN bản nháp (docs/QUOTES_DESIGN.md mục 8 điểm 2, mục 10). Hai khối đầu trang; bảng dòng hàng nhập trực tiếp với các cột
@@ -286,11 +287,20 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     }, 500);
     return () => clearTimeout(t);
   }, [plInfo, f.lines, busy]);
-  // Cửa gió (Owner 18/12/2026): đơn giá = giá tối thiểu bán cho khách trực tiếp => hệ số mặc định 1 (báo giá chưa có dòng bảng giá nào).
+  // Bảng giá nhiều mức (ống gió nhựa HDPE, Owner 19/12/2026 Q1=A): báo giá chọn một mức, mặc định bán lẻ; đổi mức => dòng model nhận giá mức mới.
+  const tiered = !!(plInfo && plInfo.tiers);
   React.useEffect(() => {
-    if (!plInfo || !sizedList) return;
+    if (!tiered) return;
+    setF((x) => { const t = x.priceTier || TIER_DEFAULT; const lines = applyTier(x.lines, t); return lines === x.lines && x.priceTier === t ? x : { ...x, priceTier: t, lines }; });
+  }, [tiered, f.lines, f.priceTier]);
+  const setTier = (val) => { setF((x) => ({ ...x, priceTier: val || TIER_DEFAULT })); setSavedAt(null); };
+  const setShowImages = (on) => { setF((x) => ({ ...x, showImages: !!on })); setSavedAt(null); };
+  // Cửa gió (Owner 18/12/2026): đơn giá = giá tối thiểu bán cho khách trực tiếp => hệ số mặc định 1 (báo giá chưa có dòng bảng giá nào).
+  // Bảng giá nhiều mức: đơn giá = đúng giá của mức => hệ số mặc định 1.
+  React.useEffect(() => {
+    if (!plInfo || !(sizedList || tiered)) return;
     setF((x) => (x.profitFactor === PROFIT_FACTOR_DEFAULT && !x.lines.some((l) => l.priceKey && l.kind === 'ITEM') ? { ...x, profitFactor: '1' } : x));
-  }, [plInfo, sizedList]);
+  }, [plInfo, sizedList, tiered]);
   const lowRows = plInfo ? belowMin(f.lines) : [];
   const setFilterFactor = (e) => { const val = e.target.value; setF((x) => ({ ...x, filterFactor: val })); setErrs((er) => { const n = { ...er }; delete n.filterFactor; return n; }); setSavedAt(null); };
   const setProfitFactor = (e) => { const val = e.target.value; setF((x) => ({ ...x, profitFactor: val })); setErrs((er) => { const n = { ...er }; delete n.profitFactor; return n; }); setSavedAt(null); };
@@ -301,7 +311,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   };
   const qtyHint = (i, k) => (cfg && k === 'quantity' && f.lines[i].pinned && f.lines[i].quantityFactor ? { title: f.lines[i].qtyManual ? 'Đã sửa tay — xoá trống để tự tính lại từ tổng chiều dài các dòng ống.' : 'Tự tính từ tổng chiều dài các dòng ống — gõ số khác để sửa tay.' } : null);
   const accHint = (i, k) => (k === 'quantity' && accKeys.has(f.lines[i].priceKey) ? { title: f.lines[i].qtyManual ? 'Hàng đi kèm — SL đã sửa tay. Xoá trống để tự tính lại, gõ 0 để bỏ dòng.' : 'Hàng đi kèm — SL tự tính bằng tổng SL các model đi cùng. Gõ số khác để sửa tay, gõ 0 để bỏ dòng.' } : null);
-  const autoCell = (i, k) => accHint(i, k) || qtyHint(i, k) || (f.lines[i].priceKey && f.lines[i].kind === 'ITEM' && (k === 'unitPriceVnd' || k === 'costPriceVnd') ? { readOnly: true, title: 'Giá theo bảng giá — máy chủ tính lại khi lưu, không sửa tay.' } : null) || (cfg && (k === 'unitPriceVnd' || k === 'costPriceVnd') && isPriced(cfg, f.lines[i]) ? { readOnly: true, title: 'Tự tính từ đường kính, chiều dài và tham số tính giá — muốn đổi giá thì đổi Hệ số.' } : null);
+  const autoCell = (i, k) => accHint(i, k) || qtyHint(i, k) || (f.lines[i].priceKey && f.lines[i].kind === 'ITEM' && (k === 'unitPriceVnd' || k === 'costPriceVnd') && !(k === 'unitPriceVnd' && f.lines[i].plTier && !String(f.lines[i].minSellVnd || '').trim()) ? { readOnly: true, title: 'Giá theo bảng giá — máy chủ tính lại khi lưu, không sửa tay.' } : null) || (cfg && (k === 'unitPriceVnd' || k === 'costPriceVnd') && isPriced(cfg, f.lines[i]) ? { readOnly: true, title: 'Tự tính từ đường kính, chiều dài và tham số tính giá — muốn đổi giá thì đổi Hệ số.' } : null);
   // Trang "Tạo báo giá": đổi ngày báo giá => "Hiệu lực đến" đi theo (ngày mới + số ngày hiệu lực của loại) khi ô đó còn trống hoặc còn đúng giá trị tự tính;
   // người dùng đã sửa tay ngày hiệu lực thì giữ.
   const setHead = (k) => (e) => {
@@ -518,10 +528,12 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
         {cfg ? pricingStrip() : null}
         {plInfo ? <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
           <div style={{ width: 160 }}><Input label="Hệ số lợi nhuận" size="sm" inputMode="decimal" autoComplete="off" maxLength={7} value={f.profitFactor == null ? '' : f.profitFactor} onChange={setProfitFactor} error={errs.profitFactor} disabled={busy} /></div>
+          {tiered ? <div style={{ width: 170 }}><Select label="Mức giá" size="sm" value={f.priceTier || TIER_DEFAULT} onChange={setTier} options={TIER_OPTIONS} disabled={busy} /></div> : null}
           {sizedList ? <div style={{ width: 120 }}><Input label="Hệ số lưới" size="sm" inputMode="decimal" autoComplete="off" maxLength={7} value={f.filterFactor == null ? FILTER_FACTOR_DEFAULT : f.filterFactor} onChange={setFilterFactor} error={errs.filterFactor} disabled={busy} /></div> : null}
-          <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)', paddingBottom: 6 }}>{sizedList ? 'Đơn giá cửa = giá tối thiểu bán cho khách trực tiếp × hệ số, làm tròn lên nghìn (mặc định 1 = đúng giá tối thiểu). Lưới = giá mua × hệ số lưới (mặc định 1,2), không nhân hệ số lợi nhuận.' : 'Đơn giá = giá nhập × hệ số, làm tròn lên nghìn. Mặc định 1,02; nhập 1 để xem tổng giá mua vào.'}</span>
+          <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)', paddingBottom: 6 }}>{tiered ? 'Đơn giá = giá của mức đã chọn × hệ số (mặc định 1 = đúng giá của mức; khác 1 thì làm tròn lên nghìn). Mức chưa có giá cho model: ô đơn giá để trống — gõ tay.' : sizedList ? 'Đơn giá cửa = giá tối thiểu bán cho khách trực tiếp × hệ số, làm tròn lên nghìn (mặc định 1 = đúng giá tối thiểu). Lưới = giá mua × hệ số lưới (mặc định 1,2), không nhân hệ số lợi nhuận.' : 'Đơn giá = giá nhập × hệ số, làm tròn lên nghìn. Mặc định 1,02; nhập 1 để xem tổng giá mua vào.'}</span>
         </div> : null}
-        {plInfo ? <PriceModelPicker ui={ui} templateId={priceTemplateId} priceListName={plInfo.name} profitFactor={f.profitFactor} filterFactor={f.filterFactor} disabled={busy || f.lines.length >= MAX_LINES} onPick={addModel} sized={sizedList} /> : null}
+        {plInfo ? <PriceModelPicker ui={ui} templateId={priceTemplateId} priceListName={plInfo.name} profitFactor={f.profitFactor} filterFactor={f.filterFactor} tier={tiered ? f.priceTier || TIER_DEFAULT : undefined} disabled={busy || f.lines.length >= MAX_LINES} onPick={addModel} sized={sizedList} /> : null}
+        {plInfo && (plInfo.images || tiered) ? <Checkbox label="Kèm hình ảnh minh hoạ (bản PDF / Excel có thêm cột Hình ảnh: hình nhóm ở dòng tiêu đề nhóm, hình riêng ở dòng model)" checked={!!f.showImages} disabled={busy} onChange={setShowImages} /> : null}
         {plInfo && sizedList ? <label style={{ display: 'flex', gap: 8, alignItems: 'center', font: 'var(--type-sm)' }}><input type="checkbox" checked={withFilter} onChange={(e) => setWithFilter(e.target.checked)} disabled={busy} />Kèm lưới lọc bụi khi thêm cửa (lưới cùng KT; SL = nửa SL cửa, lẻ thì giảm 1, sửa tay được; giá lưới = giá mua × hệ số lưới)</label> : null}
         {accBar()}
         {cols.length ? <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{'Cột riêng của loại báo giá này: ' + cols.map((c) => c.label + (c.unit ? ' (' + c.unit + ')' : '')).join(', ') + '.'}</div> : null}

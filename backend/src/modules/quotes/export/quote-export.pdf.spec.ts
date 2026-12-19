@@ -34,7 +34,8 @@ describe('Q9 — định nghĩa PDF báo giá', () => {
     expect(info.margin![3]).toBe(9);
   });
   // Owner 14/12/2026: "PDF cũng căn giữa theo chiều dọc như Excel, kể cả đầu mục phía trên".
-  it('dòng tiêu đề bảng và 7 cột số liệu của dòng hàng căn giữa theo chiều dọc; Nội dung vẫn bám trên', () => {
+  // Owner 19/12/2026: "các ô nội dung … căn vào giữa trên và dưới ở từng ô" => mọi ô của dòng hàng (kể cả TT, Nội dung, Ghi chú) căn giữa dọc.
+  it('dòng tiêu đề bảng và MỌI ô của dòng hàng căn giữa theo chiều dọc', () => {
     const def = quotePdfDefinition(fakeVrv('SENT'), 'BG-0099', logo, seal);
     const body = tableBodies(def)[0] as Array<Array<{ text?: string; verticalAlignment?: string; colSpan?: number }>>;
     const head = body[0].map((c) => String(c.text ?? ''));
@@ -45,7 +46,7 @@ describe('Q9 — định nghĩa PDF báo giá', () => {
     expect(itemRows.length).toBeGreaterThan(0);
     for (const r of itemRows) {
       for (const i of want) expect([head[i], r[i].verticalAlignment]).toEqual([head[i], 'middle']);
-      expect(r[1].verticalAlignment).toBeUndefined();
+      for (let i = 0; i < head.length; i++) expect([head[i], r[i].verticalAlignment]).toEqual([head[i], 'middle']);
     }
   });
   // Owner 14/12/2026: "text ở ô công suất cho nó ra giữa ô" — cột riêng (Công suất, Xuất xứ...) căn giữa.
@@ -143,7 +144,10 @@ describe('Q9 — dựng PDF thật (pdfmake + Arimo, tiến trình Node riêng)'
     const a = await P.buildQuotePdf(F.fakeVrv(), 'BG-0099', logo, seal); const b = await P.buildQuotePdf(F.fakeVrv(), 'BG-0099', logo, seal);
     const lines = []; for (let i = 0; i < 300; i++) lines.push(F.item(i + 1, { description: 'Hàng thử số ' + (i + 1) + ' — mô tả có dấu tiếng Việt', quantity: '1', unitPriceVnd: '1000', amountVnd: '1000' }));
     const t0 = Date.now(); const long = await P.buildQuotePdf({ ...F.fakeVrv(), lines }, 'BG-0099', logo, null); const ms = Date.now() - t0;
-    return { a: a.toString('base64'), b: b.toString('base64'), long: long.toString('base64'), ms: String(ms) };
+    const v = F.fakeVrv(); v.lines[1] = { ...v.lines[1], priceKey: 'n:DN' };
+    const withImg = await P.buildQuotePdf({ ...v, showImages: true }, 'BG-0099', logo, null, new Map([['n:DN', { bytes: F.tinyPng(), type: 'png' }]]));
+    const noImg = await P.buildQuotePdf({ ...v, showImages: false }, 'BG-0099', logo, null, new Map([['n:DN', { bytes: F.tinyPng(), type: 'png' }]]));
+    return { a: a.toString('base64'), b: b.toString('base64'), long: long.toString('base64'), ms: String(ms), withImg: withImg.toString('base64'), noImg: noImg.toString('base64') };
   }`);
   const a = Buffer.from(out.a, 'base64');
 
@@ -152,6 +156,12 @@ describe('Q9 — dựng PDF thật (pdfmake + Arimo, tiến trình Node riêng)'
     expect(a.subarray(-8).toString('latin1')).toContain('%%EOF');
     expect(a.toString('latin1')).toContain('Arimo');
     expect(out.a).toBe(out.b);
+  });
+  it('ô "Kèm hình ảnh minh hoạ" + ảnh PNG: ra tệp PDF hợp lệ có ảnh nhúng', () => {
+    const w = Buffer.from(out.withImg, 'base64');
+    expect(w.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    const imgs = (b: Buffer) => (b.toString('latin1').match(/\/Subtype \/Image/g) ?? []).length;
+    expect(imgs(w)).toBe(imgs(Buffer.from(out.noImg, 'base64')) + 1);   // thêm đúng hình nhóm; không tick => không nhúng
   });
   it('300 dòng hàng: nhiều trang, dựng trong thời gian hợp lý', () => {
     expect(Number(out.ms)).toBeLessThan(15000);
@@ -169,5 +179,33 @@ describe('Q9 PDF — pdfmake chỉ được đọc đúng hai tệp phông Arimo
     expect(localFileAllowed(join(A, '..', '..', '..', 'package.json'))).toBe(false);
     expect(localFileAllowed(join(A, '..', 'arimo', '..', '..', '..', '.env'))).toBe(false);
     expect(localFileAllowed('/etc/passwd')).toBe(false);
+  });
+});
+
+// Owner 19/12/2026 (HDPE Q2=A): ô "Kèm hình ảnh minh hoạ" => cột Hình ảnh cuối bảng. Owner sửa Q3 19/12 tối: hình nhóm KHÔNG ở dòng tiêu đề nhóm
+// mà xuống dòng mã đầu tiên của nhóm (như tệp Excel gốc); hình riêng ở dòng mã.
+describe('Q9 — PDF có hình minh hoạ', () => {
+  const withKeys = () => { const v = fakeVrv('SENT'); v.lines[1] = { ...v.lines[1], priceKey: 'n:DN' }; return v; };
+  const images = new Map([['n:DN', { bytes: tinyPng(), type: 'png' as const }], ['m:B2', { bytes: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]), type: 'jpeg' as const }]]);
+  type C = { text?: unknown; image?: string; colSpan?: number; fit?: number[] };
+  it('tick => cột "Hình ảnh" cuối; hình nhóm xuống dòng mã đầu của nhóm, hình mã ở dòng mã (đúng loại ảnh); dòng tiêu đề nhóm để trống', () => {
+    const def = quotePdfDefinition({ ...withKeys(), showImages: true }, 'BG-0099', logo, null, images);
+    const [body, totals] = tableBodies(def) as C[][][];
+    const n = body[0].length;
+    expect(String(body[0][n - 1].text)).toBe('Hình ảnh');
+    const rowOf = (t: string) => body.find((r) => json(r).includes(t))!;
+    expect(rowOf('Dàn nóng thử')[n - 1].image).toBeUndefined();
+    expect(rowOf('MODEL-A1')[n - 1].image).toMatch(/^data:image\/png;base64,/);
+    expect(rowOf('MODEL-B2')[n - 1].image).toMatch(/^data:image\/jpeg;base64,/);
+    expect(rowOf('Hệ thống điều hoà thử')[n - 1].image).toBeUndefined();
+    for (const r of [...body, ...totals]) expect(r.length).toBe(n);
+    expect(totals.every((r) => r.reduce((s, c) => s + (c.colSpan ?? 0), 0) + r.filter((c) => c.colSpan === undefined && json(c) !== '{}').length === n)).toBe(true);
+  });
+  it('không tick => không có cột hình dù có ảnh; tick mà không có ảnh nào => vẫn có cột (trống)', () => {
+    const off = tableBodies(quotePdfDefinition({ ...withKeys(), showImages: false }, 'BG-0099', logo, null, images))[0] as C[][];
+    expect(json(off[0])).not.toContain('Hình ảnh');
+    expect(json(off)).not.toContain('data:image/jpeg');
+    const on = tableBodies(quotePdfDefinition({ ...withKeys(), showImages: true }, 'BG-0099', logo, null, new Map()))[0] as C[][];
+    expect(json(on[0])).toContain('Hình ảnh');
   });
 });

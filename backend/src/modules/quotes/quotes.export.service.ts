@@ -7,6 +7,7 @@ import type { ScopeOf } from '../opportunities/opportunities.access';
 import { logoPng } from './export/quote-export.layout';
 import { buildQuotePdf } from './export/quote-export.pdf';
 import { buildQuoteXlsx } from './export/quote-export.xlsx';
+import { priceImages } from '../price-list/price-list.service';
 import { allowsQuoteWrite, assertQuoteReadCode, quoteReadWhere } from './quotes.access';
 import { quoteErrors } from './quotes.errors';
 import { oppRefOf, QUOTE_DETAIL_SELECT, QuoteDetailRow, toVersionDetail } from './quotes.mapper';
@@ -54,7 +55,9 @@ export class QuotesExportService {
       const [rl] = await tx.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM audit_log WHERE action = 'quote.export' AND actor_employee_id = ${actor.employeeId}::uuid AND occurred_at > now() - make_interval(mins => ${QUOTE_EXPORT_WINDOW_MINUTES}::int)`;
       if ((rl?.n ?? 0) >= QUOTE_EXPORT_RATE_LIMIT) throw quoteErrors.exportRateLimited();
       const v = toVersionDetail(vRow, row.code, await todayVn(tx), false);
-      const buffer = fmt === 'pdf' ? await buildQuotePdf(v, row.code, logoPng(), seal) : buildQuoteXlsx(v, row.code, logoPng());
+      // Ô "Kèm hình ảnh minh hoạ" (mục 9): hình lấy từ bảng giá đang dùng của loại báo giá, theo khoá của dòng.
+      const images = v.showImages ? await priceImages(tx, row.template.id, v.lines.map((l) => l.priceKey)) : undefined;
+      const buffer = fmt === 'pdf' ? await buildQuotePdf(v, row.code, logoPng(), seal, images) : buildQuoteXlsx(v, row.code, logoPng(), images);
       await this.audit.record(tx, {
         action: 'quote.export', entityType: 'quote', entityId: row.id, entityCode: row.code, summary: 'Tải ' + (fmt === 'pdf' ? 'PDF' : 'Excel') + ' báo giá ' + row.code + ' v' + versionNo,
         changes: { format: fmt, versionNo, status: v.status }, actorEmployeeId: actor.employeeId, requestId: ctx.requestId,

@@ -32,7 +32,7 @@ const LINE_SELECT = {
 export const VERSION_DETAIL_SELECT = {
   id: true, versionNo: true, status: true, codeSnapshot: true, itemName: true, printTemplate: true, templateName: true, title: true, columns: true, pricing: true, fixedLabels: true, vatMode: true,
   quoteDate: true, validUntil: true, clientName: true, clientContact: true, clientCompany: true, clientPhone: true, clientEmail: true, clientAddress: true, projectName: true,
-  quoterName: true, quoterTitle: true, quoterPhone: true, quoterEmail: true, intro: true, terms: true, paymentInfo: true,
+  quoterName: true, quoterTitle: true, quoterPhone: true, quoterEmail: true, intro: true, terms: true, paymentInfo: true, priceTier: true, showImages: true,
   subtotalVnd: true, base8Vnd: true, base10Vnd: true, vat8Vnd: true, vat10Vnd: true, totalVnd: true, note: true, rejectReason: true,
   createdById: true, createdAt: true, updatedAt: true, sentAt: true, decidedAt: true,
   createdBy: EMP, sentBy: EMP, decidedBy: EMP,
@@ -64,7 +64,7 @@ export interface VersionDetailRow {
   id: string; versionNo: number; status: string; codeSnapshot: string; itemName: string; printTemplate: string; templateName: string; title: string; columns: unknown; pricing: unknown; fixedLabels?: unknown; vatMode: string;
   quoteDate: Date | null; validUntil: Date | null; clientName: string | null; clientContact: string | null; clientCompany: string | null; clientPhone: string | null; clientEmail: string | null;
   clientAddress: string | null; projectName: string | null; quoterName: string; quoterTitle: string | null; quoterPhone: string | null; quoterEmail: string | null;
-  intro: string; terms: string; paymentInfo: string; subtotalVnd: bigint; base8Vnd: bigint; base10Vnd: bigint; vat8Vnd: bigint; vat10Vnd: bigint; totalVnd: bigint;
+  intro: string; terms: string; paymentInfo: string; priceTier?: string | null; showImages?: boolean; subtotalVnd: bigint; base8Vnd: bigint; base10Vnd: bigint; vat8Vnd: bigint; vat10Vnd: bigint; totalVnd: bigint;
   note: string | null; rejectReason: string | null; createdById: string; createdAt: Date; updatedAt: Date; sentAt: Date | null; decidedAt: Date | null;
   createdBy: Emp; sentBy: Emp | null; decidedBy: Emp | null; lines: LineRow[];
 }
@@ -152,6 +152,8 @@ export function toVersionDetail(v: VersionDetailRow, quoteCode: string, today: s
     projectName: v.projectName,
     quoter: { name: v.quoterName, title: v.quoterTitle, phone: v.quoterPhone, email: v.quoterEmail },
     intro: v.intro, terms: v.terms, paymentInfo: v.paymentInfo,
+    // Bảng giá nhiều mức (mục 9): mức giá (null = bán lẻ mặc định) + ô "Kèm hình ảnh minh hoạ".
+    priceTier: v.priceTier ?? null, showImages: v.showImages === true,
     subtotalVnd: money(v.subtotalVnd), base8Vnd: money(v.base8Vnd), base10Vnd: money(v.base10Vnd), vat8Vnd: money(v.vat8Vnd), vat10Vnd: money(v.vat10Vnd), totalVnd: money(v.totalVnd),
     note: v.note, rejectReason: v.rejectReason,
     createdBy: emp(v.createdBy), createdAt: iso(v.createdAt), updatedAt: iso(v.updatedAt), sentBy: emp(v.sentBy), sentAt: iso(v.sentAt), decidedBy: emp(v.decidedBy), decidedAt: iso(v.decidedAt),
