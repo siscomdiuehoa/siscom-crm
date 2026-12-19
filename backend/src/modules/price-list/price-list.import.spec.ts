@@ -80,6 +80,7 @@ describe('writePriceDraft — dùng chung cho nút tải trên web và lệnh n�
       row(6, { 0: 1, 1: 'OT1', 2: 'Ống thử 1', 4: 'm', 5: 110, 6: 120, 7: 130, 8: 140, 10: 100 }),
       row(7, { 0: 2, 1: 'OT2', 2: 'Ống thử 2', 4: 'm', 8: 240, 10: 200 }),
       row(8, { 0: 3, 1: 'OT3', 2: 'Ống thử 3', 4: 'm', 8: 340, 10: 300 }),
+      row(9, { 0: 4, 1: 'OT4', 2: 'Ống thử 4', 4: 'm', 10: 400 }),
     ] } as TableBlock],
   };
   const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('p')]);
@@ -98,11 +99,11 @@ describe('writePriceDraft — dùng chung cho nút tải trên web và lệnh n�
     const f = fakes();
     const reader = { read: async () => ({ ok: true as const, extract: HDPE }) };
     const r = await writePriceDraft(f.prisma as never, f.audit, reader as never, { pl: { id: 'p1', code: 'ONG_GIO_HDPE' }, buffer: XLSX, sourceName: 'hdpe.xlsx', actorEmployeeId: 'e1' });
-    expect(r).toEqual({ versionId: 'v1', nodeCount: 1, itemCount: 3, skippedCount: 0 });
-    expect(f.rows.items.map((i) => i.tierPrices)).toEqual([{ SC_VAP: '110', DAI_LY: '120', THO: '130', BAN_LE: '140' }, { BAN_LE: '240' }, { BAN_LE: '340' }]);
+    expect(r).toEqual({ versionId: 'v1', nodeCount: 1, itemCount: 4, skippedCount: 0 });
+    expect(f.rows.items.map((i) => i.tierPrices)).toEqual([{ SC_VAP: '110', DAI_LY: '120', THO: '130', BAN_LE: '140' }, { BAN_LE: '240' }, { BAN_LE: '340' }, {}]);   // {}: không mức nào có giá => gõ tay
     expect(f.rows.nodes[0]).toMatchObject({ imageType: 'png' });
     expect(Buffer.from(f.rows.nodes[0].image as Uint8Array).equals(PNG)).toBe(true);
-    expect(f.rows.items.map((i) => i.imageType ?? null)).toEqual([null, 'png', null]);
+    expect(f.rows.items.map((i) => i.imageType ?? null)).toEqual([null, 'png', null, null]);
     const audit = f.calls.find((c) => c.startsWith('audit:'))!;
     expect(audit).toContain('"imageCount":2');
     expect(audit).not.toMatch(/110|120|130|140|240|340/);
@@ -111,7 +112,7 @@ describe('writePriceDraft — dùng chung cho nút tải trên web và lệnh n�
     const f = fakes();
     const reader = { read: async () => ({ ok: true as const, extract: HDPE }) };
     const r = await writePriceDraft(f.prisma as never, f.audit, reader as never, { pl: { id: 'p1', code: 'ONG_GIO_HDPE' }, buffer: Buffer.from('not zip'), sourceName: 'hdpe.xlsx', actorEmployeeId: 'e1' });
-    expect(r.itemCount).toBe(3);
+    expect(r.itemCount).toBe(4);
     expect(f.rows.nodes[0].image ?? null).toBeNull();
   });
   it('bảng giá VRV: không có cột mức giá => tierPrices để trống', async () => {

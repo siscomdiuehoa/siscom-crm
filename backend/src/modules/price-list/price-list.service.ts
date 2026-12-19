@@ -215,7 +215,7 @@ export async function writePriceDraft(prisma: DraftPrisma, audit: AuditPort, rea
     } catch { /* không đọc được hình */ }
   }
   const tiers = (t: Partial<Record<string, bigint>> | undefined): Prisma.InputJsonValue | undefined =>
-    t && Object.keys(t).length > 0 ? Object.fromEntries(Object.entries(t).map(([k, v]) => [k, String(v)])) : undefined;
+    t ? Object.fromEntries(Object.entries(t).map(([k, v]) => [k, String(v)])) : undefined;   // {} giữ lại: model của bảng nhiều mức chưa có giá mức nào
   const created = await prisma.$transaction(async (tx) => {
     await lockList(tx, pl.id);
     await tx.priceListVersion.updateMany({ where: { priceListId: pl.id, status: 'DRAFT' }, data: { status: 'ARCHIVED' } });

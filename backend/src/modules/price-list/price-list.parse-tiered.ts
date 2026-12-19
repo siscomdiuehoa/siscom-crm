@@ -172,7 +172,7 @@ export function readTierPrices(v: unknown): Partial<Record<TierKey, bigint>> | n
     if (!isTierKey(k) || typeof x !== 'string' || !/^[1-9]\d{0,11}$/.test(x)) return null;
     out[k] = BigInt(x);
   }
-  return Object.keys(out).length > 0 ? out : null;
+  return out;   // {} = bảng giá nhiều mức nhưng model không có giá mức nào (gõ tay)
 }
 const PRICE_TEXT = /^\d{1,12}$/;
 // Mức có giá: không gửi hệ số => đúng giá của mức; có hệ số => giá mức × hệ số, làm tròn lên nghìn (hệ số 1 => đúng giá).

@@ -114,10 +114,10 @@ describe('parseTieredSheet — bảng giá nhiều mức (ống gió nhựa HDPE
 // Owner 19/12/2026 (Q1=A, Q5=B): đơn giá theo mức giá của báo giá; mức thiếu giá => nhân viên gõ tay. Số giả.
 describe('tierLinePrice — đơn giá dòng bảng giá nhiều mức', () => {
   const tp = { SC_VAP: 11_500n, DAI_LY: 12_000n, BAN_LE: 14_000n };
-  it('đọc lại cột tier_prices (JSON chuỗi số); sai dạng => null', () => {
+  it('đọc lại cột tier_prices (JSON chuỗi số); {} = bảng nhiều mức nhưng model không có giá mức nào; sai dạng => null', () => {
     expect(readTierPrices({ BAN_LE: '14000', THO: '13000' })).toEqual({ BAN_LE: 14_000n, THO: 13_000n });
     expect(readTierPrices(null)).toBeNull();
-    expect(readTierPrices({})).toBeNull();
+    expect(readTierPrices({})).toEqual({});
     expect(readTierPrices({ BAN_LE: 'abc', XX: '1' })).toBeNull();
     expect(readTierPrices([1])).toBeNull();
   });
@@ -136,6 +136,10 @@ describe('tierLinePrice — đơn giá dòng bảng giá nhiều mức', () => {
     expect(tierLinePrice(tp, 'THO', null, false, undefined)).toEqual({ ok: false, code: 'PRICE_TIER_MISSING' });
     expect(tierLinePrice(tp, 'THO', null, false, '1e5')).toEqual({ ok: false, code: 'AMOUNT_OUT_OF_RANGE' });
     expect(tierLinePrice(tp, 'THO', null, false, '1000000000000')).toEqual({ ok: false, code: 'AMOUNT_OUT_OF_RANGE' });
+  });
+  it('model không có giá mức nào (Q5=B) => mọi mức đều gõ tay', () => {
+    expect(tierLinePrice({}, 'BAN_LE', null, false, undefined)).toEqual({ ok: false, code: 'PRICE_TIER_MISSING' });
+    expect(tierLinePrice({}, 'BAN_LE', null, false, '9000')).toEqual({ ok: true, sell: 9_000n, min: null });
   });
   it('mức có giá thì bỏ qua đơn giá gửi lên', () => {
     expect(tierLinePrice(tp, 'BAN_LE', null, false, '1')).toEqual({ ok: true, sell: 14_000n, min: 14_000n });
