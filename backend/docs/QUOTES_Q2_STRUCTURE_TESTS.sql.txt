@@ -315,6 +315,7 @@ BEGIN
       WHEN c.udt_name = 'quote_vat_mode' THEN quote_literal('LINE') || '::public.quote_vat_mode'
       WHEN c.udt_name = 'jsonb' THEN quote_literal('[{"key":"zz","label":"Z","unit":""}]') || '::jsonb'
       WHEN c.udt_name IN ('int2', 'int4', 'int8') THEN format('%I + 1', c.column_name)
+      WHEN c.udt_name = 'bool' THEN format('NOT %I', c.column_name)
       WHEN c.udt_name = 'date' THEN format('%I + 1', c.column_name)
       WHEN c.udt_name = 'timestamptz' THEN format('%I - interval ''1 hour''', c.column_name)
       ELSE format('coalesce(%I, '''') || ''x''', c.column_name) END;
