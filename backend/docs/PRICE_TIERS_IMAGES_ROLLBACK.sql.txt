@@ -1,0 +1,40 @@
+-- SISCOM CRM - ROLLBACK bang gia nhieu muc + hinh minh hoa (20261219000000_price_tiers_images). VIET SAN, KHONG TU CHAY.
+-- CHI dung tren BAN SAO THU (siscom_crm_restore_* / siscom_crm_test_*). Ap len siscom_crm_dev/staging/production: CAM, tru khi co phe duyet RIENG.
+-- Uu tien lui ma: ban cu khong doc / ghi cac cot moi; cot thua khong anh huong. Chay TRUOC PRICE_ITEM_SIZES_ROLLBACK.
+-- MOT transaction. Tu choi khi con du lieu trong cot moi (tranh mat muc gia / hinh). Chay bang CHU SO HUU BANG.
+\set ON_ERROR_STOP on
+\set ON_ERROR_ROLLBACK off
+\pset pager off
+SET client_encoding TO 'UTF8';
+BEGIN;
+DO $$ BEGIN
+  IF current_database() !~ '^siscom_crm_(restore|test)_[0-9]{8}_[0-9]{6}$' THEN
+    RAISE EXCEPTION 'TU CHOI: % khong phai ban sao thu hop le cho rollback.', current_database();
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261219000000_price_tiers_images') THEN
+    RAISE EXCEPTION 'TU CHOI: chua ap 20261219000000_price_tiers_images (khong co gi de rollback).';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name > '20261219000000_price_tiers_images') THEN
+    RAISE EXCEPTION 'TU CHOI: con migration moi hon chua rollback - rollback chung truoc.';
+  END IF;
+END $$;
+LOCK TABLE public.price_item IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE public.price_node IN ACCESS EXCLUSIVE MODE;
+LOCK TABLE public.quote_version IN ACCESS EXCLUSIVE MODE;
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM public.quote_version WHERE price_tier IS NOT NULL OR show_images) THEN
+    RAISE EXCEPTION 'TU CHOI: con quote_version co muc gia / kem hinh - lui ma truoc, khong go cot.';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.price_item WHERE tier_prices IS NOT NULL OR image IS NOT NULL) OR EXISTS (SELECT 1 FROM public.price_node WHERE image IS NOT NULL) THEN
+    RAISE EXCEPTION 'TU CHOI: con bang gia co muc gia / hinh - lui ma truoc, khong go cot.';
+  END IF;
+END $$;
+ALTER TABLE public.quote_version DROP CONSTRAINT ck_qv_price_tier;
+ALTER TABLE public.quote_version DROP COLUMN price_tier, DROP COLUMN show_images;
+ALTER TABLE public.price_node DROP CONSTRAINT ck_pn_image;
+ALTER TABLE public.price_node DROP COLUMN image, DROP COLUMN image_type;
+ALTER TABLE public.price_item DROP CONSTRAINT ck_pi_tier_prices, DROP CONSTRAINT ck_pi_image;
+ALTER TABLE public.price_item DROP COLUMN tier_prices, DROP COLUMN image, DROP COLUMN image_type;
+DELETE FROM public._prisma_migrations WHERE migration_name = '20261219000000_price_tiers_images';
+COMMIT;
+SELECT 'ROLLBACK 20261219000000_price_tiers_images: DAT' AS ket_qua;

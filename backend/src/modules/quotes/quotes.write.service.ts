@@ -34,7 +34,7 @@ interface QuoteW { id: string; code: string; version: number; itemName: string; 
 const COPY_SELECT = {
   codeSnapshot: true, itemName: true, templateName: true, title: true, columns: true, pricing: true, vatMode: true, quoteDate: true, validUntil: true,
   clientName: true, clientContact: true, clientCompany: true, clientPhone: true, clientEmail: true, clientAddress: true, projectName: true,
-  quoterName: true, quoterTitle: true, quoterPhone: true, quoterEmail: true, intro: true, terms: true, paymentInfo: true, note: true,
+  quoterName: true, quoterTitle: true, quoterPhone: true, quoterEmail: true, intro: true, terms: true, paymentInfo: true, note: true, priceTier: true, showImages: true,
   subtotalVnd: true, base8Vnd: true, base10Vnd: true, vat8Vnd: true, vat10Vnd: true, totalVnd: true,
   lines: { select: { lineNo: true, kind: true, description: true, unit: true, note: true, extra: true, quantity: true, unitPriceVnd: true, vatPercent: true, amountVnd: true, costPriceVnd: true, priceKey: true, sectionLevel: true }, orderBy: { lineNo: 'asc' as const } },
 } as const;
@@ -319,7 +319,7 @@ export class QuotesWriteService {
       // Mục 7.3: bản nháp do người khác tạo và người gọi không được xem giá vốn => không sửa (giá vốn đang lưu không bị xoá, không bị lộ).
       if (!seesCost(actor, scopeOf, v.createdById)) throw quoteErrors.forbidden('Chỉ người tạo bản nháp hoặc Quản trị CRM được sửa bản nháp này. Có thể xoá bản nháp rồi tạo bản mới.');
       if (q.version !== dto.version) throw quoteErrors.versionConflict(q.version);
-      const cur = await tx.quoteVersion.findUniqueOrThrow({ where: { id: v.id }, select: { vatMode: true, columns: true, pricing: true, quoteDate: true, validUntil: true } });
+      const cur = await tx.quoteVersion.findUniqueOrThrow({ where: { id: v.id }, select: { vatMode: true, columns: true, pricing: true, quoteDate: true, validUntil: true, priceTier: true } });
 
       const errs: FieldErr[] = [];
       const quoteDate = keep(dateOf(dto.quoteDate, 'quoteDate', errs), cur.quoteDate);
@@ -331,7 +331,7 @@ export class QuotesWriteService {
       if (!parsed.errs.length) {
         const faceKeys = listColumns(cur.columns).face;
         const faceOf = (l: { extra?: Record<string, unknown> | null }): string | null => { for (const k of faceKeys) { const v = l.extra?.[k]; if (typeof v === 'string' && v.trim()) return v; } return null; };
-        const pr = await priceQuoteLines(tx, q.templateId, dto.lines.map((l, i) => ({ kind: l.kind, priceKey: l.priceKey, priceFactor: (parsed.rows[i] as { priceFactor?: string | null } | undefined)?.priceFactor ?? null, factorSent: l.priceFactor !== undefined && l.priceFactor !== null, faceSize: faceOf(l) })));
+        const pr = await priceQuoteLines(tx, q.templateId, dto.lines.map((l, i) => ({ kind: l.kind, priceKey: l.priceKey, priceFactor: (parsed.rows[i] as { priceFactor?: string | null } | undefined)?.priceFactor ?? null, factorSent: l.priceFactor !== undefined && l.priceFactor !== null, faceSize: faceOf(l), typedPriceVnd: l.unitPriceVnd })), { tier: dto.priceTier !== undefined ? dto.priceTier : cur.priceTier });
         errs.push(...pr.errs);
         applyPriced(parsed, pr.priced, cur.vatMode as VatMode, cur.columns);
       }
@@ -358,6 +358,7 @@ export class QuotesWriteService {
           clientEmail: text(dto.clientEmail), clientAddress: text(dto.clientAddress), projectName: text(dto.projectName),
           quoterName: dto.quoterName, quoterTitle: text(dto.quoterTitle), quoterPhone: text(dto.quoterPhone), quoterEmail: text(dto.quoterEmail),
           intro: dto.intro, terms: dto.terms, paymentInfo: dto.paymentInfo, note: text(dto.note),
+          ...(dto.priceTier !== undefined ? { priceTier: dto.priceTier } : {}), ...(dto.showImages !== undefined ? { showImages: dto.showImages } : {}),
           base8Vnd: totals.base8, base10Vnd: totals.base10, subtotalVnd: totals.subtotal, vat8Vnd: totals.vat8, vat10Vnd: totals.vat10, totalVnd: totals.total,
           ...(priced?.changed ? { pricing: pricingJson(priced.pricing) } : {}),
         },
@@ -397,6 +398,7 @@ export class QuotesWriteService {
           clientName: s.clientName, clientContact: s.clientContact, clientCompany: s.clientCompany, clientPhone: s.clientPhone, clientEmail: s.clientEmail, clientAddress: s.clientAddress,
           projectName: s.projectName, quoterName: s.quoterName, quoterTitle: s.quoterTitle, quoterPhone: s.quoterPhone, quoterEmail: s.quoterEmail,
           intro: s.intro, terms: s.terms, paymentInfo: s.paymentInfo, note: s.note,
+          priceTier: s.priceTier, showImages: s.showImages,
           subtotalVnd: s.subtotalVnd, base8Vnd: s.base8Vnd, base10Vnd: s.base10Vnd, vat8Vnd: s.vat8Vnd, vat10Vnd: s.vat10Vnd, totalVnd: s.totalVnd, createdById: actor.employeeId,
         },
         select: { id: true },

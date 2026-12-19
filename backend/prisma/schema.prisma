@@ -787,6 +787,9 @@ model QuoteVersion {
   intro                 String             @default("") @db.VarChar(300)
   terms                 String             @default("") @db.VarChar(4000)
   paymentInfo           String             @default("") @map("payment_info") @db.VarChar(2000)
+  // Bảng giá nhiều mức (mục 9): mức giá của báo giá; ô "Kèm hình ảnh minh hoạ".
+  priceTier             String?            @map("price_tier") @db.VarChar(10)
+  showImages            Boolean            @default(false) @map("show_images")
   subtotalVnd           BigInt             @default(0) @map("subtotal_vnd")
   base8Vnd              BigInt             @default(0) @map("base8_vnd")
   base10Vnd             BigInt             @default(0) @map("base10_vnd")
@@ -1398,6 +1401,9 @@ model PriceNode {
   level     Int     @db.SmallInt
   label     String  @db.VarChar(500)
   nodeKey   String  @map("node_key") @db.VarChar(64)
+  // Hình minh hoạ của dòng cha (mục 9), PNG/JPEG <= 2 MiB.
+  image     Bytes?
+  imageType String? @map("image_type") @db.VarChar(10)
 
   version  PriceListVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
   parent   PriceNode?       @relation("PriceNodeParent", fields: [parentId], references: [id], onDelete: Restrict)
@@ -1427,6 +1433,10 @@ model PriceItem {
   neckSize    String   @default("") @map("neck_size") @db.VarChar(30)
   minSellVnd  BigInt?  @map("min_sell_vnd")
   markup      Decimal? @db.Decimal(6, 4)
+  // Bảng giá nhiều mức (ống gió nhựa HDPE, PRICE_LIST_DESIGN mục 9): giá bán theo mức {SC_VAP, DAI_LY, THO, BAN_LE} (chuỗi đồng). Restricted. Hình minh hoạ PNG/JPEG.
+  tierPrices  Json?    @map("tier_prices")
+  image       Bytes?
+  imageType   String?  @map("image_type") @db.VarChar(10)
 
   version PriceListVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
   node    PriceNode        @relation(fields: [nodeId], references: [id], onDelete: Restrict)

@@ -151,6 +151,14 @@ export class QuoteDraftContentDto {
   @SkipIfBlank() @Trim() @IsString() @MaxLength(2000)
   note?: string | null;
 
+  // Bảng giá nhiều mức (PRICE_LIST_DESIGN mục 9, Owner 19/12/2026): mức giá của báo giá; null = không chọn (bán lẻ). Không gửi = giữ nguyên.
+  @SkipIfUndefined() @ValidateIf((_o, v) => v !== null) @IsIn(['SC_VAP', 'DAI_LY', 'THO', 'BAN_LE'], { message: 'Mức giá không hợp lệ.' })
+  priceTier?: string | null;
+
+  // Ô "Kèm hình ảnh minh hoạ": true => bản PDF / Excel có cột hình. Không gửi = giữ nguyên.
+  @SkipIfUndefined() @IsBoolean({ message: 'showImages phải là true / false.' })
+  showImages?: boolean;
+
   // Cấu hình tính giá của bản nháp (mục 28): CHỈ ba ô { factor, exchangeRate, calcUsdPerM2 } (chuỗi thập phân), gộp lên bản chép của phiên bản.
   // Không gửi = giữ nguyên. Khoá khác / giá trị sai / phiên bản không có cấu hình => 400 (kiểm ở service, quotes.pricing.ts).
   @SkipIfUndefined() @IsObject({ message: 'pricing phải là đối tượng { factor, exchangeRate, calcUsdPerM2 }' })

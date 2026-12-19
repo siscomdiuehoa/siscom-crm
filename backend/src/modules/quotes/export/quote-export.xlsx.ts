@@ -7,7 +7,7 @@ import { COMPANY, dmy, ExportVersion, exportLayout, extraOf, pngSize } from './q
 // Ghi hai lần cùng dữ liệu ra CÙNG từng byte (thời gian trong ZIP cố định). Không có giá vốn: đầu vào là phiên bản dạng không giá vốn.
 
 // ───── ZIP tối thiểu (deflate), thời gian cố định 1980-01-01
-function zip(files: ReadonlyArray<[string, string | Buffer]>): Buffer {
+export function zipFiles(files: ReadonlyArray<[string, string | Buffer]>): Buffer {
   const parts: Buffer[] = []; const central: Buffer[] = []; let offset = 0;
   for (const [name, data] of files) {
     const nameBuf = Buffer.from(name, 'utf8'); const raw = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
@@ -189,7 +189,7 @@ export function buildQuoteXlsx(v: ExportVersion, quoteCode: string, logo: Buffer
     + '<xdr:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
     + '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>';
   const sheetName = L.codeLabel.replace(/[\\/?*[\]:']/g, '-').slice(0, 31) || 'BaoGia';
-  return zip([
+  return zipFiles([
     ['[Content_Types].xml', X + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
       + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
       + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>'],
