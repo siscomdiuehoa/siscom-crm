@@ -93,6 +93,12 @@ describe('searchSized — ô "Thêm model" của bảng giá cửa gió', () => 
     expect(r).toEqual([{ item: ITEMS[1], costVnd: 599200n, minSellVnd: 719040n, faceSize: '5600x150', neckSize: '5578x128', derived: true }]);
     expect(searchSized('TST-15B-5600x90', ITEMS, labels, 20)).toEqual([]);   // thấp hơn mọi chiều cao (C1=A: 200 thì tính theo 150)
   });
+  it('gõ sai một chữ (Owner 21/12/2026 mức 2) => gợi ý gần đúng, đánh dấu fuzzy', () => {
+    const r = searchSized('tsr-15b 1200', ITEMS, labels, 20);
+    expect(models(r)).toEqual(['TST-15B-1200x150']);
+    expect(r[0].fuzzy).toBe(true);
+    expect(searchSized('tst-15b', ITEMS, labels, 20)[0].fuzzy).toBeUndefined();
+  });
 });
 
 describe('sizedSellPrice — Owner 18/12/2026: đơn giá = giá tối thiểu bán cho khách trực tiếp × hệ số lợi nhuận', () => {

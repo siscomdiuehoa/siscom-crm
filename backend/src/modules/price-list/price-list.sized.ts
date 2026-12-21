@@ -6,6 +6,7 @@
 //   Không có cửa 1000 cùng họ => không tự tính (người lập nhập giá tay). Chiều cao khác => không đổi được (chọn đúng mã).
 import { familyOf, normSize, sizeOf } from './price-list.parse-sized';
 import { parseFactor, parseProfitFactor, profitPrice, PROFIT_FACTOR_DEFAULT } from './price-list.price';
+import { findMatches, fold, searchTokens } from './price-list.search';
 
 export const LONG_MIN_MM = 3800;        // từ 3800 mm trở lên nhân hệ số hao hụt
 export const WASTE_PERCENT = 107n;      // hệ số hao hụt 1,07
@@ -100,25 +101,22 @@ export function sizedLinePrice(model: string, costVnd: bigint, minSellVnd: bigin
 //   Khớp từng từ (bỏ dấu) trong mã + tên + dòng cha. Lưới chỉ hiện khi có chữ "lưới". Có KT D x R trong chữ gõ: chỉ mã đúng KT mặt;
 //   không có mã đúng KT => cửa 1000 x R cùng loại, tính sẵn cho KT đã gõ (resolveSized) — người lập chọn là được dòng cửa dài.
 export interface SearchableSized extends SizedItem { description: string; seq: number }
-export interface SizedHit<T extends SearchableSized> { item: T; costVnd: bigint; minSellVnd: bigint | null; faceSize: string; neckSize: string; derived: boolean }
-const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
+// fuzzy: chỉ có khi là gợi ý gần đúng (gõ sai chữ — price-list.search.ts mức 2).
+export interface SizedHit<T extends SearchableSized> { item: T; costVnd: bigint; minSellVnd: bigint | null; faceSize: string; neckSize: string; derived: boolean; fuzzy?: true }
 const SIZE_IN_TEXT = /(\d{2,5})\s*[x×*]\s*(\d{2,4})/i;
 export function searchSized<T extends SearchableSized>(term: string, items: readonly T[], labelsOf: (nodeId: string) => string, limit: number): SizedHit<T>[] {
   let t = fold(term);
   const m = SIZE_IN_TEXT.exec(t);
   const size = m ? m[1] + 'x' + m[2] : '';
   if (m) t = t.replace(m[0], ' ');
-  const tokens = t.split(/\s+/).map((x) => x.replace(/^-+|-+$/g, '')).filter((x) => x.length > 0);
+  const tokens = searchTokens(t);
   const wantFilter = tokens.some((x) => x === 'luoi' || x === 'loc');
   const words = tokens.filter((x) => x !== 'luoi' && x !== 'loc');
-  const hit = (it: T): boolean => {
-    if (isFilter(it.model) !== wantFilter) return false;
-    const hay = fold(it.model + ' ' + it.description + ' ' + labelsOf(it.nodeId));
-    const flat = hay.replace(/\s+/g, '');
-    return words.every((w) => hay.includes(w) || flat.includes(w));
-  };
-  const matched = items.filter(hit).sort((a, b) => a.seq - b.seq);
-  const plain = (it: T): SizedHit<T> => ({ item: it, costVnd: it.costVnd, minSellVnd: it.minSellVnd, faceSize: it.faceSize, neckSize: it.neckSize, derived: false });
+  const pool = items.filter((it) => isFilter(it.model) === wantFilter);
+  const found = words.length ? findMatches(words, pool, (it) => it.model + ' ' + it.description + ' ' + labelsOf(it.nodeId), (it) => it.model, (it) => it.seq, pool.length, (it) => it.model + ' ' + it.description) : { items: [...pool], fuzzy: false };
+  const matched = found.items.slice().sort((a, b) => a.seq - b.seq);
+  const fz = found.fuzzy ? { fuzzy: true as const } : {};
+  const plain = (it: T): SizedHit<T> => ({ item: it, costVnd: it.costVnd, minSellVnd: it.minSellVnd, faceSize: it.faceSize, neckSize: it.neckSize, derived: false, ...fz });
   if (!size) return matched.slice(0, limit).map(plain);
   const exact = matched.filter((it) => it.faceSize === size);
   if (exact.length) return exact.slice(0, limit).map(plain);
@@ -129,7 +127,7 @@ export function searchSized<T extends SearchableSized>(term: string, items: read
   for (const it of matched) { const k = (isFilter(it.model) ? 'L|' : 'C|') + familyOf(it.model); const a = fams.get(k) ?? []; a.push(it); fams.set(k, a); }
   for (const group of fams.values()) {
     const r = resolveSized(group[0], group, size);
-    if (r.ok) out.push({ item: r.item as T, costVnd: r.costVnd, minSellVnd: r.minSellVnd, faceSize: r.faceSize, neckSize: r.neckSize, derived: true });
+    if (r.ok) out.push({ item: r.item as T, costVnd: r.costVnd, minSellVnd: r.minSellVnd, faceSize: r.faceSize, neckSize: r.neckSize, derived: true, ...fz });
     if (out.length >= limit) break;
   }
   return out;

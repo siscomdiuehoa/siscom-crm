@@ -3,7 +3,7 @@
 // đánh số tờ in kiểu Excel ("-" / I. / 1 / model không số). Mọi số liệu là giả.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseProfitFactor, profitUnitPrice, applyProfitFactor, PROFIT_FACTOR_DEFAULT, insertModel, removeLineAt, plNumbers, roman, plExtra, needsPositions, pickTyped, replaceTyped, accDefaults, accChoose, syncAccessories, accFromLines, accChoices, accRuleText, outdoorSystems, pickVariant, variantCandidates, swapLine, lineModel } from '../src/features/quotes/priceListModel.js';
+import { parseProfitFactor, profitUnitPrice, applyProfitFactor, PROFIT_FACTOR_DEFAULT, insertModel, removeLineAt, plNumbers, roman, plExtra, needsPositions, pickTyped, replaceTyped, accDefaults, accChoose, syncAccessories, accFromLines, accChoices, accRuleText, outdoorSystems, pickVariant, variantCandidates, swapLine, lineModel, suggestKey, wantsSuggest } from '../src/features/quotes/priceListModel.js';
 import { toSaveBody, fromVersion, validateDraft } from '../src/features/quotes/quotesModel.js';
 
 const K = (c) => c.repeat(64);
@@ -71,6 +71,7 @@ describe('Bảng giá — gõ mã model trong ô Nội dung rồi Enter (Owner 1
     assert.equal(pickTyped([B], 'rx5'), B);
     assert.equal(pickTyped([A, B], 'RX'), null);
     assert.equal(pickTyped([], 'RX5'), null);
+    assert.equal(pickTyped([{ ...B, fuzzy: true }], 'rx6'), null);   // gợi ý gần đúng (Owner 21/12/2026): không tự thay dòng gõ tay
     assert.equal(pickTyped([A], ''), null);
   });
   it('model chèn vào nhận mức VAT của bảng giá; model không có VAT => null', () => {
@@ -368,3 +369,28 @@ describe('Bảng giá — hệ số lợi nhuận', () => {
     assert.equal(validateDraft(f).profitFactor, undefined);
   });
 });
+
+// Gợi ý ngay dưới ô Nội dung của bảng (Owner 21/12/2026): gõ là hiện danh sách như ô "Thêm model".
+describe('gợi ý trong ô Nội dung', () => {
+  it('wantsSuggest: chỉ dòng hàng gõ tay (chưa từ bảng giá), từ 2 ký tự', () => {
+    assert.equal(wantsSuggest({ kind: 'ITEM', description: 'ong d75' }), true);
+    assert.equal(wantsSuggest({ kind: 'ITEM', description: ' o ' }), false);
+    assert.equal(wantsSuggest({ kind: 'ITEM', description: 'HG75', priceKey: 'k1' }), false);
+    assert.equal(wantsSuggest({ kind: 'SECTION', description: 'Ống gió' }), false);
+    assert.equal(wantsSuggest(undefined), false);
+  });
+  it('suggestKey: mũi tên chọn trong danh sách, Enter lấy hàng đang chọn, Esc đóng', () => {
+    assert.deepEqual(suggestKey('ArrowDown', 3, 0), { act: 'move', active: 1 });
+    assert.deepEqual(suggestKey('ArrowDown', 3, 2), { act: 'move', active: 2 });
+    assert.deepEqual(suggestKey('ArrowUp', 3, 0), { act: 'move', active: 0 });
+    assert.deepEqual(suggestKey('ArrowDown', 3, -1), { act: 'move', active: 0 });
+    assert.deepEqual(suggestKey('Enter', 3, 1), { act: 'pick', index: 1 });
+    assert.deepEqual(suggestKey('Escape', 3, 1), { act: 'close' });
+    assert.equal(suggestKey('Tab', 3, 1), null);
+  });
+  it('suggestKey: chưa chọn hàng nào (gợi ý gần đúng) => Enter không tự lấy', () => {
+    assert.equal(suggestKey('Enter', 3, -1), null);
+    assert.equal(suggestKey('ArrowDown', 0, -1), null);
+  });
+});
+
