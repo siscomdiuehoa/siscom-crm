@@ -1,3 +1,4 @@
+import { DomainException } from '../../../common/errors/domain.exception';
 import type { RequestCtx } from '../../../common/auth/actor';
 import type { Extract } from '../../file-reader';
 import { QuoteFileAiService } from './quote-file-ai.service';
@@ -25,7 +26,7 @@ const body = (selection: Record<string, unknown> = {}) => ({ readId: 'id-1', sel
 
 function make(replies: string[]) {
   const sent: string[] = [];
-  const files = { extractFor: jest.fn(() => extract) };
+  const files = { extractFor: jest.fn(() => extract), aiAllowed: jest.fn(() => true) };
   const chat = {
     createConversation: jest.fn(async () => ({ id: `c${sent.length}`, agentCode: 'sales', createdAt: new Date() })),
     sendMessage: jest.fn(async (_c: RequestCtx, _id: string, text: string) => { sent.push(text); return { runId: 'run', text: replies[sent.length - 1] ?? '', truncated: false, dataClasses: [] }; }),
@@ -84,5 +85,16 @@ describe('QuoteFileAiService', () => {
     await expect(svc.suggest(ctx, body())).rejects.toMatchObject({ code: 'QUOTE_FILE_AI_IN_PROGRESS' });
     release({ runId: 'x', text: '{"dong":[]}', truncated: false, dataClasses: [] });
     await expect(first).resolves.toMatchObject({ lines: [] });
+  });
+});
+
+describe('QuoteFileAiService — người gọi không được dùng AI (vd. Kinh doanh trong tuần đầu production)', () => {
+  it('xem trước và gửi đều 404, không đọc bản trích, không gọi AI', async () => {
+    const { svc, files, chat } = make([]);
+    files.aiAllowed.mockReturnValue(false);
+    expect(() => svc.preview(ctx, body())).toThrow(DomainException);
+    await expect(svc.suggest(ctx, body())).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(files.extractFor).not.toHaveBeenCalled();
+    expect(chat.sendMessage).not.toHaveBeenCalled();
   });
 });

@@ -44,6 +44,8 @@ export class QuoteFileAiService {
     const b = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
     const sel = parseSelection(b?.selection);
     const pctx: PromptContext | null = parseContext(b?.context ?? {});
+    // Cùng điều kiện với nút AI trên trang (chế độ + quyền; production tuần đầu chỉ Quản trị CRM). Không đủ thì như chưa có tính năng.
+    if (!this.files.aiAllowed(ctx)) throw new DomainException(404, 'NOT_FOUND', 'Không tìm thấy.');
     if (!b || !sel || !pctx) throw badRequest();
     const ex = this.files.extractFor(ctx, b.readId);
     // Xem trước bỏ qua bước xác nhận (chỉ để người dùng thấy đúng phần sẽ gửi); gửi thật thì bắt buộc.

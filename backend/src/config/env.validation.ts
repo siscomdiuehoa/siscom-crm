@@ -59,7 +59,7 @@ export function validateEnv(raw: Record<string, unknown>, osGuard: () => OsGuard
 
   const auth = validateAuthEnv(str, nodeEnv, corsList, errors);
 
-  const ai = validateAiEnv(str, nodeEnv, errors);
+  const ai = validateAiEnv(str, nodeEnv, errors, osGuard);
 
   // Nút Tải bảng giá (Owner duyệt 15/12/2026, chỉ trang Bảng giá — Quản trị CRM). Công tắc riêng, mặc định TẮT. Production: chỉ bật khi
   // đạt K7 (os-memory-guard.ts); thiếu điều kiện thì TẮT kèm lý do — không báo lỗi cấu hình, để CRM vẫn khởi động.
@@ -82,7 +82,23 @@ export function validateEnv(raw: Record<string, unknown>, osGuard: () => OsGuard
 // Cùng mẫu với adapter: khoá là một chuỗi ký tự in được, không khoảng trắng, không xuống dòng (tránh chèn tiêu đề HTTP).
 const ANTHROPIC_KEY_SHAPE = /^[!-~]{20,300}$/;
 
-function validateAiEnv(str: (k: string) => string, nodeEnv: string, errors: string[]): Record<string, unknown> {
+function validateAiEnv(str: (k: string) => string, nodeEnv: string, errors: string[], osGuard: () => OsGuardResult): Record<string, unknown> {
+  // AI đọc tệp trên production (Owner chốt 21/12/2026: Q1 đọc tệp trước, Q2 chỉ Quản trị, Q6 K7). Công tắc riêng, mặc định TẮT.
+  // Bật thì production được phép đặt QUOTE_FILE_READER_ENABLED, AI_CHAT_ENABLED, AI_ANTHROPIC_ENABLED = true, CHỈ khi đạt K7
+  // (os-memory-guard.ts); thiếu K7 thì cả ba TẮT kèm lý do (CRM vẫn khởi động). Không mở adapter giả, không mở gõ tự do của bản thử.
+  // Ngoài production: bật được (không cần K7) để thử đúng chế độ production trên bản thử.
+  const prodReaderRaw = (str('AI_PRODUCTION_FILE_READER') || 'false').toLowerCase();
+  if (prodReaderRaw !== 'true' && prodReaderRaw !== 'false') errors.push('AI_PRODUCTION_FILE_READER phải là true hoặc false');
+  let prodReader = prodReaderRaw === 'true';
+  let prodBlocked: string | undefined;
+  if (prodReader && nodeEnv === 'production') {
+    const g = osGuard();
+    if (!g.ok) { prodReader = false; prodBlocked = g.reason; }
+  }
+  // Ở production, công tắc (đã qua K7) thay cho lệnh cấm; thiếu K7 thì ba công tắc dưới bị ép TẮT thay vì báo lỗi.
+  const prodOpen = nodeEnv !== 'production' || prodReader;
+  const prodForced = nodeEnv === 'production' && prodReaderRaw === 'true' && !prodReader;
+
   const fakeRaw = (str('AI_FAKE_PROVIDER_ENABLED') || 'false').toLowerCase();
   if (fakeRaw !== 'true' && fakeRaw !== 'false') errors.push('AI_FAKE_PROVIDER_ENABLED phải là true hoặc false');
   if (nodeEnv === 'production' && fakeRaw === 'true') errors.push('Môi trường production không được đặt AI_FAKE_PROVIDER_ENABLED=true');
@@ -95,7 +111,7 @@ function validateAiEnv(str: (k: string) => string, nodeEnv: string, errors: stri
   // gỡ điều kiện này là một PR riêng sau khi Owner duyệt. Thông báo lỗi chỉ nêu TÊN biến, không bao giờ in giá trị khoá.
   const anthropicRaw = (str('AI_ANTHROPIC_ENABLED') || 'false').toLowerCase();
   if (anthropicRaw !== 'true' && anthropicRaw !== 'false') errors.push('AI_ANTHROPIC_ENABLED phải là true hoặc false');
-  if (nodeEnv === 'production' && anthropicRaw === 'true') errors.push('Môi trường production chưa được phép đặt AI_ANTHROPIC_ENABLED=true');
+  if (!prodOpen && !prodForced && anthropicRaw === 'true') errors.push('Môi trường production chưa được phép đặt AI_ANTHROPIC_ENABLED=true');
   const anthropicKey = str('ANTHROPIC_API_KEY');
   if (anthropicKey && (!ANTHROPIC_KEY_SHAPE.test(anthropicKey) || anthropicKey.includes('CHANGE_ME'))) errors.push('ANTHROPIC_API_KEY sai định dạng (20 đến 300 ký tự in được, không có khoảng trắng) hoặc vẫn là giá trị mẫu');
   if (anthropicRaw === 'true' && !anthropicKey) errors.push('Thiếu ANTHROPIC_API_KEY khi AI_ANTHROPIC_ENABLED=true');
@@ -105,7 +121,7 @@ function validateAiEnv(str: (k: string) => string, nodeEnv: string, errors: stri
   const chatRaw = (str('AI_CHAT_ENABLED') || 'false').toLowerCase();
   if (chatRaw !== 'true' && chatRaw !== 'false') errors.push('AI_CHAT_ENABLED phải là true hoặc false');
   // Chưa được phép bật Agent ở production (cùng hai lớp chặn như adapter giả / Anthropic): gỡ là một PR riêng sau khi Owner duyệt.
-  if (nodeEnv === 'production' && chatRaw === 'true') errors.push('Môi trường production chưa được phép đặt AI_CHAT_ENABLED=true');
+  if (!prodOpen && !prodForced && chatRaw === 'true') errors.push('Môi trường production chưa được phép đặt AI_CHAT_ENABLED=true');
   const sweeperRaw = (str('AI_SWEEPER_ENABLED') || 'true').toLowerCase();
   if (sweeperRaw !== 'true' && sweeperRaw !== 'false') errors.push('AI_SWEEPER_ENABLED phải là true hoặc false');
 
@@ -116,20 +132,23 @@ function validateAiEnv(str: (k: string) => string, nodeEnv: string, errors: stri
   if (trialFreeRaw !== 'true' && trialFreeRaw !== 'false') errors.push('AI_TRIAL_FREE_INPUT_ENABLED phải là true hoặc false');
   if (trialFreeRaw === 'true' && nodeEnv === 'production') errors.push('Môi trường production không được đặt AI_TRIAL_FREE_INPUT_ENABLED=true');
   if (trialFreeRaw === 'true' && !isTrialDatabaseUrl(str('DATABASE_URL'))) errors.push('AI_TRIAL_FREE_INPUT_ENABLED=true chỉ dùng được với database thử (tên bắt đầu bằng siscom_crm_test_)');
+  if (trialFreeRaw === 'true' && prodReaderRaw === 'true') errors.push('AI_PRODUCTION_FILE_READER và AI_TRIAL_FREE_INPUT_ENABLED không bật cùng lúc');
 
   // Đọc tệp của khách trong trang Tạo báo giá (Owner chốt 10/12/2026). Công tắc riêng, mặc định TẮT ở mọi môi trường (thiết kế
   // đọc tệp C.2.4a): tắt thì đường đọc tệp trả mã cố định và không sinh tiến trình con. Production cần K7 + Owner duyệt riêng.
   const fileReaderRaw = (str('QUOTE_FILE_READER_ENABLED') || 'false').toLowerCase();
   if (fileReaderRaw !== 'true' && fileReaderRaw !== 'false') errors.push('QUOTE_FILE_READER_ENABLED phải là true hoặc false');
-  if (fileReaderRaw === 'true' && nodeEnv === 'production') errors.push('Môi trường production chưa được phép đặt QUOTE_FILE_READER_ENABLED=true');
+  if (fileReaderRaw === 'true' && !prodOpen && !prodForced) errors.push('Môi trường production chưa được phép đặt QUOTE_FILE_READER_ENABLED=true');
 
   return {
-    QUOTE_FILE_READER_ENABLED: fileReaderRaw === 'true',
+    AI_PRODUCTION_FILE_READER: prodReader,
+    AI_PRODUCTION_BLOCKED: prodBlocked,
+    QUOTE_FILE_READER_ENABLED: fileReaderRaw === 'true' && !prodForced,
     AI_FAKE_PROVIDER_ENABLED: fakeRaw === 'true',
     AI_PROVIDER_TIMEOUT_MS: timeout,
-    AI_ANTHROPIC_ENABLED: anthropicRaw === 'true',
+    AI_ANTHROPIC_ENABLED: anthropicRaw === 'true' && !prodForced,
     ANTHROPIC_API_KEY: anthropicKey || undefined,
-    AI_CHAT_ENABLED: chatRaw === 'true',
+    AI_CHAT_ENABLED: chatRaw === 'true' && !prodForced,
     AI_SWEEPER_ENABLED: sweeperRaw === 'true',
     AI_TRIAL_FREE_INPUT_ENABLED: trialFreeRaw === 'true',
   };

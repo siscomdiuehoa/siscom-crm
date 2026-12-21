@@ -239,3 +239,50 @@ describe('validateEnv — nút Tải bảng giá (PRICE_LIST_UPLOAD_ENABLED, K7)
     expect(errorOf({ ...prod, PRICE_LIST_UPLOAD_ENABLED: 'true', QUOTE_FILE_READER_ENABLED: 'true' })).toContain('QUOTE_FILE_READER_ENABLED');
   });
 });
+
+describe('validateEnv — AI đọc tệp trên production (AI_PRODUCTION_FILE_READER, Owner chốt 21/12/2026)', () => {
+  const prod = { NODE_ENV: 'production', CORS_ORIGINS: 'https://crm.example.test' };
+  const ok = () => ({ ok: true as const });
+  const bad = () => ({ ok: false as const, reason: 'OOM_POLICY' as const });
+  const KEY = 'unit-test-only-key-aaaaaaaaaaaaaaaa';
+  const all = { AI_PRODUCTION_FILE_READER: 'true', QUOTE_FILE_READER_ENABLED: 'true', AI_CHAT_ENABLED: 'true', AI_ANTHROPIC_ENABLED: 'true', ANTHROPIC_API_KEY: KEY };
+  it('mặc định: tắt', () => {
+    expect(run().AI_PRODUCTION_FILE_READER).toBe(false);
+  });
+  it('từ chối giá trị sai', () => {
+    expect(errorOf({ AI_PRODUCTION_FILE_READER: 'on' })).toContain('AI_PRODUCTION_FILE_READER phải là true hoặc false');
+  });
+  it('production + công tắc + đủ K7 => mở đọc tệp, Agent, Anthropic', () => {
+    const r = validateEnv({ ...BASE, ...prod, ...all }, ok);
+    expect(r.AI_PRODUCTION_FILE_READER).toBe(true);
+    expect(r.QUOTE_FILE_READER_ENABLED).toBe(true);
+    expect(r.AI_CHAT_ENABLED).toBe(true);
+    expect(r.AI_ANTHROPIC_ENABLED).toBe(true);
+  });
+  it('production + công tắc + thiếu K7 => TẮT cả ba kèm lý do, CRM vẫn khởi động', () => {
+    const r = validateEnv({ ...BASE, ...prod, ...all }, bad);
+    expect(r.AI_PRODUCTION_FILE_READER).toBe(false);
+    expect(r.AI_PRODUCTION_BLOCKED).toBe('OOM_POLICY');
+    expect(r.QUOTE_FILE_READER_ENABLED).toBe(false);
+    expect(r.AI_CHAT_ENABLED).toBe(false);
+    expect(r.AI_ANTHROPIC_ENABLED).toBe(false);
+  });
+  it('production không có công tắc: vẫn cấm như cũ', () => {
+    const { AI_PRODUCTION_FILE_READER: _x, ...rest } = all;
+    const msg = (() => { try { validateEnv({ ...BASE, ...prod, ...rest }, ok); } catch (e) { return (e as Error).message; } return ''; })();
+    expect(msg).toContain('QUOTE_FILE_READER_ENABLED');
+    expect(msg).toContain('AI_CHAT_ENABLED');
+    expect(msg).toContain('AI_ANTHROPIC_ENABLED');
+  });
+  it('công tắc không mở adapter giả hay gõ tự do của bản thử ở production', () => {
+    const msg = (o: Record<string, unknown>) => { try { validateEnv({ ...BASE, ...prod, ...all, ...o }, ok); } catch (e) { return (e as Error).message; } return ''; };
+    expect(msg({ AI_FAKE_PROVIDER_ENABLED: 'true' })).toContain('AI_FAKE_PROVIDER_ENABLED');
+    expect(msg({ AI_TRIAL_FREE_INPUT_ENABLED: 'true' })).toContain('AI_TRIAL_FREE_INPUT_ENABLED');
+  });
+  it('không bật cùng lúc với chế độ gõ tự do của bản thử', () => {
+    expect(errorOf({ AI_PRODUCTION_FILE_READER: 'true', AI_TRIAL_FREE_INPUT_ENABLED: 'true' })).toContain('không bật cùng lúc');
+  });
+  it('ngoài production: bật được để thử trên bản thử, không cần K7', () => {
+    expect(validateEnv({ ...BASE, AI_PRODUCTION_FILE_READER: 'true' }, bad).AI_PRODUCTION_FILE_READER).toBe(true);
+  });
+});
