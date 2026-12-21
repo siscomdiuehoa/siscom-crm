@@ -58,15 +58,43 @@ export function isTrialDatabaseUrl(databaseUrl: string | undefined): boolean {
   }
 }
 
+// ── AI đọc tệp trên production (Owner chốt 21/12/2026, bảng Q1–Q7 theo đề xuất) ──
+// Lời dẫn của Agent bán hàng khi đọc tệp yêu cầu của khách trên CRM thật. Owner duyệt NGUYÊN VĂN trước khi merge; database
+// production phải có ai_agent_version.system_prompt đúng nguyên văn (khác một chữ thì cổng ra từ chối EGRESS_SYSTEM_PROMPT).
+// Chỉ Agent bán hàng: trang Hỏi AI / Agent kiến thức chưa mở ở production (Q1). Sổ tay AI Sales: Owner đã duyệt nguyên văn 11/12.
+export const PRODUCTION_SYSTEM_PROMPTS: readonly TrialSystemPrompt[] = Object.freeze([
+  Object.freeze({
+    agentCode: 'sales' as const,
+    dataClass: 'INTERNAL_KNOWLEDGE' as const,
+    text:
+      'Bạn là trợ lý bán hàng của SISCOM (điều hòa, thông gió, ống gió). Việc của bạn: đọc nội dung tệp yêu cầu báo giá của khách ' +
+      'mà nhân viên gửi kèm, rồi đề xuất các dòng báo giá theo đúng định dạng được yêu cầu trong tin nhắn. ' +
+      'Trả lời bằng tiếng Việt. Chỉ dựa vào nội dung tệp được gửi; không bịa hạng mục, số lượng, tên khách hay số liệu. ' +
+      'Không đề xuất giá và không đoán bất kỳ con số nội bộ nào của công ty. ' +
+      'Chỗ nào không chắc thì để trống và ghi rõ là cần nhân viên kiểm tra lại.' +
+      '\n\n' + SO_TAY_HOI_AI,
+  }),
+]);
+
 export interface ApprovedExternalOptions {
   nodeEnv: string;
   trialFreeInput: boolean;
   databaseUrl: string | undefined;
+  // Đã qua validateEnv (production: chỉ true khi đạt K7). Không truyền = tắt.
+  productionFileReader?: boolean;
 }
 
 // Bộ câu được gửi ra ngoài cho tiến trình này. Chế độ bản thử bật CHỈ KHI đủ ba điều kiện: cờ bật (đúng kiểu boolean true),
 // không phải production, database là database thử. Thiếu một điều: trả đúng APPROVED_EXTERNAL (hành vi cũ).
 export function buildApprovedExternal(opts: ApprovedExternalOptions): ApprovedExternal {
+  // Chế độ production (AI đọc tệp): chỉ lời dẫn production của Agent bán hàng. Không cộng dồn với chế độ bản thử.
+  if (opts.productionFileReader === true && opts.trialFreeInput !== true) {
+    return Object.freeze({
+      prompts: APPROVED_EXTERNAL.prompts,
+      systemPrompts: Object.freeze([...APPROVED_EXTERNAL.systemPrompts, ...PRODUCTION_SYSTEM_PROMPTS]),
+      freeTextClass: 'INTERNAL_KNOWLEDGE' as const,
+    });
+  }
   if (opts.trialFreeInput !== true) return APPROVED_EXTERNAL;
   if (String(opts.nodeEnv ?? '').trim() === 'production') return APPROVED_EXTERNAL;
   if (!isTrialDatabaseUrl(opts.databaseUrl)) return APPROVED_EXTERNAL;

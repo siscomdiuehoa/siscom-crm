@@ -188,3 +188,33 @@ describe('QuoteFileModule — tiêm ConfigService qua Nest', () => {
     expect(() => guard.canActivate()).toThrow(DomainException);
   });
 });
+
+describe('QuoteFileService — chế độ production (AI_PRODUCTION_FILE_READER, Owner chốt 21/12/2026: Q2 chỉ Quản trị)', () => {
+  const prodCfg = (o: Record<string, unknown> = {}) => new ConfigService({ QUOTE_FILE_READER_ENABLED: true, AI_CHAT_ENABLED: true, AI_PRODUCTION_FILE_READER: true, ...o });
+  const svcFor = (cfg: ConfigService, grants: Partial<Record<Permission, Scope>>) => new QuoteFileService(cfg, new FakeActors(grants), new FakeReader(), new QuoteFileStore(), new ReadLimiter());
+  const ADMIN = { 'quote.create': 'ALL', 'ai.agent.manage': 'ALL' } as const;
+  const SALE = { 'quote.create': 'OWN' } as const;
+  it('Quản trị CRM (có ai.agent.manage): đọc tệp + AI', () => {
+    const svc = svcFor(prodCfg(), ADMIN);
+    expect(svc.status({ actor: ME })).toEqual({ enabled: true, ai: true });
+    expect(svc.aiAllowed({ actor: ME })).toBe(true);
+  });
+  it('Kinh doanh: chưa thấy tính năng trong tuần đầu (đọc tệp và AI đều tắt)', () => {
+    const svc = svcFor(prodCfg(), SALE);
+    expect(svc.status({ actor: ME })).toEqual({ enabled: false, ai: false });
+    expect(svc.aiAllowed({ actor: ME })).toBe(false);
+  });
+  it('Kinh doanh không đọc tệp được qua API (403)', async () => {
+    const svc = svcFor(prodCfg(), SALE);
+    expect(await code(svc.read({ actor: ME }, FILE))).toEqual([403, expect.any(String)]);
+  });
+  it('AI_FILE_READER_ADMIN_ONLY=false: mở cho người có quyền tạo báo giá', () => {
+    const svc = svcFor(prodCfg({ AI_FILE_READER_ADMIN_ONLY: false }), SALE);
+    expect(svc.status({ actor: ME })).toEqual({ enabled: true, ai: true });
+  });
+  it('module AI chưa bật (AI_CHAT_ENABLED tắt): chỉ đọc tệp, không có AI', () => {
+    const svc = svcFor(prodCfg({ AI_CHAT_ENABLED: false }), ADMIN);
+    expect(svc.status({ actor: ME })).toEqual({ enabled: true, ai: false });
+    expect(svc.aiAllowed({ actor: ME })).toBe(false);
+  });
+});

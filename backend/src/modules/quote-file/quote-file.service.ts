@@ -79,16 +79,30 @@ export class QuoteFileService {
     return on(this.config, 'QUOTE_FILE_READER_ENABLED');
   }
 
-  // ai: phần 2 (AI gợi ý ô và dòng) chỉ có khi module AI được nạp VÀ chế độ bản thử T1 bật.
+  // Chế độ AI đọc tệp trên production (Owner chốt 21/12/2026, Q2): tuần đầu chỉ Quản trị CRM (người có ai.agent.manage) thấy và
+  // dùng cả đọc tệp lẫn AI. Đặt AI_FILE_READER_ADMIN_ONLY=false để mở cho người có quyền tạo báo giá.
+  private canUse(ctx: RequestCtx): boolean {
+    if (this.actors.scopeFor(ctx.actor, 'quote.create') === null) return false;
+    if (!on(this.config, 'AI_PRODUCTION_FILE_READER')) return true;
+    if (this.config?.get<unknown>('AI_FILE_READER_ADMIN_ONLY') === false) return true;
+    return this.actors.scopeFor(ctx.actor, 'ai.agent.manage') !== null;
+  }
+
+  // AI gợi ý ô và dòng: module AI được nạp VÀ (chế độ bản thử T1 hoặc chế độ production) VÀ người gọi được dùng.
+  aiAllowed(ctx: RequestCtx): boolean {
+    const mode = on(this.config, 'AI_TRIAL_FREE_INPUT_ENABLED') || on(this.config, 'AI_PRODUCTION_FILE_READER');
+    return this.enabled() && on(this.config, 'AI_CHAT_ENABLED') && mode && this.canUse(ctx);
+  }
+
   status(ctx: RequestCtx): { enabled: boolean; ai: boolean } {
-    const enabled = this.enabled() && this.actors.scopeFor(ctx.actor, 'quote.create') !== null;
-    return { enabled, ai: enabled && on(this.config, 'AI_CHAT_ENABLED') && on(this.config, 'AI_TRIAL_FREE_INPUT_ENABLED') };
+    const enabled = this.enabled() && this.canUse(ctx);
+    return { enabled, ai: enabled && this.aiAllowed(ctx) };
   }
 
   async read(ctx: RequestCtx, file: UploadedFileLike | undefined, signal?: AbortSignal): Promise<ReadResult> {
     if (!this.enabled()) throw quoteFileErrors.disabled();
     const me = ctx.actor.employeeId;
-    if (this.actors.scopeFor(ctx.actor, 'quote.create') === null) throw quoteFileErrors.forbidden();
+    if (!this.canUse(ctx)) throw quoteFileErrors.forbidden();
     if (!file || !Buffer.isBuffer(file.buffer)) throw quoteFileErrors.noFile();
     const held = this.limiter.begin(me);
     if (held === 'busy') throw quoteFileErrors.inProgress();
