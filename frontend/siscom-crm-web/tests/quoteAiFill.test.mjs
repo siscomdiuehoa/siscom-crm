@@ -3,7 +3,7 @@
 // trống, chèn dòng hàng lên trên khối hàng ghim, tóm tắt tệp đã đọc, kiểm tệp trước khi tải lên. Dữ liệu giả.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAiFill, undoAiFill, headFromContacts, fileSummary, warningTexts, checkPickedFile, AI_HEAD_KEYS, textChoicesFromView, unknownColumnsFromView, issueTexts, aiContext , autoTemplate, fillForTemplate } from '../src/features/quotes/quoteAiFill.js';
+import { applyAiFill, undoAiFill, headFromContacts, fileSummary, warningTexts, checkPickedFile, AI_HEAD_KEYS, textChoicesFromView, unknownColumnsFromView, issueTexts, aiContext , autoTemplate, fillForTemplate, fileRows, planAutoFill } from '../src/features/quotes/quoteAiFill.js';
 import { emptyLine } from '../src/features/quotes/quotesModel.js';
 
 const form = (over = {}) => ({ clientName: '', clientCompany: 'Công ty đã gõ', projectName: '', clientAddress: '', clientPhone: '', clientEmail: '', lines: [emptyLine(), emptyLine(), emptyLine()], ...over });
@@ -185,5 +185,60 @@ describe('AI đọc tệp — tự chuyển Loại báo giá theo gợi ý của
   it('dòng mang sang loại mới: bỏ cột riêng của loại cũ, giữ nội dung / ĐVT / SL', () => {
     const f = fillForTemplate({ head: { projectName: 'A' }, lines: [{ kind: 'ITEM', description: 'Cửa gió', unit: 'cái', quantity: '2', extra: { kw: '5' } }] });
     assert.deepEqual(f, { head: { projectName: 'A' }, lines: [{ kind: 'ITEM', description: 'Cửa gió', unit: 'cái', quantity: '2', extra: {} }] });
+  });
+});
+
+describe('Tự điền từ tệp KHÔNG cần AI (Owner 21/12/2026: việc đơn giản không tốn token)', () => {
+  const cell = (col, text, raw) => ({ col, text, rawType: typeof raw === 'number' ? 'number' : 'string', ...(raw !== undefined ? { raw } : {}) });
+  const view = { kind: 'xlsx', blocks: [
+    { id: 'p1', type: 'paragraph', text: 'Công ty ABC' },
+    { id: 't1', type: 'table', headerRows: [2], columns: [
+      { col: 0, header: 'STT', cls: 'allowed', role: 'ordinal' }, { col: 1, header: 'Nội dung', cls: 'allowed', role: 'description' },
+      { col: 2, header: 'ĐVT', cls: 'allowed', role: 'unit' }, { col: 3, header: 'Số lượng', cls: 'allowed', role: 'quantity' },
+      { col: 4, header: 'Đơn giá', cls: 'money' }, { col: 5, header: 'Ghi chú ẩn', cls: 'allowed', hidden: true }],
+      rows: [
+        { n: 1, cells: [cell(1, 'YÊU CẦU BÁO GIÁ FXSQ99')] },
+        { n: 2, cells: [cell(0, 'STT'), cell(1, 'Nội dung'), cell(2, 'ĐVT'), cell(3, 'Số lượng')] },
+        { n: 3, cells: [cell(0, '1', 1), cell(1, 'Dàn lạnh FXSQ80PAVE9'), cell(2, 'Bộ'), cell(3, '4', 4), cell(4, '15.000.000', 15000000), cell(5, 'XYZ123')] },
+        { n: 4, hidden: true, cells: [cell(1, 'Ẩn FXSQ50PAVE9'), cell(3, '1', 1)] },
+        { n: 5, cells: [cell(0, '2', 2), cell(1, 'Nhân công lắp đặt'), cell(2, 'Gói'), cell(3, '1,5', 1.5)] },
+        { n: 6, cells: [cell(1, 'Ghi chú: giao hàng tại công trình')] },
+        { n: 7, cells: [cell(0, '3', 3), cell(1, 'Ống đồng'), cell(2, 'm'), cell(3, 'theo thực tế')] }] },
+    { id: 't2', type: 'table', hidden: true, headerRows: [], columns: [{ col: 0, header: '', cls: 'unknown' }], rows: [{ n: 1, cells: [cell(0, 'RXQ20AYM')] }] }] };
+  it('fileRows: hàng hiện dưới dòng tiêu đề; bỏ cột tiền / ẩn / STT; SL lấy số gốc, không phải số thì để trống', () => {
+    assert.deepEqual(fileRows(view), [
+      { text: 'Dàn lạnh FXSQ80PAVE9', quantity: '4', unit: 'Bộ' },
+      { text: 'Nhân công lắp đặt', quantity: '1,5', unit: 'Gói' },
+      { text: 'Ghi chú: giao hàng tại công trình', quantity: '', unit: '' },
+      { text: 'Ống đồng', quantity: '', unit: 'm' }]);
+    assert.deepEqual(fileRows(null), []);
+  });
+  it('planAutoFill: chọn loại khớp nhiều model nhất; dòng khớp ghi đúng mã, dòng có SL mà không khớp giữ chữ của tệp, dòng không SL bỏ', () => {
+    const rows = fileRows(view);
+    const p = planAutoFill(rows, { vrv: ['FXSQ80PAVE9', null, null, null], cgn: [null, null, null, null] });
+    assert.equal(p.templateId, 'vrv'); assert.equal(p.hit, 1); assert.equal(p.plain, 1);
+    assert.deepEqual(p.lines, [
+      { kind: 'ITEM', description: 'FXSQ80PAVE9', unit: 'Bộ', quantity: '4', note: '', extra: {} },
+      { kind: 'ITEM', description: 'Nhân công lắp đặt', unit: 'Gói', quantity: '1,5', note: '', extra: {} }]);
+  });
+  it('planAutoFill: không dòng nào khớp bảng giá nào => null (để người lập gửi AI như cũ)', () => {
+    assert.equal(planAutoFill(fileRows(view), { vrv: [null, null, null, null] }), null);
+    assert.equal(planAutoFill([], {}), null);
+  });
+  it('applyAiFill replaceAi: bỏ các dòng điền từ tệp lần trước rồi mới thêm (AI đọc lại không sinh dòng trùng)', () => {
+    const old = { ...emptyLine('ITEM'), description: 'FXSQ80PAVE9', ai: true };
+    const mine = { ...emptyLine('ITEM'), description: 'Gõ tay', quantity: '1', unitPriceVnd: '5' };
+    const r = applyAiFill({ lines: [old, mine] }, { replaceAi: true, lines: [{ kind: 'ITEM', description: 'Mới' }] });
+    assert.deepEqual(r.form.lines.map((l) => l.description), ['Gõ tay', 'Mới']);
+    assert.deepEqual(applyAiFill({ lines: [old, mine] }, { lines: [{ kind: 'ITEM', description: 'Mới' }] }).form.lines.map((l) => l.description), ['FXSQ80PAVE9', 'Gõ tay', 'Mới']);
+  });
+});
+
+describe('planAutoFill — cùng một model xuất hiện hai lần trong tệp', () => {
+  it('lần sau giữ nguyên chữ của tệp (không gộp, không mất ghi chú vị trí); chỉ tính một dòng khớp', () => {
+    const rows = [{ text: 'Dàn lạnh FX80', quantity: '4', unit: 'Bộ' }, { text: 'Dàn lạnh FX80 (khu sảnh)', quantity: '2', unit: 'Bộ' }];
+    const p = planAutoFill(rows, { vrv: ['FX80', 'fx80'] });
+    assert.deepEqual(p.lines.map((l) => l.description), ['FX80', 'Dàn lạnh FX80 (khu sảnh)']);
+    assert.equal(p.hit, 1); assert.equal(p.plain, 1);
   });
 });

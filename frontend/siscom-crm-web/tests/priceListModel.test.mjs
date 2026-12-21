@@ -3,7 +3,7 @@
 // đánh số tờ in kiểu Excel ("-" / I. / 1 / model không số). Mọi số liệu là giả.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseProfitFactor, profitUnitPrice, applyProfitFactor, PROFIT_FACTOR_DEFAULT, insertModel, removeLineAt, plNumbers, roman, plExtra, needsPositions, pickTyped, replaceTyped, accDefaults, accChoose, syncAccessories, accFromLines, accChoices, accRuleText, outdoorSystems, pickVariant, variantCandidates, swapLine, lineModel, suggestKey, wantsSuggest, aiQueries, nextAiMatch, aiMatched, aiReplace } from '../src/features/quotes/priceListModel.js';
+import { parseProfitFactor, profitUnitPrice, applyProfitFactor, PROFIT_FACTOR_DEFAULT, insertModel, removeLineAt, plNumbers, roman, plExtra, needsPositions, pickTyped, replaceTyped, accDefaults, accChoose, syncAccessories, accFromLines, accChoices, accRuleText, outdoorSystems, pickVariant, variantCandidates, swapLine, lineModel, suggestKey, wantsSuggest, aiQueries, nextAiMatch, aiMatched, aiReplace, codeTokens } from '../src/features/quotes/priceListModel.js';
 import { toSaveBody, fromVersion, validateDraft } from '../src/features/quotes/quotesModel.js';
 
 const K = (c) => c.repeat(64);
@@ -439,5 +439,13 @@ describe('AI đọc tệp — thay dòng AI bằng model của bảng giá (Owne
   it('item rỗng: đánh dấu chưa khớp', () => {
     const r = aiReplace([ai('Gì đó', '1')], 0, null, COLS, {});
     assert.equal(r.lines[0].aiPl, 'miss'); assert.equal(r.added, false);
+  });
+});
+
+describe('codeTokens — mã model trong một đoạn chữ', () => {
+  it('lấy cụm có cả chữ lẫn số từ 5 ký tự; bỏ số đo kèm đơn vị', () => {
+    assert.deepEqual(codeTokens('Dàn lạnh FXSQ80PAVE9 28.000BTU, cửa AME-NBA-BW10N2-1000x95'), ['FXSQ80PAVE9', 'AME-NBA-BW10N2-1000x95']);
+    assert.deepEqual(codeTokens('Nhân công lắp đặt 1200mm'), []);
+    assert.deepEqual(codeTokens(''), []);
   });
 });

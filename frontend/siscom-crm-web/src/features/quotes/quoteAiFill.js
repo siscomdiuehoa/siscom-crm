@@ -50,7 +50,8 @@ export function applyAiFill(form, fill) {
   const incoming = (fill && Array.isArray(fill.lines) ? fill.lines : []).map(toLine).filter(Boolean);
   if (incoming.length) {
     const orig = form.lines || [];
-    const kept = orig.filter((l) => l.pinned || !isBlankLine(l));
+    // replaceAi: AI đọc lại sau lượt tự điền không cần AI => bỏ các dòng điền từ tệp lần trước, không sinh dòng trùng.
+    const kept = (fill.replaceAi ? orig.filter((l) => !(l && l.ai)) : orig).filter((l) => l.pinned || !isBlankLine(l));
     const pin = kept.findIndex((l) => l.pinned);
     const at = pin < 0 ? kept.length : pin;
     const add = incoming.slice(0, Math.max(0, MAX_LINES - kept.length));
@@ -220,4 +221,55 @@ export function autoTemplate(d, templateId, templates, lines) {
 // Phần điền mang sang loại mới: cột riêng (extra) thuộc loại cũ nên bỏ; bảng giá của loại mới điền lại khi khớp model.
 export function fillForTemplate(d) {
   return { head: (d && d.head) || {}, lines: ((d && d.lines) || []).map((l) => ({ ...l, extra: {} })) };
+}
+
+// ── Tự điền từ tệp KHÔNG cần AI (Owner 21/12/2026: việc đơn giản không tốn token) ──
+// Bộ đọc tệp đã cho biết cột nào là số lượng / đơn vị / số thứ tự. fileRows gom mỗi hàng hàng hoá của các bảng đang hiện thành
+// { text, quantity, unit }: bỏ cột tiền, cột ẩn, hàng ẩn, dòng tiêu đề trở lên. Số lượng lấy số gốc của ô; không phải số thì để trống.
+const MAX_FILE_ROWS = 200;
+const qtyOf = (c) => {
+  if (!c) return '';
+  if (c.rawType === 'number' && typeof c.raw === 'number' && Number.isFinite(c.raw) && c.raw > 0) return String(c.raw).replace('.', ',');
+  const t = String(c.text || '').trim();
+  return /^\d{1,7}$/.test(t) && Number(t) > 0 ? t : '';
+};
+export function fileRows(view) {
+  const out = [];
+  for (const b of (view && view.blocks) || []) {
+    if (!b || b.type !== 'table' || b.hidden) continue;
+    const cols = (b.columns || []).filter((c) => !c.hidden && (c.cls === 'allowed' || c.cls === 'unknown'));
+    const qty = cols.filter((c) => c.role === 'quantity');
+    const qtyCol = qty.length === 1 ? qty[0].col : -1;
+    const unit = cols.find((c) => c.role === 'unit');
+    const textCols = new Set(cols.filter((c) => !['ordinal', 'quantity', 'unit'].includes(c.role)).map((c) => c.col));
+    const below = Array.isArray(b.headerRows) && b.headerRows.length ? Math.max(...b.headerRows) : 0;
+    for (const r of b.rows || []) {
+      if (out.length >= MAX_FILE_ROWS) return out;
+      if (!r || r.hidden || r.n <= below) continue;
+      const cells = r.cells || [];
+      const text = cells.filter((c) => textCols.has(c.col)).map((c) => String(c.text || '').trim()).filter(Boolean).join(' ').slice(0, 300);
+      if (!text) continue;
+      const u = unit ? cells.find((c) => c.col === unit.col) : null;
+      out.push({ text, quantity: qtyOf(cells.find((c) => c.col === qtyCol)), unit: u ? String(u.text || '').trim().slice(0, 20) : '' });
+    }
+  }
+  return out;
+}
+// hits = { mã loại báo giá: [model khớp chắc chắn của từng hàng | null] }. Chọn loại khớp nhiều hàng nhất; không hàng nào khớp => null.
+// Hàng khớp: ghi đúng mã model (biểu mẫu sẽ tự lấy tên, đơn giá từ bảng giá). Hàng không khớp nhưng có số lượng: giữ chữ của tệp
+// để người lập xử lý. Hàng không khớp và không có số lượng (tiêu đề, ghi chú): bỏ.
+export function planAutoFill(rows, hits) {
+  let best = null; let top = 0;
+  for (const [id, list] of Object.entries(hits || {})) { const n = (list || []).filter(Boolean).length; if (n > top) { top = n; best = id; } }
+  if (!best) return null;
+  // Cùng một model lặp lại trong tệp (ví dụ theo từng khu vực): lần sau giữ chữ của tệp, người lập quyết gộp hay tách.
+  const lines = []; let plain = 0; let hit = 0; const seen = new Set();
+  (rows || []).forEach((r, i) => {
+    const code = hits[best][i]; const key = code ? String(code).toUpperCase() : '';
+    const m = code && !seen.has(key) ? code : null;
+    if (!code && !r.quantity) return;
+    if (m) { seen.add(key); hit++; } else plain++;
+    lines.push({ kind: 'ITEM', description: m || r.text, unit: r.unit, quantity: r.quantity, note: '', extra: {} });
+  });
+  return { templateId: best, lines, hit, plain };
 }

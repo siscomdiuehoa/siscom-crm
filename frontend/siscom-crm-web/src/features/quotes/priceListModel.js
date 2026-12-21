@@ -588,11 +588,15 @@ export function suggestKey(key, count, active) {
 // (FXSQ80PAVE9, RXMQ5AVE…). Chỉ nhận khi chắc chắn (pickTyped: trùng đúng mã, hoặc tìm chính xác ra đúng một model); còn lại để
 // nguyên dòng và đánh dấu aiPl = 'miss' để người lập chọn (gõ vào ô Nội dung có gợi ý). Giá do CRM lấy từ bảng giá, không qua AI.
 const AI_CODE = /[A-Za-z0-9][A-Za-z0-9\-/.]{4,}/g;
+// Cụm giống mã model: có cả chữ lẫn số, từ 5 ký tự; bỏ số đo kèm đơn vị (1200mm, 28.000BTU) và kích thước trần (600x600).
+export function codeTokens(text) {
+  const t = oneLine(text).slice(0, 300);
+  return Array.from(new Set((t.match(AI_CODE) || []).map((w) => w.replace(/[.,]+$/, '')).filter((w) => w.length >= 5 && /[A-Za-z]/.test(w) && /\d/.test(w) && !/^\d[\d.,]*[A-Za-z]+$/.test(w) && !/^\d+(?:[xX*]\d+)+$/.test(w))));
+}
 export function aiQueries(text) {
   const t = oneLine(text).slice(0, 120);
   if (t.length < 2) return [];
-  const codes = (t.match(AI_CODE) || []).filter((w) => /[A-Za-z]/.test(w) && /\d/.test(w) && !/^\d[\d.,]*[A-Za-z]+$/.test(w));
-  return Array.from(new Set([t, ...codes])).slice(0, 3);
+  return Array.from(new Set([t, ...codeTokens(t)])).slice(0, 3);
 }
 export const nextAiMatch = (lines) => (lines || []).findIndex((l) => !!l && l.ai && l.kind === 'ITEM' && !l.priceKey && !l.aiPl && String(l.description || '').trim().length >= 2);
 export function aiMatched(lines) {
