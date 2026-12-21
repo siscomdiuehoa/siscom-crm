@@ -23,6 +23,14 @@ export interface PromptContext {
 }
 
 const TEMPLATE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+// Mã loại báo giá trong lời dẫn là mã NGẮN theo thứ tự (L1, L2…), không phải mã thật: mã thật là UUID, có thể chứa dãy số giống số
+// điện thoại và làm bộ chặn đầu vào từ chối cả tin (lỗi thấy 21/12/2026). Câu trả lời đổi mã ngắn về mã thật (templateFromCode).
+export const templateCode = (index: number): string => 'L' + (index + 1);
+export function templateFromCode(ctx: PromptContext, code: string): string | null {
+  const m = /^L([1-9]\d?)$/i.exec(code.trim());
+  const t = m ? ctx.templates[Number(m[1]) - 1] : undefined;
+  return t ? t.id : null;
+}
 const COLUMN_KEY = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 // Nhãn từ trình duyệt đi thẳng vào lời dẫn: một dòng, không ngoặc vuông (không giả được dòng nguồn "[n]"), không tiền / từ cấm.
 // Sai DẠNG (không phải chuỗi, quá dài) => từ chối cả yêu cầu; nội dung không đạt => chỉ bỏ nhãn đó (AI không gợi ý / không điền mục ấy).
@@ -73,7 +81,7 @@ function intro(ctx: PromptContext, part: number, total: number): string {
     '- Không ghi bất kỳ số tiền nào vào bất kỳ trường nào. Chỗ ghi [đã bỏ], [điện thoại], [email], [mã khách] là phần đã bị che: không đoán lại.',
     '- Chỉ dùng thông tin có trong nội dung; không thêm hàng không có trong tệp.',
     SO_TAY_DOC_TEP,
-    'Loại báo giá (mã: tên): ' + (ctx.templates.length ? ctx.templates.map((t) => `${t.id}: ${t.name}`).join('; ') : '(không có)'),
+    'Loại báo giá (mã: tên): ' + (ctx.templates.length ? ctx.templates.map((t, i) => `${templateCode(i)}: ${t.name}`).join('; ') : '(không có)'),
     'Cột riêng (khoá: tên): ' + (ctx.columns.length ? ctx.columns.map((c) => `${c.key}: ${c.label}`).join('; ') : '(không có)'),
     `Nội dung tệp (phần ${part}/${total}):`,
   ];

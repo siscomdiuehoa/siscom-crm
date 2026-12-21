@@ -582,3 +582,32 @@ export function suggestKey(key, count, active) {
   if (key === 'Escape') return { act: 'close' };
   return null;
 }
+
+// ── AI đọc tệp: tự khớp dòng AI điền với bảng giá (Owner 21/12/2026) ──
+// Mỗi dòng AI điền (chưa có model) được dò trong bảng giá của loại báo giá: trước bằng cả câu, rồi bằng từng mã có chữ lẫn số
+// (FXSQ80PAVE9, RXMQ5AVE…). Chỉ nhận khi chắc chắn (pickTyped: trùng đúng mã, hoặc tìm chính xác ra đúng một model); còn lại để
+// nguyên dòng và đánh dấu aiPl = 'miss' để người lập chọn (gõ vào ô Nội dung có gợi ý). Giá do CRM lấy từ bảng giá, không qua AI.
+const AI_CODE = /[A-Za-z0-9][A-Za-z0-9\-/.]{4,}/g;
+export function aiQueries(text) {
+  const t = oneLine(text).slice(0, 120);
+  if (t.length < 2) return [];
+  const codes = (t.match(AI_CODE) || []).filter((w) => /[A-Za-z]/.test(w) && /\d/.test(w) && !/^\d[\d.,]*[A-Za-z]+$/.test(w));
+  return Array.from(new Set([t, ...codes])).slice(0, 3);
+}
+export const nextAiMatch = (lines) => (lines || []).findIndex((l) => !!l && l.ai && l.kind === 'ITEM' && !l.priceKey && !l.aiPl && String(l.description || '').trim().length >= 2);
+export function aiMatched(lines) {
+  let hit = 0; let miss = 0;
+  for (const l of lines || []) { if (!l || !l.ai || l.kind !== 'ITEM') continue; if (l.priceKey) hit++; else if (l.aiPl === 'miss') miss++; }
+  return { hit, miss };
+}
+// Dòng AI ở hàng i => model `item` của bảng giá (replaceTyped: kèm dòng cha, giữ SL). Dòng model và dòng cha MỚI thêm vẫn mang dấu AI
+// để "Hoàn tác" gỡ được. item rỗng, hoặc model đã có trong báo giá => giữ nguyên dòng, đánh dấu aiPl = 'miss' (không gộp, không mất SL).
+export function aiReplace(lines, i, item, cols, pos) {
+  const cur = lines || [];
+  const miss = () => ({ lines: cur.map((l, j) => (j === i ? { ...l, aiPl: 'miss' } : l)), index: i, added: false });
+  if (!item) return miss();
+  const r = replaceTyped(cur, i, item, cols, pos);
+  if (!r.added) return miss();
+  const had = new Set(cur.filter((l) => l.kind === 'SECTION' && l.priceKey).map((l) => l.priceKey));
+  return { ...r, lines: r.lines.map((l, j) => (j === r.index ? { ...l, ai: true, aiPl: 'hit' } : l.kind === 'SECTION' && l.priceKey && !had.has(l.priceKey) ? { ...l, ai: true } : l)) };
+}

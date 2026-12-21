@@ -130,8 +130,9 @@ function AiSection({ ctl, ui, readId, view, texts: serverTexts, context, templat
       setSt({ phase: 'idle', note: 'Loại báo giá đã đổi hoặc báo giá đang được lưu trong lúc AI đọc — chưa điền gì. Bấm "Gửi cho AI" lại nếu cần.' });
       return;
     }
-    setSt({ phase: 'done', data: r.data });
-    live.current.onSuggest(r.data);
+    const res = live.current.onSuggest(r.data);   // trang có thể tự chuyển Loại báo giá theo gợi ý của AI (Owner 21/12/2026)
+    if (res && res.switched) lastTpl.current = res.switched.id;
+    setSt({ phase: 'done', data: r.data, auto: res && res.switched ? res : null });
   };
   const p = pv.phase === 'done' ? pv.data : null;
   const s = st.phase === 'done' ? st.data : null;
@@ -186,6 +187,12 @@ function AiSection({ ctl, ui, readId, view, texts: serverTexts, context, templat
           {s.failedMessages ? <div style={{ ...caption, color: 'var(--warning-text, #b45309)' }}>{'Có ' + s.failedMessages + ' lượt hỏi AI không trả lời được — một số dòng có thể thiếu.'}</div> : null}
           {s.truncated ? <div style={caption}>Tệp dài: chỉ gửi phần đầu cho AI.</div> : null}
           {issues.length ? <ul style={{ margin: 0, paddingLeft: 18, ...caption }}>{issues.map((t) => <li key={t}>{t}</li>)}</ul> : null}
+          {st.auto ? (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', font: 'var(--type-sm)' }}>
+              <span>Đã tự chuyển Loại báo giá sang <b>{st.auto.switched.name}</b> theo nội dung tệp{st.auto.from ? ' (trước đó: ' + st.auto.from.name + ')' : ''}. Dòng nào có trong bảng giá của loại này sẽ được CRM tự điền model và đơn giá.</span>
+              {st.auto.from ? <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onTemplate(st.auto.from.id)}>Quay lại loại cũ</Button> : null}
+            </div>
+          ) : null}
           {suggested ? (
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', font: 'var(--type-sm)' }}>
               <span>AI gợi ý Loại báo giá: <b>{suggested.name}</b>.</span>

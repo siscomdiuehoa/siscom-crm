@@ -205,3 +205,19 @@ export function aiContext(templates, templateId, columns) {
     columns: (columns || []).map((c) => ({ key: c.key, label: c.label })),
   };
 }
+
+// Tự chuyển Loại báo giá theo gợi ý của AI (Owner 21/12/2026: tệp có cửa nhựa => báo giá Cửa gió nhựa, tệp có VRV => báo giá VRV).
+// Chỉ chuyển khi AI gợi ý một loại KHÁC đang có trong danh sách và bảng chưa có dòng người lập gõ tay (đổi loại dựng lại bảng dòng
+// hàng — không tự làm mất dòng gõ tay; khi đó vẫn còn nút "Đổi sang loại này"). Trả { id, name } hoặc null.
+export function autoTemplate(d, templateId, templates, lines) {
+  const id = d && typeof d.templateId === 'string' ? d.templateId : '';
+  if (!id || id === templateId) return null;
+  const t = (templates || []).find((x) => x && x.id === id);
+  if (!t) return null;
+  if ((lines || []).some((l) => l && !l.ai && !isBlankLine(l))) return null;
+  return { id, name: t.name };
+}
+// Phần điền mang sang loại mới: cột riêng (extra) thuộc loại cũ nên bỏ; bảng giá của loại mới điền lại khi khớp model.
+export function fillForTemplate(d) {
+  return { head: (d && d.head) || {}, lines: ((d && d.lines) || []).map((l) => ({ ...l, extra: {} })) };
+}

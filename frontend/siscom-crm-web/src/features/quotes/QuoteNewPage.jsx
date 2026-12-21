@@ -8,6 +8,7 @@ import { canCreate, todayVN, typeRequiresProject } from '../opportunities/opport
 import { scopeOfUi } from '../opportunities/OpportunityActions.jsx';
 import { QuoteEditor } from './QuoteEditor.jsx';
 import { QuoteAiFilePanel } from './QuoteAiFilePanel.jsx';
+import { autoTemplate, fillForTemplate } from './quoteAiFill.js';
 import { quoteCan } from './QuotesTab.jsx';
 import { SHEET_ROWS } from './quoteSheet.js';
 import { validateDraft } from './quotesModel.js';
@@ -49,6 +50,8 @@ export function QuoteNewPage({ ui }) {
   const [aiFill, setAiFill] = React.useState(null);
   const [aiUndo, setAiUndo] = React.useState(0);
   const [aiResult, setAiResult] = React.useState(null);
+  const [pendingFill, setPendingFill] = React.useState(null);
+  const linesRef = React.useRef([]);
   const [aiItem, setAiItem] = React.useState(null);        // Hạng mục AI vừa điền (để tô viền / Hoàn tác)
   const [aiNewCust, setAiNewCust] = React.useState(false); // chế độ khách mới do ô Công ty AI điền bật lên
 
@@ -250,14 +253,25 @@ export function QuoteNewPage({ ui }) {
   // Người dùng vẫn quay lại ô tìm được bằng nút "Chọn khách có sẵn".
   // AI đọc tệp (Owner chốt 10/12/2026): gợi ý của AI -> chỉ điền chỗ còn trống. Hạng mục là ô của trang; ô Công ty AI điền vào khi chưa
   // chọn khách thì coi như khách mới (giống gõ tay). Đổi loại báo giá luôn hỏi trước (dựng lại bảng dòng hàng). Không tự lưu.
+  // Tự chuyển Loại báo giá theo gợi ý của AI (Owner 21/12/2026). Đổi loại và đưa phần điền KHÔNG được trong cùng một lần vẽ (biểu mẫu
+  // dựng lại theo loại mới trước): phần điền chờ ở pendingFill, hiệu ứng bên dưới đưa vào khi loại mới đã thành loại đang chọn.
   const applySuggestion = (d) => {
-    setAiFill({ head: (d && d.head) || {}, lines: (d && d.lines) || [] });
+    const auto = autoTemplate(d, f.templateId, tpl.items, linesRef.current);
+    const from = auto && template ? { id: template.id, name: template.name } : null;
+    if (auto) {
+      setPendingFill({ id: auto.id, fill: fillForTemplate(d) });
+      setF((x) => ({ ...x, templateId: auto.id })); clear('templateId'); setAiResult((prev) => (prev ? { ...prev, lineCount: 0 } : prev));
+    } else setAiFill({ head: (d && d.head) || {}, lines: (d && d.lines) || [] });
     const item = d && typeof d.itemName === 'string' ? d.itemName.trim().slice(0, 120) : '';
     if (item && !String(f.itemName || '').trim()) {
       setF((x) => ({ ...x, itemName: item })); setAiItem(item); clear('itemName');
       setAiResult((prev) => ({ keys: [], lineCount: 0, ...(prev || {}), item: true }));   // khung báo "đã điền Hạng mục" và biết còn phần điền từ tệp
     }
+    return auto ? { switched: auto, from } : null;
   };
+  React.useEffect(() => {
+    if (pendingFill && template && template.id === pendingFill.id) { setAiFill(pendingFill.fill); setPendingFill(null); }
+  }, [pendingFill, template]);
   const onAiFilled = (r) => {
     setAiResult((prev) => ({ ...(prev || {}), keys: Array.from(new Set(((prev && prev.keys) || []).concat(r.keys))), lineCount: ((prev && prev.lineCount) || 0) + r.lineCount }));
     const co = aiFill && aiFill.head ? String(aiFill.head.clientCompany || '').trim() : '';
@@ -373,7 +387,7 @@ export function QuoteNewPage({ ui }) {
       {draft ? <QuoteAiFilePanel ui={ui} disabled={locked} result={aiResult} onFill={(fill) => setAiFill({ ...fill })} onUndo={undoAi}
         templates={tpl.items} templateId={f.templateId} columns={template ? template.columns : []} onSuggest={applySuggestion} onTemplate={switchTemplate} /> : null}
       {draft ? (
-        <QuoteEditor ui={ui} q={null} v={draft} priceTemplateId={f.templateId || null} submit={submit} busy={qs.phase === 'sending'} locked={locked} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} headFields={headFields}
+        <QuoteEditor ui={ui} q={null} v={draft} priceTemplateId={f.templateId || null} linesRef={linesRef} submit={submit} busy={qs.phase === 'sending'} locked={locked} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} headFields={headFields}
           minRows={ui.mobile ? 0 : SHEET_ROWS} onHead={onHead} aiFill={aiFill} aiUndo={aiUndo} onAiFilled={onAiFilled} onAiUndone={onAiUndone}
           notesNote="Bốn ô trên được ghi nhớ riêng cho loại báo giá đang chọn: bạn sửa rồi lưu báo giá thì lần sau lập báo giá cùng loại sẽ tự điền lại như vậy."
           quoterNote="Tự điền theo tài khoản đang đăng nhập, sửa được. Chức vụ, điện thoại, email bạn sửa ở đây sẽ được ghi nhớ làm mặc định cho các báo giá sau."

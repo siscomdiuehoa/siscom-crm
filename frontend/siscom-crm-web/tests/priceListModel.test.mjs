@@ -3,7 +3,7 @@
 // đánh số tờ in kiểu Excel ("-" / I. / 1 / model không số). Mọi số liệu là giả.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseProfitFactor, profitUnitPrice, applyProfitFactor, PROFIT_FACTOR_DEFAULT, insertModel, removeLineAt, plNumbers, roman, plExtra, needsPositions, pickTyped, replaceTyped, accDefaults, accChoose, syncAccessories, accFromLines, accChoices, accRuleText, outdoorSystems, pickVariant, variantCandidates, swapLine, lineModel, suggestKey, wantsSuggest } from '../src/features/quotes/priceListModel.js';
+import { parseProfitFactor, profitUnitPrice, applyProfitFactor, PROFIT_FACTOR_DEFAULT, insertModel, removeLineAt, plNumbers, roman, plExtra, needsPositions, pickTyped, replaceTyped, accDefaults, accChoose, syncAccessories, accFromLines, accChoices, accRuleText, outdoorSystems, pickVariant, variantCandidates, swapLine, lineModel, suggestKey, wantsSuggest, aiQueries, nextAiMatch, aiMatched, aiReplace } from '../src/features/quotes/priceListModel.js';
 import { toSaveBody, fromVersion, validateDraft } from '../src/features/quotes/quotesModel.js';
 
 const K = (c) => c.repeat(64);
@@ -394,3 +394,50 @@ describe('gợi ý trong ô Nội dung', () => {
   });
 });
 
+
+describe('AI đọc tệp — tự khớp dòng AI với bảng giá (Owner 21/12/2026)', () => {
+  it('aiQueries: cả câu trước, rồi các mã có chữ lẫn số từ 5 ký tự; tối đa 3 câu, không trùng', () => {
+    assert.deepEqual(aiQueries('Dàn lạnh âm trần nối ống gió FXSQ80PAVE9 28.000BTU'), ['Dàn lạnh âm trần nối ống gió FXSQ80PAVE9 28.000BTU', 'FXSQ80PAVE9']);
+    assert.deepEqual(aiQueries('RXMQ5AVE'), ['RXMQ5AVE']);
+    assert.deepEqual(aiQueries('Ống HDPE D75'), ['Ống HDPE D75']);
+    assert.deepEqual(aiQueries(' a '), []);
+    assert.equal(aiQueries('AB123 CD456 EF789 GH012 x').length, 3);
+  });
+  it('nextAiMatch: dòng AI chưa có model và chưa thử', () => {
+    const L = (o) => ({ kind: 'ITEM', description: 'Cửa gió', ...o });
+    assert.equal(nextAiMatch([L({}), L({ ai: true, priceKey: 'k' }), L({ ai: true, aiPl: 'miss' }), L({ ai: true })]), 3);
+    assert.equal(nextAiMatch([L({ ai: true, description: ' ' }), { kind: 'SECTION', ai: true, description: 'Nhóm' }]), -1);
+    assert.equal(nextAiMatch(null), -1);
+  });
+  it('aiMatched: đếm dòng AI đã khớp / chưa khớp bảng giá', () => {
+    assert.deepEqual(aiMatched([{ kind: 'ITEM', ai: true, priceKey: 'k' }, { kind: 'ITEM', ai: true, aiPl: 'miss' }, { kind: 'ITEM', ai: true, aiPl: 'miss' }, { kind: 'ITEM' }]), { hit: 1, miss: 2 });
+  });
+});
+
+describe('AI đọc tệp — thay dòng AI bằng model của bảng giá (Owner 21/12/2026)', () => {
+  const ai = (d, q) => ({ kind: 'ITEM', description: d, unit: '', quantity: q, unitPriceVnd: '', note: '', extra: {}, ai: true });
+  it('khớp: dòng thành model + dòng cha, giữ SL, vẫn mang dấu AI (Hoàn tác gỡ được cả dòng cha mới thêm)', () => {
+    const r = aiReplace([ai('Dàn nóng RX5', '3'), manual], 0, RX5, COLS, {});
+    assert.equal(r.added, true);
+    assert.deepEqual(shape(r.lines), ['S1:Hệ thống mini', 'S2:Dàn nóng, Model:', 'I:RX5', 'I:Vật tư phụ']);
+    const m = r.lines[2];
+    assert.equal(m.priceKey, RX5.key); assert.equal(m.quantity, '3'); assert.equal(m.ai, true); assert.equal(m.aiPl, 'hit');
+    assert.equal(r.lines[0].ai, true); assert.equal(r.lines[1].ai, true); assert.equal(r.lines[3].ai, undefined);
+  });
+  it('dòng cha đã có sẵn thì không bị gắn dấu AI', () => {
+    const base = insertModel([], RX4, COLS, {}).lines;
+    const r = aiReplace(base.concat([ai('RX5', '1')]), base.length, RX5, COLS, {});
+    assert.equal(r.lines.filter((l) => l.kind === 'SECTION').every((l) => !l.ai), true);
+  });
+  it('model đã có trong báo giá: giữ nguyên dòng AI, đánh dấu chưa khớp (không mất số lượng)', () => {
+    const base = insertModel([], RX5, COLS, {}).lines;
+    const lines = base.concat([ai('RX5 lần hai', '4')]);
+    const r = aiReplace(lines, base.length, RX5, COLS, {});
+    assert.equal(r.added, false); assert.equal(r.lines.length, lines.length);
+    assert.equal(r.lines[base.length].quantity, '4'); assert.equal(r.lines[base.length].aiPl, 'miss');
+  });
+  it('item rỗng: đánh dấu chưa khớp', () => {
+    const r = aiReplace([ai('Gì đó', '1')], 0, null, COLS, {});
+    assert.equal(r.lines[0].aiPl, 'miss'); assert.equal(r.added, false);
+  });
+});

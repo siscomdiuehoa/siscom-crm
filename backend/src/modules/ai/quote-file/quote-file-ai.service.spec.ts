@@ -51,7 +51,7 @@ describe('QuoteFileAiService', () => {
   });
 
   it('gửi AI: mỗi phần một cuộc trò chuyện mới của Agent bán hàng; trả gợi ý đã đối chiếu', async () => {
-    const { svc, chat, sent } = make(['{"congTy":"Công ty TNHH Mẫu","hangMuc":"Ống gió vải","loai":"tpl-a","dong":[{"nguon":2,"noiDung":"Ống gió vải D400","dvt":"m","sl":"120"}]}']);
+    const { svc, chat, sent } = make(['{"congTy":"Công ty TNHH Mẫu","hangMuc":"Ống gió vải","loai":"L1","dong":[{"nguon":2,"noiDung":"Ống gió vải D400","dvt":"m","sl":"120"}]}']);
     const r = await svc.suggest(ctx, body());
     expect(chat.createConversation).toHaveBeenCalledWith(ctx, 'sales');
     expect(sent).toHaveLength(1);

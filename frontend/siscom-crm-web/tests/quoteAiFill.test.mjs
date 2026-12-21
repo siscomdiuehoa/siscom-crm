@@ -3,7 +3,7 @@
 // trống, chèn dòng hàng lên trên khối hàng ghim, tóm tắt tệp đã đọc, kiểm tệp trước khi tải lên. Dữ liệu giả.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyAiFill, undoAiFill, headFromContacts, fileSummary, warningTexts, checkPickedFile, AI_HEAD_KEYS, textChoicesFromView, unknownColumnsFromView, issueTexts, aiContext } from '../src/features/quotes/quoteAiFill.js';
+import { applyAiFill, undoAiFill, headFromContacts, fileSummary, warningTexts, checkPickedFile, AI_HEAD_KEYS, textChoicesFromView, unknownColumnsFromView, issueTexts, aiContext , autoTemplate, fillForTemplate } from '../src/features/quotes/quoteAiFill.js';
 import { emptyLine } from '../src/features/quotes/quotesModel.js';
 
 const form = (over = {}) => ({ clientName: '', clientCompany: 'Công ty đã gõ', projectName: '', clientAddress: '', clientPhone: '', clientEmail: '', lines: [emptyLine(), emptyLine(), emptyLine()], ...over });
@@ -161,5 +161,29 @@ describe('undoAiFill', () => {
 describe('issueTexts — ô không có trong tệp', () => {
   it('báo ô AI thêm chữ không có trong tệp đã bị bỏ', () => {
     assert.deepEqual(issueTexts([{ source: 4, code: 'FIELD_NOT_IN_SOURCE' }]), ['Dòng nguồn [4]: AI thêm chữ không có trong tệp — đã bỏ phần đó.']);
+  });
+});
+
+describe('AI đọc tệp — tự chuyển Loại báo giá theo gợi ý của AI (Owner 21/12/2026)', () => {
+  const tpls = [{ id: 'chung', name: 'Báo giá chung' }, { id: 'cgn', name: 'Cửa gió nhựa' }];
+  const blank = { kind: 'ITEM', description: '', unit: '', note: '', quantity: '', unitPriceVnd: '' };
+  it('AI gợi ý loại khác và bảng chưa có dòng gõ tay => chuyển', () => {
+    assert.deepEqual(autoTemplate({ templateId: 'cgn' }, 'chung', tpls, [blank, blank]), { id: 'cgn', name: 'Cửa gió nhựa' });
+  });
+  it('dòng do AI điền lần trước không giữ chân: vẫn chuyển', () => {
+    assert.deepEqual(autoTemplate({ templateId: 'cgn' }, 'chung', tpls, [{ ...blank, description: 'Cửa gió', ai: true }]), { id: 'cgn', name: 'Cửa gió nhựa' });
+  });
+  it('đã có dòng người lập gõ tay => không tự chuyển (giữ nút đổi tay)', () => {
+    assert.equal(autoTemplate({ templateId: 'cgn' }, 'chung', tpls, [{ ...blank, description: 'Nhân công' }]), null);
+  });
+  it('cùng loại, không gợi ý, hoặc loại lạ => không chuyển', () => {
+    assert.equal(autoTemplate({ templateId: 'chung' }, 'chung', tpls, []), null);
+    assert.equal(autoTemplate({ templateId: null }, 'chung', tpls, []), null);
+    assert.equal(autoTemplate({ templateId: 'la' }, 'chung', tpls, []), null);
+    assert.equal(autoTemplate(null, 'chung', tpls, []), null);
+  });
+  it('dòng mang sang loại mới: bỏ cột riêng của loại cũ, giữ nội dung / ĐVT / SL', () => {
+    const f = fillForTemplate({ head: { projectName: 'A' }, lines: [{ kind: 'ITEM', description: 'Cửa gió', unit: 'cái', quantity: '2', extra: { kw: '5' } }] });
+    assert.deepEqual(f, { head: { projectName: 'A' }, lines: [{ kind: 'ITEM', description: 'Cửa gió', unit: 'cái', quantity: '2', extra: {} }] });
   });
 });
