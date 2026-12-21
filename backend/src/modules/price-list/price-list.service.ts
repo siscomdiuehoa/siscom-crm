@@ -12,6 +12,7 @@ import { parseSizedSheets } from './price-list.parse-sized';
 import { isTierKey, parseTieredSheet, readTierPrices, TIER_DEFAULT, tierLinePrice } from './price-list.parse-tiered';
 import { assignImages, readSheetImages, type SheetImage } from './price-list.images';
 import { resolveSized, searchSized, sizedLinePrice, type SizedItem } from './price-list.sized';
+import { findMatches, searchTokens } from './price-list.search';
 import { readStoredAccessories, storedAccessories } from './price-list.accessory';
 import { FACTOR_ALL, factorKeyOfItem, factorKeyOfNode, isFactorTarget, parseFactor, parseProfitFactor, PROFIT_FACTOR_DEFAULT, profitPrice, resolveFactor, sellPrice } from './price-list.price';
 
@@ -298,20 +299,18 @@ export class PriceListService implements OnModuleInit {
       const labels = new Map([...paths].map(([id, p]) => [id, p.map((n) => n.label).join(' ')]));
       const factors = await factorMap(this.prisma, pl.id);
       const hits = searchSized(term, all.map((x) => ({ ...x, ...sizedOf(x) })), (id) => labels.get(id) ?? '', SEARCH_LIMIT);
-      return { priceList: { code: pl.code, name: pl.name }, items: hits.map((h) => userItem(h.item, paths, factors, h)) };
+      return { priceList: { code: pl.code, name: pl.name }, items: hits.map((h) => ({ ...userItem(h.item, paths, factors, h), ...(h.fuzzy ? { fuzzy: true } : {}) })) };
     }
-    const compact = term.replace(/\s+/g, '');
-    const items = await this.prisma.priceItem.findMany({
-      where: { versionId: active.id, OR: [{ model: { contains: compact, mode: 'insensitive' } }, { description: { contains: term, mode: 'insensitive' } }] },
-      select: ITEM_SELECT,
-      orderBy: { seq: 'asc' }, take: SEARCH_LIMIT,
-    });
+    // Owner 21/12/2026 "Làm cả 2 mức": tìm từng từ bỏ dấu trong mã + tên + dòng cha; không ra => gợi ý gần đúng (fuzzy). Tìm trong bộ nhớ (một bản vài trăm mã).
+    const all = await this.prisma.priceItem.findMany({ where: { versionId: active.id }, select: ITEM_SELECT, orderBy: { seq: 'asc' } });
     const nodes = await this.prisma.priceNode.findMany({ where: { versionId: active.id }, select: NODE_SELECT });
     const paths = pathsOf(nodes);
+    const labels = new Map([...paths].map(([id, p]) => [id, p.map((n) => n.label).join(' ')]));
+    const found = findMatches(searchTokens(term), all, (it) => it.model + ' ' + it.description + ' ' + (labels.get(it.nodeId) ?? ''), (it) => it.model, (it) => it.seq, SEARCH_LIMIT, (it) => it.model + ' ' + it.description);
     const factors = await factorMap(this.prisma, pl.id);
     return {
       priceList: { code: pl.code, name: pl.name },
-      items: items.map((it) => userItem(it, paths, factors)),
+      items: found.items.map((it) => ({ ...userItem(it, paths, factors), ...(found.fuzzy ? { fuzzy: true } : {}) })),
     };
   }
 

@@ -176,6 +176,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
         setTimeout(() => { const el = document.querySelector('input[data-r="' + r2.index + '"][data-k="extra.' + fk + '"]'); if (el) el.focus(); }, 0);
         return true;
       }
+      if (!it && items.length && items[0].fuzzy) { ui.toast({ tone: 'info', title: 'Không thấy đúng "' + text + '" — gần giống: ' + items.slice(0, 3).map((x) => x.model).join(', '), message: 'Gõ lại cho đúng hoặc chọn trong ô "Thêm model". Dòng giữ nguyên như đã gõ.' }); return true; }
       if (!it) { ui.toast({ tone: 'info', title: items.length ? 'Có ' + items.length + ' model khớp "' + text + '"' : 'Không thấy model "' + text + '" trong bảng giá', message: items.length ? 'Gõ đủ mã model hoặc chọn trong ô "Thêm model".' : 'Dòng giữ nguyên như đã gõ (dòng gõ tay).' }); return true; }
       const cur = fRef.current.lines[i];
       if (!cur || String(cur.description || '').trim() !== text) return true;   // người lập đã sửa hàng trong lúc chờ

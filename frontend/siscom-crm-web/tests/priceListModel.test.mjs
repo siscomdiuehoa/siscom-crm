@@ -71,6 +71,7 @@ describe('Bảng giá — gõ mã model trong ô Nội dung rồi Enter (Owner 1
     assert.equal(pickTyped([B], 'rx5'), B);
     assert.equal(pickTyped([A, B], 'RX'), null);
     assert.equal(pickTyped([], 'RX5'), null);
+    assert.equal(pickTyped([{ ...B, fuzzy: true }], 'rx6'), null);   // gợi ý gần đúng (Owner 21/12/2026): không tự thay dòng gõ tay
     assert.equal(pickTyped([A], ''), null);
   });
   it('model chèn vào nhận mức VAT của bảng giá; model không có VAT => null', () => {

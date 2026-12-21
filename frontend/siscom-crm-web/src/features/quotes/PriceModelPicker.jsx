@@ -46,13 +46,13 @@ export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListNa
   return (
     <div style={box} aria-label="Thêm model từ bảng giá">
       <div style={{ maxWidth: 420 }} onKeyDown={onKey}>
-        <Input label={'Thêm model' + (priceListName ? ' — ' + priceListName : '')} size="sm" autoComplete="off" maxLength={100} placeholder={sized ? 'Gõ mã hoặc tên + KT mặt, ví dụ khung viền 15mm 5600x150' : 'Gõ mã model, ví dụ RXMQ5'} value={q} onChange={(e) => setQ(e.target.value)} disabled={disabled} />
+        <Input label={'Thêm model' + (priceListName ? ' — ' + priceListName : '')} size="sm" autoComplete="off" maxLength={100} placeholder={sized ? 'Gõ mã hoặc tên + KT mặt, ví dụ khung viền 15mm 5600x150' : 'Gõ mã hoặc tên gần đúng, ví dụ RXMQ5, ong d75'} value={q} onChange={(e) => setQ(e.target.value)} disabled={disabled} />
       </div>
       {term.length >= MIN ? (
         st.error ? <div role="alert" style={{ font: 'var(--type-caption)', color: 'var(--error-text)' }}>{st.error.title + (st.error.message ? ' — ' + st.error.message : '')}</div>
           : st.loading && !st.items.length ? <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Đang tìm…</div>
           : !st.items.length ? <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Không thấy model nào khớp.</div>
-          : <ul role="listbox" aria-label="Gợi ý model" style={list}>
+          : <>{st.items[0].fuzzy ? <div style={{ font: 'var(--type-caption)', color: 'var(--warning-text, var(--text-2))' }}>Không thấy đúng "{st.term}" — gợi ý gần đúng, kiểm lại trước khi chọn:</div> : null}<ul role="listbox" aria-label="Gợi ý model" style={list}>
             {st.items.map((it, i) => (
               <li key={it.key} role="option" aria-selected={i === active}>
                 <button type="button" style={opt(i === active)} onMouseEnter={() => setActive(i)} onClick={() => pick(it)} disabled={disabled}>
@@ -63,7 +63,7 @@ export function PriceModelPicker({ ui, templateId, disabled, onPick, priceListNa
                 </button>
               </li>
             ))}
-          </ul>
+          </ul></>
       ) : <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>{sized ? 'Gõ mã hoặc tên cửa kèm KT mặt (ví dụ 3000x150) rồi chọn: cửa dài ngoài bảng tính từ cửa dài 1000 cùng loại (từ 3800 mm nhân thêm hao hụt 1,07). Sửa KT mặt ngay trong bảng thì CRM tra lại giá; máy chủ tính lại khi lưu.' : 'Chọn model, hoặc gõ mã model ngay trong ô Nội dung của bảng rồi bấm Enter => CRM tự thêm dòng cha, kW, xuất xứ, đơn giá, VAT và đưa con trỏ vào ô số lượng. Đơn giá và VAT theo bảng giá, máy chủ tính lại khi lưu.'}</div>}
     </div>
   );

@@ -176,7 +176,7 @@ export function pickTyped(items, text, lines = []) {
   if (!t) return null;
   const same = list.filter((it) => codeOf(shownModel(it)) === t);
   if (same.length > 1) return pickVariant(same, lines);
-  return same[0] || (list.length === 1 ? list[0] : null);
+  return same[0] || (list.length === 1 && !list[0].fuzzy ? list[0] : null);   // gợi ý gần đúng (fuzzy) không tự chọn
 }
 export const sameCode = (a, b) => !!codeOf(a) && codeOf(a) === codeOf(b);
 
