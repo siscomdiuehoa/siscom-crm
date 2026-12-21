@@ -7,10 +7,10 @@ import { applyAiFill, undoAiFill } from './quoteAiFill.js';
 import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liveRate, vnDec, editQty } from './quotePricing.js';
 import { colMinCh, sideStep, insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, headerLabels, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
-import { applyProfitFactor, accChoices, accChoose, accFromLines, insertModel, isOutdoorItem, lineModel, needsPositions, outdoorSystems, pickTyped, pickVariant, plNumbers, removeLineAt, replaceTyped, sameCode, swapLine, syncAccessories, variantCandidates } from './priceListModel.js';
+import { applyProfitFactor, accChoices, accChoose, accFromLines, insertModel, isOutdoorItem, lineModel, needsPositions, outdoorSystems, pickTyped, pickVariant, plNumbers, removeLineAt, replaceTyped, sameCode, suggestKey, swapLine, syncAccessories, variantCandidates, wantsSuggest } from './priceListModel.js';
 import { addFilterAfter, belowMin, faceOfExtra, familyOf, filterQuery, FILTER_FACTOR_DEFAULT, insertFamily, isSized, pendingResize, pickFamily, pickFilter, PROFIT_FACTOR_DEFAULT, resizeAt, sizeCols, syncFilters } from './priceListModel.js';
 import { applyTier, TIER_DEFAULT, TIER_OPTIONS } from './priceListModel.js';
-import { PriceModelPicker } from './PriceModelPicker.jsx';
+import { ModelSuggestList, PriceModelPicker, suggestPrice } from './PriceModelPicker.jsx';
 
 // Báo giá Q7: màn hình SOẠN bản nháp (docs/QUOTES_DESIGN.md mục 8 điểm 2, mục 10). Hai khối đầu trang; bảng dòng hàng nhập trực tiếp với các cột
 // riêng của loại (dòng hàng / dòng tiêu đề nhóm, đổi thứ tự, xoá; VAT chung hoặc theo từng dòng); các dòng tổng TẠM TÍNH bằng BigInt (số chính thức
@@ -183,6 +183,45 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
       await addModel(it, i);
       return true;
     } finally { typedBusy.current = false; }
+  };
+  // Gợi ý ngay dưới ô Nội dung của bảng (Owner 21/12/2026): dòng gõ tay, gõ từ 2 ký tự => danh sách model như ô "Thêm model";
+  // mũi tên chọn, Enter / bấm chuột lấy (thay dòng đó bằng model + dòng cha), Esc đóng. Gợi ý gần đúng: chưa chọn sẵn hàng nào.
+  const [sugRow, setSugRow] = React.useState(null);
+  const [sug, setSug] = React.useState(null);
+  const sugSeq = React.useRef(0);
+  const sugText = sugRow !== null && f.lines[sugRow] ? String(f.lines[sugRow].description || '').trim() : '';
+  const sugOn = !!plInfo && sugRow !== null && wantsSuggest(f.lines[sugRow]);
+  React.useEffect(() => {
+    const my = ++sugSeq.current;
+    if (!sugOn) { setSug(null); return undefined; }
+    const t = setTimeout(async () => {
+      const r = await ctl.priceSearch(priceTemplateId, sugText);
+      if (my !== sugSeq.current) return;
+      const items = r.ok ? (r.data && r.data.items) || [] : [];
+      const el = document.querySelector('input[data-r="' + sugRow + '"][data-k="description"]');
+      if (!items.length || !el || document.activeElement !== el) { setSug(null); return; }
+      const b = el.getBoundingClientRect();
+      setSug({ row: sugRow, term: sugText, items, active: items[0].fuzzy ? -1 : 0, rect: { left: b.left, top: b.bottom + 2, width: Math.max(b.width, 560) } });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [sugOn, sugText, sugRow, priceTemplateId]);
+  React.useEffect(() => {   // cuộn trang => vị trí danh sách lệch: đóng
+    if (!sug) return undefined;
+    const close = () => { setSug(null); setSugRow(null); };
+    window.addEventListener('scroll', close, true);
+    return () => window.removeEventListener('scroll', close, true);
+  }, [sug]);
+  const pickInline = async (item) => {
+    const row = sug ? sug.row : null;
+    setSug(null); setSugRow(null);
+    if (row === null || busy || !item) return;
+    let it = item;
+    if (!isOutdoorItem(item) && !isSized(item)) {   // dàn lạnh trùng mã ở hai hệ => luôn bản hệ VRV (như ô "Thêm model")
+      const vs = await variantsOf(item.model);
+      const p = vs && vs.length > 1 ? pickVariant(vs, fRef.current.lines) : null;
+      if (p) it = p;
+    }
+    await addModel(it, row);
   };
   React.useEffect(() => {
     if (!acc || busy) return;
@@ -398,6 +437,16 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   const cellOf = (e) => { const el = e.target; return el && el.tagName === 'INPUT' && el.dataset && el.dataset.r != null ? el : null; };
   const onSheetKey = (e) => {
     const el = cellOf(e); if (!el) return;
+    if (sug && el.dataset.k === 'description' && rowIndex(el.dataset.r) === sug.row) {
+      const a = suggestKey(e.key, sug.items.length, sug.active);
+      if (a) {
+        e.preventDefault();
+        if (a.act === 'move') setSug((x) => (x ? { ...x, active: a.active } : x));
+        else if (a.act === 'close') { setSug(null); setSugRow(null); }
+        else pickInline(sug.items[a.index]);
+        return;
+      }
+    }
     if (e.key === 'Enter' && plInfo && el.dataset.k === 'description' && !busy) {
       const ln = f.lines[rowIndex(el.dataset.r)];
       if (ln && ln.kind === 'ITEM' && !ln.priceKey && String(ln.description || '').trim().length >= 2) { e.preventDefault(); typedModel(rowIndex(el.dataset.r)); return; }
@@ -438,7 +487,9 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     );
   };
   const table = (
-    <div style={{ overflowX: 'auto' }} onKeyDown={onSheetKey} onPaste={onSheetPaste}>
+    <div style={{ overflowX: 'auto' }} onKeyDown={onSheetKey} onPaste={onSheetPaste}
+      onInput={(e) => { const el = cellOf(e); if (el && el.dataset.k === 'description' && plInfo) setSugRow(rowIndex(el.dataset.r)); }}
+      onBlur={(e) => { const el = cellOf(e); if (el && el.dataset.k === 'description') setSugRow(null); }}>
       <table className="sg-sheet" style={{ width: '100%', borderCollapse: 'collapse', minWidth: 760 + cols.length * 110 }}>
         <thead><tr style={{ borderBottom: '1px solid var(--border-subtle)' }}>
           <th style={thStyle}>{H.tt}</th><th style={{ ...thStyle, minWidth: 220 }}>{H.description}</th>
@@ -470,6 +521,9 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
           )))}
         </tbody>
       </table>
+      {sug ? <ModelSuggestList items={sug.items} active={sug.active} term={sug.term} disabled={busy} priceOf={(it) => suggestPrice(it, f.profitFactor, f.filterFactor, tiered ? f.priceTier || TIER_DEFAULT : undefined)}
+        onHover={(i) => setSug((x) => (x ? { ...x, active: i } : x))} onPick={pickInline}
+        style={{ position: 'fixed', left: sug.rect.left, top: sug.rect.top, width: sug.rect.width, zIndex: 50, background: 'var(--surface-1, var(--surface))', borderRadius: 8, boxShadow: '0 8px 24px rgba(0,0,0,.18)' }} /> : null}
     </div>
   );
   const cards = (

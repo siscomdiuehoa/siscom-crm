@@ -568,3 +568,17 @@ export function insertFamily(lines, i, item, family, cols, pos) {
   const pending = { ...base, priceKey: null, plFace: '', model: family, plFamily: family, unitPriceVnd: '', costPriceVnd: '', minSellVnd: '', extra: blank, quantity: qty };
   return insertFlat((lines || []).filter((_, j) => j !== i), item, cols, pos, pending);
 }
+
+// ───── Gợi ý ngay dưới ô Nội dung của bảng (Owner 21/12/2026) ─────
+// Chỉ dòng hàng gõ tay (chưa lấy từ bảng giá), gõ từ 2 ký tự.
+export const wantsSuggest = (line) => !!line && line.kind === 'ITEM' && !line.priceKey && String(line.description || '').trim().length >= 2;
+// Phím khi danh sách gợi ý đang mở: mũi tên lên / xuống chọn hàng, Enter lấy hàng đang chọn, Esc đóng; null => để bảng xử lý như thường.
+// active = -1 (gợi ý gần đúng chưa chọn hàng nào) => Enter không tự lấy.
+export function suggestKey(key, count, active) {
+  if (!count) return null;
+  if (key === 'ArrowDown') return { act: 'move', active: Math.min(active + 1, count - 1) };
+  if (key === 'ArrowUp') return { act: 'move', active: Math.max(active - 1, 0) };
+  if (key === 'Enter') return active >= 0 && active < count ? { act: 'pick', index: active } : null;
+  if (key === 'Escape') return { act: 'close' };
+  return null;
+}
