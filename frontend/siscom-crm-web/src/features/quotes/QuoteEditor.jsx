@@ -9,7 +9,7 @@ import { colMinCh, sideStep, insertAbovePinned, isBlankLine, padLines, rowIndex,
 import { emptyLine, fmtVnd, fromVersion, headerLabels, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
 import { applyProfitFactor, accChoices, accChoose, accFromLines, insertModel, isOutdoorItem, lineModel, needsPositions, outdoorSystems, pickTyped, pickVariant, plNumbers, removeLineAt, replaceTyped, sameCode, suggestKey, swapLine, syncAccessories, variantCandidates, wantsSuggest } from './priceListModel.js';
 import { addFilterAfter, belowMin, faceOfExtra, familyOf, filterQuery, FILTER_FACTOR_DEFAULT, insertFamily, isSized, pendingResize, pickFamily, pickFilter, PROFIT_FACTOR_DEFAULT, resizeAt, sizeCols, syncFilters } from './priceListModel.js';
-import { applyTier, TIER_DEFAULT, TIER_OPTIONS } from './priceListModel.js';
+import { applyTier, TIER_DEFAULT, TIER_OPTIONS, aiMatched, aiQueries, aiReplace, nextAiMatch } from './priceListModel.js';
 import { ModelSuggestList, PriceModelPicker, suggestPrice } from './PriceModelPicker.jsx';
 
 // Báo giá Q7: màn hình SOẠN bản nháp (docs/QUOTES_DESIGN.md mục 8 điểm 2, mục 10). Hai khối đầu trang; bảng dòng hàng nhập trực tiếp với các cột
@@ -29,7 +29,7 @@ const HEAD_KEYS = ['clientName', 'clientContact', 'clientCompany', 'clientPhone'
 // headFields (tuỳ chọn): các ô của trang chèn vào lưới khối Khách hàng, sau Địa chỉ, trước Điện thoại / Email (Owner 17/12/2026: Loại báo giá, Hạng mục).
 // submit (tuỳ chọn): trang "Tạo báo giá" (mục 27) tự lo việc lưu — biểu mẫu chưa gắn với báo giá nào trên máy chủ (q = null).
 // aiFill / aiUndo / onAiFilled (tuỳ chọn, trang "Tạo báo giá" — AI đọc tệp, Owner chốt 10/12/2026): xem hiệu ứng ngay dưới `prefill`.
-export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = false, saveDisabled = false, saveLabel = 'Lưu nháp', autoFillNote = null, prefill = null, clientTop = null, headFields = null, linesTop = null, quoterNote = null, notesNote = null, minRows = 0, onHead = null, locked = false, aiFill = null, aiUndo = 0, onAiFilled = null, onAiUndone = null, priceTemplateId = null }) {
+export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = false, saveDisabled = false, saveLabel = 'Lưu nháp', autoFillNote = null, prefill = null, clientTop = null, headFields = null, linesTop = null, quoterNote = null, notesNote = null, minRows = 0, onHead = null, locked = false, aiFill = null, aiUndo = 0, onAiFilled = null, onAiUndone = null, priceTemplateId = null, linesRef = null }) {
   const ctl = ui.customerApi.quotes;
   const s = useCustomerApiState(ctl);
   // locked (BIZ-02 PR B, trang "Tạo báo giá"): lần lưu đang gửi / chưa rõ / chưa xác minh => khoá MỌI ô và nút lưu (B2), nhưng nút lưu không quay "đang lưu".
@@ -64,6 +64,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
   // các hàng trống (applyAiFill); ô / dòng được điền có viền màu riêng. Giữ biểu mẫu ngay trước lần điền để "Hoàn tác" (aiUndo tăng) trả lại.
   // Trang không được đổi loại báo giá và đưa aiFill trong CÙNG một lần vẽ (hiệu ứng `v` ở trên dựng lại biểu mẫu).
   const fRef = React.useRef(f); fRef.current = f;
+  if (linesRef) linesRef.current = f.lines;   // trang đọc dòng hiện có để quyết định tự chuyển Loại báo giá theo gợi ý AI
   const aiBefore = React.useRef(null);
   const [aiKeys, setAiKeys] = React.useState([]);
   // Nhiều lần điền liên tiếp (điện thoại / email rồi AI) dùng chung MỘT bản chụp: Hoàn tác trả về như trước lần điền đầu tiên.
@@ -327,6 +328,43 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     }, 500);
     return () => clearTimeout(t);
   }, [plInfo, f.lines, busy]);
+  // AI đọc tệp (Owner 21/12/2026): mỗi dòng AI điền được dò trong bảng giá của loại báo giá — khớp chắc chắn (pickTyped) thì thành dòng
+  // model, CRM tự lấy đơn giá (giá không đi qua AI); không chắc thì giữ nguyên dòng và đánh dấu để người lập chọn. Chạy lần lượt từng dòng.
+  const aiPlBusy = React.useRef(false);
+  const ptRef = React.useRef(priceTemplateId); ptRef.current = priceTemplateId;
+  const [aiPlRun, setAiPlRun] = React.useState(false);
+  React.useEffect(() => {
+    if (!plInfo || busy || aiPlBusy.current || nextAiMatch(f.lines) < 0) return;
+    const tplAt = priceTemplateId;
+    aiPlBusy.current = true; setAiPlRun(true);
+    (async () => {
+      try {
+        for (let n = 0; n < MAX_LINES * 2; n++) {
+          if (ptRef.current !== tplAt) break;   // đã đổi loại báo giá: bảng dòng hàng và bảng giá đã khác
+          const i = nextAiMatch(fRef.current.lines); if (i < 0) break;
+          const text = String(fRef.current.lines[i].description || '').trim();
+          let it = null;
+          for (const q of aiQueries(text)) {
+            const r = await ctl.priceSearch(tplAt, q);
+            if (!r.ok) break;
+            it = pickTyped((r.data && r.data.items) || [], q, fRef.current.lines);
+            if (it) break;
+          }
+          if (it) { const miss = needsPositions(fRef.current.lines, posRef.current); if (miss.length) { const rp = await ctl.pricePositions(tplAt, miss.slice(0, 500)); if (rp.ok) posRef.current = { ...posRef.current, ...rp.data }; } }
+          if (ptRef.current !== tplAt) break;
+          const now = fRef.current.lines; const l = now[i];
+          if (!l || !l.ai || l.priceKey || String(l.description || '').trim() !== text) continue;   // người lập đã sửa dòng trong lúc chờ
+          let r0 = aiReplace(now, i, it, cols, posRef.current);
+          if (r0.added && r0.lines.length > MAX_LINES) r0 = aiReplace(now, i, null, cols, posRef.current);
+          const out = sheet ? padLines(r0.lines, now.length) : r0.lines;
+          if (r0.added) { for (const p of it.path || []) posRef.current[p.key] = p.seq; posRef.current[it.key] = it.seq; if (accKeys.has(it.key)) pickAcc([it.key], true); }
+          fRef.current = { ...fRef.current, lines: out };
+          setF((x) => (x.lines === now ? { ...x, lines: out } : x)); setSavedAt(null);
+        }
+      } finally { aiPlBusy.current = false; setAiPlRun(false); }
+    })();
+  }, [plInfo, f.lines, busy, aiPlRun]);
+  const aiPl = aiMatched(f.lines);
   // Bảng giá nhiều mức (ống gió nhựa HDPE, Owner 19/12/2026 Q1=A): báo giá chọn một mức, mặc định bán lẻ; đổi mức => dòng model nhận giá mức mới.
   const tiered = !!(plInfo && plInfo.tiers);
   React.useEffect(() => {
@@ -588,6 +626,8 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
           <span style={{ font: 'var(--type-caption)', color: 'var(--text-3)', paddingBottom: 6 }}>{tiered ? 'Đơn giá = giá của mức đã chọn × hệ số (mặc định 1 = đúng giá của mức; khác 1 thì làm tròn lên nghìn). Mức chưa có giá cho model: ô đơn giá để trống — gõ tay.' : sizedList ? 'Đơn giá cửa = giá tối thiểu bán cho khách trực tiếp × hệ số, làm tròn lên nghìn (mặc định 1 = đúng giá tối thiểu). Lưới = giá mua × hệ số lưới (mặc định 1,2), không nhân hệ số lợi nhuận.' : 'Đơn giá = giá nhập × hệ số, làm tròn lên nghìn. Mặc định 1,02; nhập 1 để xem tổng giá mua vào.'}</span>
         </div> : null}
         {plInfo ? <PriceModelPicker ui={ui} templateId={priceTemplateId} priceListName={plInfo.name} profitFactor={f.profitFactor} filterFactor={f.filterFactor} tier={tiered ? f.priceTier || TIER_DEFAULT : undefined} disabled={busy || f.lines.length >= MAX_LINES} onPick={addModel} sized={sizedList} /> : null}
+        {plInfo && (aiPlRun || aiPl.hit || aiPl.miss) ? <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-2)' }}>{aiPlRun ? 'Đang dò các dòng từ tệp trong bảng giá "' + plInfo.name + '"…'
+          : 'Dòng từ tệp: ' + aiPl.hit + ' dòng đã khớp bảng giá (model và đơn giá do CRM điền)' + (aiPl.miss ? '; ' + aiPl.miss + ' dòng chưa khớp — gõ vào ô Nội dung của dòng đó để chọn model, hoặc nhập giá tay.' : '.')}</div> : null}
         {plInfo && (plInfo.images || tiered) ? <Checkbox label="Kèm hình ảnh minh hoạ (bản PDF / Excel có thêm cột Hình ảnh: hình nhóm ở dòng tiêu đề nhóm, hình riêng ở dòng model)" checked={!!f.showImages} disabled={busy} onChange={setShowImages} /> : null}
         {plInfo && sizedList ? <label style={{ display: 'flex', gap: 8, alignItems: 'center', font: 'var(--type-sm)' }}><input type="checkbox" checked={withFilter} onChange={(e) => setWithFilter(e.target.checked)} disabled={busy} />Kèm lưới lọc bụi khi thêm cửa (lưới cùng KT; SL = nửa SL cửa, lẻ thì giảm 1, sửa tay được; giá lưới = giá mua × hệ số lưới)</label> : null}
         {accBar()}

@@ -130,8 +130,9 @@ function AiSection({ ctl, ui, readId, view, texts: serverTexts, context, templat
       setSt({ phase: 'idle', note: 'Loại báo giá đã đổi hoặc báo giá đang được lưu trong lúc AI đọc — chưa điền gì. Bấm "Gửi cho AI" lại nếu cần.' });
       return;
     }
-    setSt({ phase: 'done', data: r.data });
-    live.current.onSuggest(r.data);
+    const res = live.current.onSuggest(r.data);   // trang có thể tự chuyển Loại báo giá theo gợi ý của AI (Owner 21/12/2026)
+    if (res && res.switched) lastTpl.current = res.switched.id;
+    setSt({ phase: 'done', data: r.data, auto: res && res.switched ? res : null });
   };
   const p = pv.phase === 'done' ? pv.data : null;
   const s = st.phase === 'done' ? st.data : null;
@@ -186,6 +187,12 @@ function AiSection({ ctl, ui, readId, view, texts: serverTexts, context, templat
           {s.failedMessages ? <div style={{ ...caption, color: 'var(--warning-text, #b45309)' }}>{'Có ' + s.failedMessages + ' lượt hỏi AI không trả lời được — một số dòng có thể thiếu.'}</div> : null}
           {s.truncated ? <div style={caption}>Tệp dài: chỉ gửi phần đầu cho AI.</div> : null}
           {issues.length ? <ul style={{ margin: 0, paddingLeft: 18, ...caption }}>{issues.map((t) => <li key={t}>{t}</li>)}</ul> : null}
+          {st.auto ? (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', font: 'var(--type-sm)' }}>
+              <span>Đã tự chuyển Loại báo giá sang <b>{st.auto.switched.name}</b> theo nội dung tệp{st.auto.from ? ' (trước đó: ' + st.auto.from.name + ')' : ''}. Dòng nào có trong bảng giá của loại này sẽ được CRM tự điền model và đơn giá.</span>
+              {st.auto.from ? <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onTemplate(st.auto.from.id)}>Quay lại loại cũ</Button> : null}
+            </div>
+          ) : null}
           {suggested ? (
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', font: 'var(--type-sm)' }}>
               <span>AI gợi ý Loại báo giá: <b>{suggested.name}</b>.</span>
@@ -198,9 +205,10 @@ function AiSection({ ctl, ui, readId, view, texts: serverTexts, context, templat
   );
 }
 
-export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result = null, templates = [], templateId = '', columns = [], onSuggest, onTemplate }) {
+export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result = null, templates = [], templateId = '', columns = [], onSuggest, onAuto = null, onTemplate }) {
   const ctl = ui.customerApi.quotes;
   const [info, setInfo] = React.useState(null);
+  const [auto, setAuto] = React.useState(null);   // lượt tự điền không cần AI: { phase: 'run' } | { phase: 'done', hit, plain, switched, blocked }
   const [st, setSt] = React.useState({ phase: 'idle' });
   const [show, setShow] = React.useState(false);
   const alive = React.useRef(true);
@@ -216,13 +224,17 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
     if (!file || disabled || st.phase === 'reading') return;
     const bad = checkPickedFile(file);
     if (bad) { setSt({ phase: 'error', error: { title: 'Chưa đọc được tệp', message: bad } }); return; }
-    setShow(false);
+    setShow(false); setAuto(null);
     setSt({ phase: 'reading', name: file.name, size: file.size });
     const r = await ctl.fileRead(file);
     if (!alive.current) return;
     if (!r.ok) { setSt({ phase: 'error', error: r.error }); return; }
     setSt({ phase: 'done', name: file.name, size: file.size, data: r.data });
     onFill({ head: headFromContacts(r.data.contacts) });
+    if (!onAuto) return;
+    setAuto({ phase: 'run' });
+    const a = await onAuto(r.data.file);
+    if (alive.current) setAuto(a ? { phase: 'done', ...a } : null);
   };
 
   const d = st.phase === 'done' ? st.data : null;
@@ -233,7 +245,7 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
   // "Đọc tệp khác" (lỗi 4, Owner chốt 11/12/2026): còn phần điền từ tệp trước thì hỏi gỡ hay giữ — không gỡ thì tệp mới chỉ điền chỗ
   // còn trống và Hạng mục / ô / dòng hàng của tệp trước vẫn còn. Đóng hộp = giữ lại.
   const another = () => {
-    const reset = () => { setShow(false); setSt({ phase: 'idle' }); };
+    const reset = () => { setShow(false); setAuto(null); setSt({ phase: 'idle' }); };
     if (!anyFilled || !onUndo) { reset(); return; }
     ui.confirm({ title: 'Đọc tệp khác?', description: 'Gỡ phần đã điền từ tệp trước (viền xanh) để tệp mới điền vào? Ô bạn đã sửa tay được giữ; các dòng hàng điền từ tệp trước bị bỏ, kể cả khi bạn đã sửa trong dòng đó. Chọn "Giữ lại" nếu tệp mới chỉ bổ sung cho tệp trước — khi đó tệp mới chỉ điền vào chỗ còn trống.',
       icon: 'file-up', confirmLabel: 'Gỡ phần cũ', cancelLabel: 'Giữ lại', onConfirm: () => { onUndo(true); reset(); }, onCancel: reset });
@@ -268,6 +280,12 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
           <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-2)' }}>
             {anyFilled ? 'Đã điền từ tệp: ' + filled.concat(lineCount ? [lineCount + ' dòng hàng'] : []).join(', ') + ' vào chỗ còn trống (viền xanh) — kiểm lại trước khi lưu.' : 'Chưa có ô nào được điền: tệp không có số điện thoại / email, hoặc các ô đó đã có sẵn.'}
           </div>
+          {auto && auto.phase === 'run' ? <div role="status" style={{ display: 'flex', gap: 8, alignItems: 'center', font: 'var(--type-sm)' }}><Icon name="loader-circle" size={16} />Đang dò mã model của tệp trong các bảng giá (không dùng AI)…</div> : null}
+          {auto && auto.phase === 'done' && auto.hit ? <div role="status" style={{ font: 'var(--type-sm)', padding: '6px 10px', borderRadius: 8, background: 'var(--surface-sunken)' }}>
+            {'Đã tự điền KHÔNG cần AI: ' + auto.hit + ' dòng có mã model khớp bảng giá' + (auto.plain ? ', ' + auto.plain + ' dòng khác giữ nguyên chữ của tệp' : '') + '.' + (auto.switched ? ' Loại báo giá đã chuyển sang ' + auto.switched + '.' : '')
+              + (info.ai ? ' Chỉ cần "Gửi cho AI" khi còn thiếu dòng hoặc muốn AI điền Khách hàng, Dự án, Hạng mục — khi đó AI đọc lại cả tệp và thay các dòng này.' : '')}</div> : null}
+          {auto && auto.phase === 'done' && auto.blocked ? <div role="note" style={caption}>{'Tệp có mã model thuộc loại "' + auto.blocked + '" nhưng bảng đang có dòng gõ tay nên chưa tự điền. Đổi Loại báo giá sang loại đó rồi đọc lại tệp.'}</div> : null}
+          {auto && auto.phase === 'done' && !auto.hit && !auto.blocked && info.ai ? <div role="note" style={caption}>Không thấy mã model nào của tệp khớp bảng giá — dùng "Gửi cho AI" bên dưới.</div> : null}
           {more.length ? <div style={caption}>{more.join(' · ')}</div> : null}
           {warns.length ? <ul style={{ margin: 0, paddingLeft: 18, ...caption }}>{warns.map((w) => <li key={w}>{w}</li>)}</ul> : null}
           {!info.ai ? <div role="note" style={{ ...caption, padding: '6px 10px', borderRadius: 8, background: 'var(--surface-sunken)' }}>AI chưa bật trên máy chủ này: mới tự điền điện thoại và email.</div> : null}

@@ -27,7 +27,7 @@ describe('buildPrompts', () => {
       expect(classifyText(m.text)).toEqual([]);
     }
     expect(r.messages[0].text).toContain('[1] Công ty: Công ty TNHH Mẫu');
-    expect(r.messages[0].text).toContain('tpl-ogv: Ống gió vải');
+    expect(r.messages[0].text).toContain('L1: Ống gió vải');
     expect(r.messages[0].text).toContain('diameter: Đường kính');
     expect(r.messages[1].units[0].no).toBe(r.messages[0].units[r.messages[0].units.length - 1].no + 1);
     expect(r.truncated).toBe(false);
@@ -52,7 +52,7 @@ describe('parseReply', () => {
 describe('mergeReplies', () => {
   const units = [unit(1, 'Công ty: Công ty TNHH Mẫu. Người liên hệ: Anh Thử. Địa chỉ: KCN Thử', [], 'text'), unit(2, 'STT=1 | Tên hàng=Ống gió vải D400 | ĐVT=m | Số lượng=120', ['120']), unit(3, 'STT=2 | Tên hàng=Co 90 độ D400 | ĐVT=cái | Số lượng=1.200', ['1.200'])];
   it('ghép ô đầu trang, dòng hàng theo nguồn, loại báo giá phải nằm trong danh sách', () => {
-    const r = mergeReplies([{ units, reply: { khachHang: 'Anh Thử', congTy: 'Công ty TNHH Mẫu', duAn: '', diaChi: 'KCN Thử', hangMuc: 'Ống gió vải xưởng 2', loai: 'tpl-ogv', dong: [
+    const r = mergeReplies([{ units, reply: { khachHang: 'Anh Thử', congTy: 'Công ty TNHH Mẫu', duAn: '', diaChi: 'KCN Thử', hangMuc: 'Ống gió vải xưởng 2', loai: 'L1', dong: [
       { nguon: 2, noiDung: 'Ống gió vải D400', dvt: 'm', sl: '120', ghiChu: '', cot: { diameter: '400', hack: 'x' } },
       { nguon: 3, noiDung: 'Co 90 độ D400', dvt: 'cái', sl: '1200' },
     ] } }], ctx);
@@ -211,5 +211,25 @@ describe('bên báo giá và chính công ty không phải khách (Owner chốt 
     const t = buildPrompts(units, ctx).messages[0].text;
     expect(t).toContain('Người lập báo giá, bên bán');
     expect(classifyText(t)).toEqual([]);
+  });
+});
+
+// Lỗi thấy trên bản thử 21/12/2026: mã (UUID) của một loại báo giá có dãy số giống số điện thoại => bộ chặn đầu vào xếp cả tin là
+// dữ liệu khách và từ chối MỌI lượt gửi. Lời dẫn chỉ gửi mã ngắn L1, L2…; câu trả lời đổi mã ngắn về mã thật.
+describe('mã loại báo giá trong lời dẫn (mã ngắn, không gửi UUID)', () => {
+  const phoneLike: PromptContext = { templates: [{ id: 'e21eede5-173a-4507-ac9c-0c97dd6b265b', name: 'Báo giá chung' }, { id: '0bbc5795-61fd-4a7e-801c-d01649226786', name: 'Ống gió nhựa HDPE' }], templateId: null, columns: [] };
+  const units = [unit(1, 'STT=1 | Tên hàng=Ống HDPE D75 | ĐVT=m | Số lượng=10', ['10'])];
+  it('UUID giống số điện thoại không làm tin bị xếp là dữ liệu khách', () => {
+    const t = buildPrompts(units, phoneLike).messages[0].text;
+    expect(classifyText(t)).toEqual([]);
+    expect(t).toContain('L1: Báo giá chung; L2: Ống gió nhựa HDPE');
+    expect(t).not.toContain('d01649226786');
+  });
+  it('AI trả mã ngắn => đổi về mã thật; mã ngắn ngoài danh sách => bỏ', () => {
+    const reply = (loai: string) => mergeReplies([{ units, reply: { loai, dong: [] } }], phoneLike).templateId;
+    expect(reply('L2')).toBe('0bbc5795-61fd-4a7e-801c-d01649226786');
+    expect(reply('l1')).toBe('e21eede5-173a-4507-ac9c-0c97dd6b265b');
+    expect(reply('L3')).toBeNull();
+    expect(reply('L0')).toBeNull();
   });
 });

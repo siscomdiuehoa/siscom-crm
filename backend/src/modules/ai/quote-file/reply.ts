@@ -1,7 +1,7 @@
 import { hasRestrictedKeyword, isMoneyText, normalizeForMatch } from '../../file-reader';
 import { isOwnCompanyText } from '../../quote-file';
 import { isHeadingRow, priceLike, type SendUnit } from './gate';
-import type { PromptContext } from './prompt';
+import { templateFromCode, type PromptContext } from './prompt';
 
 // Đọc và đối chiếu câu trả lời của AI cho "AI đọc tệp trong trang Tạo báo giá" (Owner "Theo đề xuất" 10/12/2026).
 // Câu trả lời là GỢI Ý, không phải sự thật: mỗi dòng phải trỏ về một dòng nguồn đã gửi, tên hàng phần lớn phải có trong dòng nguồn,
@@ -107,7 +107,6 @@ function withHeadings(all: SendUnit[], idx: number): string {
 export function mergeReplies(parts: { units: SendUnit[]; reply: AiReply }[], ctx: PromptContext): Suggestion {
   const out: Suggestion = { head: {}, itemName: '', templateId: null, lines: [], issues: [] };
   const columns = new Set(ctx.columns.map((c) => c.key));
-  const templates = new Set(ctx.templates.map((t) => t.id));
   // Mọi đơn vị của mọi tin, theo số nguồn: dòng nhóm có thể nằm ở tin trước dòng hàng của nó.
   const all = [...new Map(parts.flatMap((p) => p.units).map((u) => [u.no, u])).values()].sort((a, b) => a.no - b.no);
   const at = new Map(all.map((u, i) => [u.no, i]));
@@ -121,7 +120,7 @@ export function mergeReplies(parts: { units: SendUnit[]; reply: AiReply }[], ctx
     const item = str(reply.hangMuc, 120);
     if (!out.itemName && usable(item)) out.itemName = item;
     const loai = str(reply.loai, 64);
-    if (!out.templateId && templates.has(loai)) out.templateId = loai;
+    if (!out.templateId) out.templateId = templateFromCode(ctx, loai);
 
     const byNo = new Map(units.map((u) => [u.no, u]));
     for (const raw of Array.isArray(reply.dong) ? reply.dong : []) {

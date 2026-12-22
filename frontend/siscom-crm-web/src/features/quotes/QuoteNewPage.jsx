@@ -8,6 +8,8 @@ import { canCreate, todayVN, typeRequiresProject } from '../opportunities/opport
 import { scopeOfUi } from '../opportunities/OpportunityActions.jsx';
 import { QuoteEditor } from './QuoteEditor.jsx';
 import { QuoteAiFilePanel } from './QuoteAiFilePanel.jsx';
+import { autoTemplate, fillForTemplate, fileRows, planAutoFill } from './quoteAiFill.js';
+import { codeTokens, pickTyped } from './priceListModel.js';
 import { quoteCan } from './QuotesTab.jsx';
 import { SHEET_ROWS } from './quoteSheet.js';
 import { validateDraft } from './quotesModel.js';
@@ -49,6 +51,10 @@ export function QuoteNewPage({ ui }) {
   const [aiFill, setAiFill] = React.useState(null);
   const [aiUndo, setAiUndo] = React.useState(0);
   const [aiResult, setAiResult] = React.useState(null);
+  const [pendingFill, setPendingFill] = React.useState(null);
+  const linesRef = React.useRef([]);
+  const tplRef = React.useRef('');
+  const autoDone = React.useRef(false);   // tệp đang đọc đã được tự điền dòng hàng không cần AI
   const [aiItem, setAiItem] = React.useState(null);        // Hạng mục AI vừa điền (để tô viền / Hoàn tác)
   const [aiNewCust, setAiNewCust] = React.useState(false); // chế độ khách mới do ô Công ty AI điền bật lên
 
@@ -139,6 +145,7 @@ export function QuoteNewPage({ ui }) {
   const targetOptions = targets.concat(mayNewOpp ? [{ value: NEW_OPPORTUNITY, label: 'Tạo cơ hội mới' }] : []);
   const blocked = (!!cust && mine.status === 'ready' && !mine.items.length && !mayNewOpp) || (!!newCust && !mayNewOpp);
   const template = tpl.items.find((x) => x.id === f.templateId) || null;
+  tplRef.current = f.templateId || '';
   // Bản nháp tại chỗ theo loại đang chọn (đổi loại => dựng lại vì cột riêng và cách tính VAT khác nhau).
   // Ngày báo giá mặc định = hôm nay (giờ Việt Nam), hiệu lực đến = hôm nay + số ngày hiệu lực của loại; cả hai sửa được.
   const today = React.useMemo(() => todayVN(), []);
@@ -250,14 +257,54 @@ export function QuoteNewPage({ ui }) {
   // Người dùng vẫn quay lại ô tìm được bằng nút "Chọn khách có sẵn".
   // AI đọc tệp (Owner chốt 10/12/2026): gợi ý của AI -> chỉ điền chỗ còn trống. Hạng mục là ô của trang; ô Công ty AI điền vào khi chưa
   // chọn khách thì coi như khách mới (giống gõ tay). Đổi loại báo giá luôn hỏi trước (dựng lại bảng dòng hàng). Không tự lưu.
+  // Tự chuyển Loại báo giá theo gợi ý của AI (Owner 21/12/2026). Đổi loại và đưa phần điền KHÔNG được trong cùng một lần vẽ (biểu mẫu
+  // dựng lại theo loại mới trước): phần điền chờ ở pendingFill, hiệu ứng bên dưới đưa vào khi loại mới đã thành loại đang chọn.
   const applySuggestion = (d) => {
-    setAiFill({ head: (d && d.head) || {}, lines: (d && d.lines) || [] });
+    const curT = tpl.items.find((x) => x.id === tplRef.current) || null;   // đọc qua ref: hàm này cũng được gọi sau khi chờ dò bảng giá
+    const auto = autoTemplate(d, tplRef.current, tpl.items, linesRef.current);
+    const from = auto && curT ? { id: curT.id, name: curT.name } : null;
+    const replaceAi = !!(d && d.replaceAi);
+    if (auto) {
+      setPendingFill({ id: auto.id, fill: fillForTemplate(d) });
+      setF((x) => ({ ...x, templateId: auto.id })); clear('templateId'); setAiResult((prev) => (prev ? { ...prev, lineCount: 0 } : prev));
+    } else setAiFill({ head: (d && d.head) || {}, lines: (d && d.lines) || [], replaceAi });
     const item = d && typeof d.itemName === 'string' ? d.itemName.trim().slice(0, 120) : '';
     if (item && !String(f.itemName || '').trim()) {
       setF((x) => ({ ...x, itemName: item })); setAiItem(item); clear('itemName');
       setAiResult((prev) => ({ keys: [], lineCount: 0, ...(prev || {}), item: true }));   // khung báo "đã điền Hạng mục" và biết còn phần điền từ tệp
     }
+    return auto ? { switched: auto, from } : null;
   };
+  // AI trả lời sau lượt tự điền không cần AI: AI đã đọc lại cả tệp => thay các dòng đã tự điền (không sinh dòng trùng).
+  const applyAiSuggestion = (d) => { const r = applySuggestion({ ...d, replaceAi: autoDone.current }); autoDone.current = false; return r; };
+  // Tự điền từ tệp KHÔNG cần AI (Owner 21/12/2026): dò các mã model của tệp trong mọi bảng giá đang dùng; loại khớp nhiều dòng nhất
+  // thành Loại báo giá, dòng khớp được điền (biểu mẫu tự lấy tên, đơn giá từ bảng giá). Không dòng nào khớp => không làm gì.
+  const autoFromFile = async (view) => {
+    autoDone.current = false;
+    const rows = fileRows(view);
+    if (!rows.length || typeof quotes.priceTemplates !== 'function') return null;
+    const pr = await quotes.priceTemplates();
+    const pls = pr.ok ? (pr.data || []).filter((x) => x.hasActive && tpl.items.some((t) => t.id === x.templateId)) : [];
+    if (!pls.length) return null;
+    const hits = {}; for (const p of pls) hits[p.templateId] = rows.map(() => null);
+    for (let i = 0; i < rows.length; i++) {
+      for (const code of codeTokens(rows[i].text).slice(0, 2)) {
+        const rs = await Promise.all(pls.map((p) => (hits[p.templateId][i] ? null : quotes.priceSearch(p.templateId, code))));
+        rs.forEach((r, k) => { if (r && r.ok && pickTyped((r.data && r.data.items) || [], code, [])) hits[pls[k].templateId][i] = code; });
+      }
+    }
+    const plan = planAutoFill(rows, hits);
+    if (!plan) return { hit: 0 };
+    const target = tpl.items.find((t) => t.id === plan.templateId);
+    const d = { templateId: plan.templateId, head: {}, lines: plan.lines };
+    if (plan.templateId !== tplRef.current && !autoTemplate(d, tplRef.current, tpl.items, linesRef.current)) return { hit: 0, blocked: target ? target.name : '' };
+    const res = applySuggestion(d);
+    autoDone.current = true;
+    return { hit: plan.hit, plain: plan.plain, switched: res && res.switched ? res.switched.name : '' };
+  };
+  React.useEffect(() => {
+    if (pendingFill && template && template.id === pendingFill.id) { setAiFill(pendingFill.fill); setPendingFill(null); }
+  }, [pendingFill, template]);
   const onAiFilled = (r) => {
     setAiResult((prev) => ({ ...(prev || {}), keys: Array.from(new Set(((prev && prev.keys) || []).concat(r.keys))), lineCount: ((prev && prev.lineCount) || 0) + r.lineCount }));
     const co = aiFill && aiFill.head ? String(aiFill.head.clientCompany || '').trim() : '';
@@ -371,9 +418,9 @@ export function QuoteNewPage({ ui }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {head}
       {draft ? <QuoteAiFilePanel ui={ui} disabled={locked} result={aiResult} onFill={(fill) => setAiFill({ ...fill })} onUndo={undoAi}
-        templates={tpl.items} templateId={f.templateId} columns={template ? template.columns : []} onSuggest={applySuggestion} onTemplate={switchTemplate} /> : null}
+        templates={tpl.items} templateId={f.templateId} columns={template ? template.columns : []} onSuggest={applyAiSuggestion} onAuto={autoFromFile} onTemplate={switchTemplate} /> : null}
       {draft ? (
-        <QuoteEditor ui={ui} q={null} v={draft} priceTemplateId={f.templateId || null} submit={submit} busy={qs.phase === 'sending'} locked={locked} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} headFields={headFields}
+        <QuoteEditor ui={ui} q={null} v={draft} priceTemplateId={f.templateId || null} linesRef={linesRef} submit={submit} busy={qs.phase === 'sending'} locked={locked} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} headFields={headFields}
           minRows={ui.mobile ? 0 : SHEET_ROWS} onHead={onHead} aiFill={aiFill} aiUndo={aiUndo} onAiFilled={onAiFilled} onAiUndone={onAiUndone}
           notesNote="Bốn ô trên được ghi nhớ riêng cho loại báo giá đang chọn: bạn sửa rồi lưu báo giá thì lần sau lập báo giá cùng loại sẽ tự điền lại như vậy."
           quoterNote="Tự điền theo tài khoản đang đăng nhập, sửa được. Chức vụ, điện thoại, email bạn sửa ở đây sẽ được ghi nhớ làm mặc định cho các báo giá sau."
