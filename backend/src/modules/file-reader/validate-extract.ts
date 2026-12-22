@@ -10,7 +10,7 @@ import type { CellFlag, ColumnClass, ColumnRole, Extract, FileKind, RawType, Sou
 
 const keysOf = <K extends string>(o: Record<K, true>): ReadonlySet<string> => new Set(Object.keys(o));
 
-const KINDS = keysOf({ xlsx: true, docx: true, pdf: true } satisfies Record<FileKind, true>);
+const KINDS = keysOf({ xlsx: true, xls: true, docx: true, pdf: true } satisfies Record<FileKind, true>);
 const WARNING_CODES = keysOf({
   HIDDEN_SHEET: true,
   VERY_HIDDEN_SHEET: true,

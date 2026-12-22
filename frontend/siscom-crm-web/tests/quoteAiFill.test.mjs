@@ -72,6 +72,7 @@ describe('fileSummary / warningTexts', () => {
   it('tóm tắt loại tệp và số khối', () => {
     const view = { kind: 'xlsx', sheetCount: 2, warnings: [], blocks: [{ type: 'table', rowCount: 12 }, { type: 'table', rowCount: 3, hidden: true }] };
     assert.equal(fileSummary(view), 'Excel · 2 trang tính · 15 dòng');
+    assert.equal(fileSummary({ ...view, kind: 'xls' }), 'Excel (.xls) · 2 trang tính · 15 dòng');
     assert.equal(fileSummary({ kind: 'docx', warnings: [], blocks: [{ type: 'paragraph' }, { type: 'table', rowCount: 4 }] }), 'Word · 1 đoạn văn · 1 bảng (4 dòng)');
     assert.equal(fileSummary({ kind: 'pdf', pageCount: 3, warnings: [], blocks: [] }), 'PDF · 3 trang');
   });
@@ -85,9 +86,11 @@ describe('checkPickedFile', () => {
   it('nhận .xlsx .docx .pdf đến 10 MB', () => {
     assert.equal(checkPickedFile({ name: 'Yeu cau.XLSX', size: 1000 }), null);
     assert.equal(checkPickedFile({ name: 'a.pdf', size: 10 * 1024 * 1024 }), null);
+    // Excel đời cũ (.xls): máy chủ đã có bộ đọc riêng.
+    assert.equal(checkPickedFile({ name: 'Yeu cau cu.xls', size: 1000 }), null);
   });
   it('từ chối loại khác, tệp cũ và tệp quá lớn', () => {
-    assert.match(checkPickedFile({ name: 'a.xls', size: 10 }), /\.xlsx/);
+    assert.match(checkPickedFile({ name: 'a.doc', size: 10 }), /\.docx/);
     assert.match(checkPickedFile({ name: 'anh.jpg', size: 10 }), /ảnh/);
     assert.match(checkPickedFile({ name: 'a.docx', size: 10 * 1024 * 1024 + 1 }), /10 MB/);
     assert.match(checkPickedFile({ name: 'a.docx', size: 0 }), /rỗng/);

@@ -263,7 +263,7 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
 
       {st.phase === 'idle' || st.phase === 'error' ? (
         <>
-          <FileUpload compact multiple={false} accept=".xlsx,.docx,.pdf" title="Kéo tệp của khách vào đây hoặc bấm để chọn" hint=".xlsx, .docx, .pdf có chữ · tối đa 10 MB · bản đầu chưa đọc ảnh chụp" onFiles={pick} />
+          <FileUpload compact multiple={false} accept=".xlsx,.xls,.docx,.pdf" title="Kéo tệp của khách vào đây hoặc bấm để chọn" hint=".xlsx, .xls, .docx, .pdf có chữ · tối đa 10 MB · bản đầu chưa đọc ảnh chụp" onFiles={pick} />
           {st.phase === 'error' ? <ApiErrorBox error={st.error} /> : null}
         </>
       ) : null}

@@ -25,7 +25,7 @@ export interface UploadedFileLike {
 const READ_MESSAGES: Record<ReadErrorCode, string> = {
   FILE_EMPTY: 'Tệp rỗng.',
   FILE_TOO_LARGE: 'Tệp lớn hơn 10 MB.',
-  UNSUPPORTED_TYPE: 'Chỉ đọc được tệp Excel (.xlsx), Word (.docx) hoặc PDF có chữ. Tệp .xls / .doc cũ hãy lưu lại thành .xlsx / .docx.',
+  UNSUPPORTED_TYPE: 'Chỉ đọc được tệp Excel (.xlsx, .xls), Word (.docx) hoặc PDF có chữ. Tệp Word .doc cũ hãy lưu lại thành .docx.',
   PASSWORD_PROTECTED: 'Tệp có mật khẩu. Hãy bỏ mật khẩu rồi chọn lại.',
   FILE_CORRUPT: 'Tệp bị hỏng, không đọc được.',
   ARCHIVE_TOO_LARGE: 'Tệp quá lớn hoặc có cấu trúc không an toàn, không đọc được.',

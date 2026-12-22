@@ -72,7 +72,7 @@ export function undoAiFill(form, before, keys) {
   return n;
 }
 
-const KIND = { xlsx: 'Excel', docx: 'Word', pdf: 'PDF' };
+const KIND = { xlsx: 'Excel', xls: 'Excel (.xls)', docx: 'Word', pdf: 'PDF' };
 const sum = (a) => a.reduce((s, x) => s + x, 0);
 export function fileSummary(view) {
   if (!view) return '';
@@ -81,7 +81,7 @@ export function fileSummary(view) {
   const rows = sum(tables.map((b) => b.rowCount || 0));
   const paras = blocks.filter((b) => b.type !== 'table').length;
   const parts = [KIND[view.kind] || 'Tệp'];
-  if (view.kind === 'xlsx') {
+  if (view.kind === 'xlsx' || view.kind === 'xls') {
     parts.push((view.sheetCount || tables.length) + ' trang tính', rows + ' dòng');
     return parts.join(' · ');
   }
@@ -129,9 +129,9 @@ const IMAGE = /\.(jpe?g|png|heic|heif|webp|gif|bmp|tiff?)$/i;
 export function checkPickedFile(file) {
   const name = String((file && file.name) || '');
   const size = Number(file && file.size);
-  if (/\.(xls|doc)$/i.test(name)) return 'Tệp .xls / .doc đời cũ: mở bằng Excel / Word, lưu thành .xlsx / .docx rồi chọn lại.';
+  if (/\.doc$/i.test(name)) return 'Tệp Word .doc đời cũ: mở bằng Word, lưu thành .docx rồi chọn lại.';
   if (IMAGE.test(name)) return 'Bản đầu chưa đọc ảnh chụp. Hãy gửi tệp Excel, Word hoặc PDF có chữ.';
-  if (!/\.(xlsx|docx|pdf)$/i.test(name)) return 'Chỉ đọc được tệp .xlsx, .docx hoặc .pdf.';
+  if (!/\.(xlsx|xls|docx|pdf)$/i.test(name)) return 'Chỉ đọc được tệp .xlsx, .xls, .docx hoặc .pdf.';
   if (!(size > 0)) return 'Tệp rỗng.';
   if (size > MAX_FILE_BYTES) return 'Tệp lớn hơn 10 MB.';
   return null;
