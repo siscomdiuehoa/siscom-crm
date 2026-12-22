@@ -1,5 +1,5 @@
 import { join, resolve } from 'node:path';
-import { ASSET_DIR, COMPANY, dmy, ExportImages, ExportVersion, exportLayout, extraOf, fmtQty, fmtVnd, placeImages, pngSize } from './quote-export.layout';
+import { ASSET_DIR, COMPANY, dmy, ExportImages, ExportVersion, exportLayout, extraOf, fmtQty, fmtVnd, placeImages, pngSize, termLines } from './quote-export.layout';
 
 // Q9 — Tải PDF (docs/QUOTES_DESIGN.md mục 35). Dựng trên MÁY CHỦ bằng pdfmake@0.3.16 (Owner duyệt 08/12/2026, ghim cứng) + phông Arimo (OFL-1.1, nhúng vào tệp),
 // theo bố cục in siscom-v1 / siscom-pl1 (Owner chốt mẫu 08/12/2026). Không đọc URL nào (setUrlAccessPolicy chặn hết): ảnh logo / con dấu là data URL.
@@ -89,7 +89,11 @@ export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Bu
     const s = pngSize(Buffer.from(seal.slice(seal.indexOf(',') + 1), 'base64')); const h = mm(60);
     sealNode = { image: seal, width: (h * s.w) / s.h, height: h, relativePosition: { x: 0, y: -mm(11) - FS * 1.2 }, alignment: 'center' };
   }
-  const terms = String(v.terms ?? '').split('\n').map((line) => ({ text: line, margin: [px(28), 0, 0, 0], leadingIndent: -px(14) }));
+  // Ghi chú (Owner 22/12/2026): mọi dòng lùi vào cùng một lề và cách đều nhau; dòng thường xuống hàng thẳng lề đó, dòng có số thứ tự /
+  // gạch đầu dòng thì phần xuống hàng thụt thêm vào sau dấu.
+  const terms = termLines(v.terms).map((l) => (l.marker
+    ? { text: l.text, margin: [px(28), px(2), 0, 0], leadingIndent: -px(14) }
+    : { text: l.text, margin: [px(14), px(2), 0, 0] }));
 
   return {
     pageSize: 'A4', pageOrientation: L.landscape ? 'landscape' : 'portrait', pageMargins: [mm(12), mm(12), mm(12), mm(14)],
@@ -119,9 +123,13 @@ export function quotePdfDefinition(v: ExportVersion, quoteCode: string, logo: Bu
       ...(v.intro ? [{ text: v.intro, margin: [0, 0, 0, px(8)] }] : []),
       { table: { headerRows: 1, dontBreakRows: true, keepWithHeaderRows: 1, widths, body }, layout: cellLayout },
       { unbreakable: true, table: { widths, body: totals }, layout: noTop },
-      { unbreakable: true, margin: [0, px(14), 0, 0], columnGap: px(24), columns: [
-        { width: '*', stack: [{ text: 'Ghi chú:', bold: true }, ...terms] },
-        { width: 'auto', text: [{ text: 'Hiệu lực đến: ', bold: true }, dmy(v.validUntil)], noWrap: true },
+      // Owner 22/12/2026: dòng ghi chú trải hết bề ngang bảng (chỉ xuống hàng khi dài quá bảng) — "Hiệu lực đến" chỉ chung hàng với nhãn.
+      { unbreakable: true, margin: [0, px(14), 0, 0], stack: [
+        { columnGap: px(24), columns: [
+          { width: '*', text: 'Ghi chú:', bold: true, decoration: 'underline' },
+          { width: 'auto', text: [{ text: 'Hiệu lực đến: ', bold: true }, dmy(v.validUntil)], noWrap: true },
+        ] },
+        ...terms,
       ] },
       ...(v.paymentInfo ? [{ unbreakable: true, margin: [0, px(12), 0, 0], text: [{ text: 'Thông tin tài khoản: ', bold: true }, v.paymentInfo] }] : []),
       { unbreakable: true, margin: [0, px(26), 0, 0], columns: [

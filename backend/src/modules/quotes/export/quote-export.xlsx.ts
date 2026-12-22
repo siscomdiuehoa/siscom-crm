@@ -1,5 +1,5 @@
 import { crc32, deflateRawSync } from 'node:zlib';
-import { COMPANY, dmy, ExportVersion, exportLayout, extraOf, pngSize, ExportImages, ExportImage, imageSize, placeImages } from './quote-export.layout';
+import { COMPANY, dmy, ExportVersion, exportLayout, extraOf, pngSize, ExportImages, ExportImage, imageSize, placeImages, termLines } from './quote-export.layout';
 
 // Q10 — Tải Excel (docs/QUOTES_DESIGN.md mục 35). Bộ ghi .xlsx TỰ VIẾT, không thư viện (Owner 08/12/2026, phương án A): một trang tính, header có logo,
 // công thức ở cột Thành tiền và các dòng tổng, MỖI ô công thức kèm sẵn giá trị CRM đã lưu. Mọi nội dung người dùng nhập là ô CHỮ (chống chèn công thức,
@@ -31,7 +31,7 @@ const esc = (s: unknown) => String(s ?? '').replace(/[\u0000-\u0008\u000B\u000C\
 export const colName = (i: number) => { let s = ''; let n = i + 1; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
 const ref = (c: number, r: number) => colName(c) + r;
 // Kiểu ô: chỉ số trong cellXfs của STYLES.
-const S = { plain: 0, bold: 1, title: 2, th: 3, td: 4, tdC: 5, tdNum: 6, tdMoney: 7, totL: 8, totLB: 9, moneyB: 10, sec: 11, note: 12, co: 13, wrap: 14, right: 15, boldC: 16, draft: 17, secC: 18, tdMid: 19, tdMoneyMid: 20, tdTextMid: 21 } as const;
+const S = { plain: 0, bold: 1, title: 2, th: 3, td: 4, tdC: 5, tdNum: 6, tdMoney: 7, totL: 8, totLB: 9, moneyB: 10, sec: 11, note: 12, co: 13, wrap: 14, right: 15, boldC: 16, draft: 17, secC: 18, tdMid: 19, tdMoneyMid: 20, tdTextMid: 21, boldU: 22, noteLine: 23 } as const;
 // Danh sách công thức cho phép (mọi tham chiếu là ô trong chính trang tính, không hàm nào khác).
 export const FORMULA_OK = /^(ROUND\([A-Z]+\d+\*[A-Z]+\d+,0\)|SUM\([A-Z]+\d+:[A-Z]+\d+\)|ROUND\([A-Z]+\d+\*(8|10)\/100,0\)|ROUND\(SUMIF\([A-Z]+\d+:[A-Z]+\d+,(8|10),[A-Z]+\d+:[A-Z]+\d+\)\*(8|10)\/100,0\)|[A-Z]+\d+(\+[A-Z]+\d+)*)$/;
 
@@ -95,10 +95,14 @@ const CELL_XFS = [
   xf(0, 0, 0, 1, 'horizontal="center" vertical="center" wrapText="1"'), xf(3, 0, 0, 1, 'horizontal="right" vertical="center"'),
   // Owner 19/12/2026: Nội dung / Ghi chú của dòng hàng cũng căn giữa dọc (chữ vẫn căn trái, xuống dòng).
   xf(0, 0, 0, 1, 'vertical="center" wrapText="1"'),
+  // Owner 22/12/2026: nhãn "Ghi chú:" đậm, gạch chân (phông số 6).
+  xf(0, 6, 0, 0, 'vertical="top"'),
+  // Owner 22/12/2026: dòng ghi chú lùi vào 1 mức bằng thụt lề của ô (không dùng dấu cách).
+  xf(0, 0, 0, 0, 'horizontal="left" vertical="top" wrapText="1" indent="1"'),
 ];
 const STYLES = X + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-  + '<fonts count="6"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font><font><b/><sz val="14"/><name val="Arial"/></font>'
-  + '<font><i/><sz val="9"/><color rgb="FF555555"/><name val="Arial"/></font><font><b/><sz val="12"/><name val="Arial"/></font><font><b/><sz val="12"/><color rgb="FFC00000"/><name val="Arial"/></font></fonts>'
+  + '<fonts count="7"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font><font><b/><sz val="14"/><name val="Arial"/></font>'
+  + '<font><i/><sz val="9"/><color rgb="FF555555"/><name val="Arial"/></font><font><b/><sz val="12"/><name val="Arial"/></font><font><b/><sz val="12"/><color rgb="FFC00000"/><name val="Arial"/></font><font><b/><u/><sz val="10"/><name val="Arial"/></font></fonts>'
   + '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF0F0F0"/><bgColor indexed="64"/></patternFill></fill></fills>'
   + '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color auto="1"/></left><right style="thin"><color auto="1"/></right><top style="thin"><color auto="1"/></top><bottom style="thin"><color auto="1"/></bottom><diagonal/></border></borders>'
   + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
@@ -187,8 +191,8 @@ export function buildQuoteXlsx(v: ExportVersion, quoteCode: string, logo: Buffer
   }
   tot('Tổng giá trị sau VAT', [rSub, ...vatRefs].map((x) => ref(cTien, x)).join('+'), v.totalVnd, true);
   r++;
-  sh.text(0, r, 'Ghi chú:', S.bold); sh.text(cTien, r, 'Hiệu lực đến: ' + dmy(v.validUntil), S.right); sh.merge(cTien, r, last, r); r++;
-  for (const line of String(v.terms ?? '').split('\n')) { sh.text(0, r, '    ' + line, S.wrap); sh.merge(0, r, last, r); r++; }
+  sh.text(0, r, 'Ghi chú:', S.boldU); sh.text(cTien, r, 'Hiệu lực đến: ' + dmy(v.validUntil), S.right); sh.merge(cTien, r, last, r); r++;
+  for (const line of termLines(v.terms)) { sh.text(0, r, line.text, S.noteLine); sh.merge(0, r, last, r); r++; }
   r++;
   if (v.paymentInfo) { sh.text(0, r, 'Thông tin tài khoản: ' + v.paymentInfo, S.wrap); sh.merge(0, r, last, r); r += 2; }
   sh.text(0, r, 'XÁC NHẬN ĐẶT HÀNG', S.boldC); sh.merge(0, r, 1, r); sh.text(cSl, r, 'XÁC NHẬN CÔNG TY', S.boldC); sh.merge(cSl, r, last, r); r += 6;
