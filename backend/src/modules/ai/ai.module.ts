@@ -36,6 +36,7 @@ export function egressApprovedFromConfig(config?: ConfigService): ApprovedExtern
     nodeEnv: String(config.get('NODE_ENV') ?? 'development'),
     trialFreeInput: flag(config, 'AI_TRIAL_FREE_INPUT_ENABLED', false),
     productionFileReader: flag(config, 'AI_PRODUCTION_FILE_READER', false),
+    imageInput: flag(config, 'AI_FILE_IMAGE_ENABLED', false),
     databaseUrl: typeof url === 'string' ? url : undefined,
   });
 }

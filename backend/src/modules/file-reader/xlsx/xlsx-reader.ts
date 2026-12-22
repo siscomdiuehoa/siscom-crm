@@ -45,7 +45,7 @@ function parseRef(ref: string | undefined): { row: number; col: number } | null 
   return { row: Number(m[2]), col: col - 1 };
 }
 
-function clip(text: string, warnings: Warnings, where: string): string {
+export function clip(text: string, warnings: Warnings, where: string): string {
   if (text.length <= LIMITS.maxCellTextChars) return text;
   warnings.add('TEXT_TRUNCATED', where);
   return text.slice(0, LIMITS.maxCellTextChars);
@@ -155,16 +155,19 @@ async function readSharedStrings(zip: SafeZip): Promise<string[]> {
   return out;
 }
 
-interface SheetContext {
+export interface MergeContext {
+  warnings: Warnings;
+  budget: { cells: number };
+}
+
+interface SheetContext extends MergeContext {
   shared: string[];
   formats: string[];
   date1904: boolean;
-  warnings: Warnings;
-  budget: { cells: number };
   formulas: boolean;
 }
 
-interface RawSheet {
+export interface RawSheet {
   rows: Map<number, Map<number, Cell>>;
   hiddenRows: Set<number>;
   hiddenCols: Set<number>;
@@ -311,7 +314,7 @@ async function readSheet(zip: SafeZip, path: string, sheetName: string, ctx: She
 }
 
 // Trải giá trị của ô góc trên trái ra cả vùng gộp (Phần A mục 4.1).
-function spreadMerges(sheet: RawSheet, sheetName: string, ctx: SheetContext): void {
+export function spreadMerges(sheet: RawSheet, sheetName: string, ctx: MergeContext): void {
   const taken = new Set<number>();
   const key = (r: number, c: number): number => r * 1000 + c;
   for (const ref of sheet.merges) {
@@ -357,6 +360,35 @@ function spreadMerges(sheet: RawSheet, sheetName: string, ctx: SheetContext): vo
   }
 }
 
+// Dựng một khối bảng từ các ô đã đọc của MỘT trang tính (dùng chung cho .xlsx và .xls). Trang tính phải có ít nhất một ô.
+export function buildTableBlock(raw: RawSheet, name: string, index: number, hidden: boolean, warnings: Warnings): TableBlock {
+  const rowNs = [...raw.rows.keys()].sort((a, b) => a - b);
+  let maxCol = 0;
+  const rows: Row[] = rowNs.map((n) => {
+    const cells = [...(raw.rows.get(n) as Map<number, Cell>).values()].sort((a, b) => a.col - b.col);
+    maxCol = Math.max(maxCol, cells[cells.length - 1].col);
+    const row: Row = { n, cells };
+    if (raw.hiddenRows.has(n)) row.hidden = true;
+    return row;
+  });
+  const hiddenRowCount = rows.filter((r) => r.hidden).length;
+  if (hiddenRowCount) warnings.add(raw.filtered ? 'FILTERED_ROWS' : 'HIDDEN_ROWS', name, hiddenRowCount);
+  const hiddenCols = new Set([...raw.hiddenCols].filter((c) => c <= maxCol));
+  if (hiddenCols.size) warnings.add('HIDDEN_COLUMNS', name, hiddenCols.size);
+  const header = detectHeader(rows, maxCol + 1, { letters: true, hiddenColumns: hiddenCols });
+  const block: TableBlock = {
+    id: `s${index + 1}`,
+    type: 'table',
+    source: { sheet: name, range: `A${rowNs[0]}:${columnLetter(maxCol)}${rowNs[rowNs.length - 1]}` },
+    columnCount: maxCol + 1,
+    headerRows: header.headerRows,
+    columns: header.columns,
+    rows,
+  };
+  if (hidden) block.hidden = true;
+  return block;
+}
+
 export async function readXlsx(zip: SafeZip, opts: { formulas?: boolean } = {}): Promise<ExtractBody> {
   const warnings = new Warnings();
   if (zip.names.some((n) => n.toLowerCase().endsWith('vbaproject.bin'))) warnings.add('HAS_MACRO');
@@ -392,31 +424,7 @@ export async function readXlsx(zip: SafeZip, opts: { formulas?: boolean } = {}):
     spreadMerges(raw, decl.name, ctx);
     if (raw.rows.size === 0) continue;
 
-    const rowNs = [...raw.rows.keys()].sort((a, b) => a - b);
-    let maxCol = 0;
-    const rows: Row[] = rowNs.map((n) => {
-      const cells = [...(raw.rows.get(n) as Map<number, Cell>).values()].sort((a, b) => a.col - b.col);
-      maxCol = Math.max(maxCol, cells[cells.length - 1].col);
-      const row: Row = { n, cells };
-      if (raw.hiddenRows.has(n)) row.hidden = true;
-      return row;
-    });
-    const hiddenRowCount = rows.filter((r) => r.hidden).length;
-    if (hiddenRowCount) warnings.add(raw.filtered ? 'FILTERED_ROWS' : 'HIDDEN_ROWS', decl.name, hiddenRowCount);
-    const hiddenCols = new Set([...raw.hiddenCols].filter((c) => c <= maxCol));
-    if (hiddenCols.size) warnings.add('HIDDEN_COLUMNS', decl.name, hiddenCols.size);
-    const header = detectHeader(rows, maxCol + 1, { letters: true, hiddenColumns: hiddenCols });
-    const block: TableBlock = {
-      id: `s${i + 1}`,
-      type: 'table',
-      source: { sheet: decl.name, range: `A${rowNs[0]}:${columnLetter(maxCol)}${rowNs[rowNs.length - 1]}` },
-      columnCount: maxCol + 1,
-      headerRows: header.headerRows,
-      columns: header.columns,
-      rows,
-    };
-    if (hidden) block.hidden = true;
-    blocks.push(block);
+    blocks.push(buildTableBlock(raw, decl.name, i, hidden, warnings));
   }
   return { version: EXTRACT_VERSION, kind: 'xlsx', sheetCount: sheets.length, sheets: listed, warnings: warnings.list(), blocks };
 }

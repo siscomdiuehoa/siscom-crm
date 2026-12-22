@@ -1,7 +1,7 @@
 import React from 'react';
 import { Button, FileItem, FileUpload, Icon } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
-import { aiContext, checkPickedFile, fileSummary, headFromContacts, issueTexts, textChoicesFromView, unknownColumnsFromView, warningTexts } from './quoteAiFill.js';
+import { aiContext, checkPickedFile, fileSummary, imageTargetSize, isImageFile, headFromContacts, issueTexts, textChoicesFromView, unknownColumnsFromView, warningTexts } from './quoteAiFill.js';
 
 // Khung "AI đọc tệp yêu cầu" ở đầu trang "Tạo báo giá" (Owner chốt "Theo đề xuất" 10/12/2026; chỉ bản thử).
 // Phần 1: nhân viên chọn tệp Excel / Word / PDF có chữ của khách → máy chủ CRM đọc trong tiến trình cô lập (tệp gốc không được lưu)
@@ -205,6 +205,82 @@ function AiSection({ ctl, ui, readId, view, texts: serverTexts, context, templat
   );
 }
 
+// AI đọc ẢNH yêu cầu báo giá (Owner chốt 22/12/2026). Khác tệp có chữ: máy chủ không đọc được ảnh nên KHÔNG che được điện thoại,
+// email, số tiền trước khi gửi, và không đối chiếu được câu trả lời với nguồn. Vì vậy: cảnh báo rõ, bắt buộc đánh dấu xác nhận,
+// và nhắc kiểm lại từng dòng. Ảnh được thu nhỏ + nén JPEG ngay tại trình duyệt (cũng bỏ thông tin vị trí chụp trong tệp gốc).
+async function shrinkImage(file) {
+  const bmp = await createImageBitmap(file);
+  try {
+    const size = imageTargetSize(bmp.width, bmp.height);
+    if (!size) throw new Error('size');
+    const cv = document.createElement('canvas');
+    cv.width = size.width; cv.height = size.height;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, size.width, size.height);   // nền trắng cho ảnh PNG trong suốt
+    g.drawImage(bmp, 0, 0, size.width, size.height);
+    const blob = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.85));
+    if (!blob) throw new Error('blob');
+    return { blob, ...size };
+  } finally { if (bmp.close) bmp.close(); }
+}
+function ImageSection({ ctl, file, context, templateId, templates, disabled, onSuggest, onTemplate }) {
+  const [confirm, setConfirm] = React.useState(false);
+  const [st, setSt] = React.useState({ phase: 'idle' });
+  const url = React.useMemo(() => URL.createObjectURL(file), [file]);
+  const alive = React.useRef(true);
+  React.useEffect(() => () => { alive.current = false; URL.revokeObjectURL(url); }, [url]);
+  const live = React.useRef({ templateId, disabled, onSuggest }); live.current = { templateId, disabled, onSuggest };
+  const send = async () => {
+    if (!confirm || st.phase === 'sending' || disabled) return;
+    const tpl = templateId;
+    setSt({ phase: 'sending' });
+    let small;
+    try { small = await shrinkImage(file); } catch { if (alive.current) setSt({ phase: 'error', error: { title: 'Chưa đọc được ảnh', message: 'Trình duyệt không mở được ảnh này. Hãy thử ảnh JPG hoặc PNG khác.' } }); return; }
+    const r = await ctl.fileImageSuggest(small.blob, context);
+    if (!alive.current) return;
+    if (!r.ok) { setSt({ phase: 'error', error: r.error }); return; }
+    if (live.current.templateId !== tpl || live.current.disabled) { setSt({ phase: 'idle', note: 'Loại báo giá đã đổi hoặc báo giá đang được lưu trong lúc AI đọc — chưa điền gì. Bấm "Gửi ảnh cho AI" lại nếu cần.' }); return; }
+    const res = live.current.onSuggest(r.data);
+    setSt({ phase: 'done', data: r.data, auto: res && res.switched ? res : null });
+  };
+  const s = st.phase === 'done' ? st.data : null;
+  const issues = s ? issueTexts(s.issues, { image: true }) : [];
+  const suggested = s && !st.auto && s.templateId && s.templateId !== templateId ? (templates || []).find((t) => t.id === s.templateId) : null;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <img src={url} alt="Ảnh yêu cầu báo giá đã chọn" style={{ maxWidth: 260, maxHeight: 200, borderRadius: 8, border: '1px solid var(--border-subtle)', objectFit: 'contain', background: 'var(--surface-sunken)' }} />
+        <div role="note" style={{ ...box, flex: 1, minWidth: 240, borderColor: 'var(--warning-text, #b45309)' }}>
+          <div style={{ font: 'var(--type-sm)', fontWeight: 600 }}>Ảnh sẽ được gửi NGUYÊN VẸN cho AI</div>
+          <div style={caption}>Khác với tệp Excel / Word / PDF, hệ thống không đọc được chữ trong ảnh nên KHÔNG che được số điện thoại, email và KHÔNG bỏ được số tiền trước khi gửi. Mọi thứ nhìn thấy trong ảnh đều tới nhà cung cấp AI. Đừng gửi ảnh có giá vốn, giá nhập, tài liệu nội bộ hoặc giấy tờ cá nhân. Ảnh không được lưu trên CRM.</div>
+        </div>
+      </div>
+      <label style={check}><input type="checkbox" checked={confirm} disabled={disabled || st.phase === 'sending'} onChange={(e) => setConfirm(e.target.checked)} /><span><b>Đây là ảnh yêu cầu báo giá của khách, tôi đã xem ảnh và đồng ý gửi cho AI</b></span></label>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <Button size="sm" variant="ai" icon="sparkles" disabled={disabled || !confirm || st.phase === 'sending'} onClick={send}>{st.phase === 'sending' ? 'AI đang đọc ảnh…' : 'Gửi ảnh cho AI'}</Button>
+        {!confirm ? <span style={caption}>Đánh dấu ô xác nhận ở trên để gửi.</span> : null}
+      </div>
+      {st.phase === 'sending' ? <div role="status" style={{ display: 'flex', gap: 8, alignItems: 'center', font: 'var(--type-sm)' }}><Icon name="loader-circle" size={16} />AI đang đọc ảnh — có thể mất tới một phút.</div> : null}
+      {st.phase === 'error' ? <ApiErrorBox error={st.error} /> : null}
+      {st.note ? <div role="note" style={caption}>{st.note}</div> : null}
+      {s ? (
+        <div role="status" style={{ ...box, background: 'transparent' }}>
+          <div style={{ font: 'var(--type-sm)' }}>{'AI đã đọc từ ảnh ' + s.lines.length + ' dòng hàng' + (s.itemName ? ' và gợi ý Hạng mục "' + s.itemName + '"' : '') + '. Chỉ chỗ còn trống được điền (viền xanh).'}</div>
+          <div style={{ font: 'var(--type-sm)', color: 'var(--warning-text, #b45309)' }}>Đọc từ ảnh có thể sai chữ, sai số: hãy so từng dòng (tên hàng, model, kích thước, số lượng) với ảnh gốc trước khi lưu. Đơn giá luôn để trống.</div>
+          {issues.length ? <ul style={{ margin: 0, paddingLeft: 18, ...caption }}>{issues.map((t) => <li key={t}>{t}</li>)}</ul> : null}
+          {st.auto ? <div style={{ font: 'var(--type-sm)' }}>Đã tự chuyển Loại báo giá sang <b>{st.auto.switched.name}</b> theo nội dung ảnh.</div> : null}
+          {suggested ? (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', font: 'var(--type-sm)' }}>
+              <span>AI gợi ý Loại báo giá: <b>{suggested.name}</b>.</span>
+              <Button size="sm" variant="secondary" disabled={disabled} onClick={() => onTemplate(suggested.id)}>Đổi sang loại này</Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result = null, templates = [], templateId = '', columns = [], onSuggest, onAuto = null, onTemplate }) {
   const ctl = ui.customerApi.quotes;
   const [info, setInfo] = React.useState(null);
@@ -214,7 +290,7 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
   const alive = React.useRef(true);
   React.useEffect(() => {
     alive.current = true;
-    ctl.fileStatus().then((r) => { if (alive.current) setInfo(r && r.ok && r.data ? r.data : { enabled: false, ai: false }); });
+    ctl.fileStatus().then((r) => { if (alive.current) setInfo(r && r.ok && r.data ? r.data : { enabled: false, ai: false, image: false }); });
     return () => { alive.current = false; };
   }, []);
   if (!info || !info.enabled) return null;
@@ -222,9 +298,10 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
   const pick = async (files) => {
     const file = files && files[0];
     if (!file || disabled || st.phase === 'reading') return;
-    const bad = checkPickedFile(file);
+    const bad = checkPickedFile(file, { image: !!info.image });
     if (bad) { setSt({ phase: 'error', error: { title: 'Chưa đọc được tệp', message: bad } }); return; }
     setShow(false); setAuto(null);
+    if (isImageFile(file)) { setSt({ phase: 'image', name: file.name, size: file.size, file }); return; }
     setSt({ phase: 'reading', name: file.name, size: file.size });
     const r = await ctl.fileRead(file);
     if (!alive.current) return;
@@ -259,11 +336,11 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
         <h3 style={{ margin: 0, flex: 1, font: 'var(--type-h4, var(--type-body))', fontWeight: 600 }}>AI đọc tệp yêu cầu</h3>
         <span style={caption}>Bản thử</span>
       </div>
-      <div style={caption}>Chọn tệp yêu cầu báo giá của khách (Excel, Word hoặc PDF có chữ). Hệ thống đọc tệp rồi điền vào các ô còn TRỐNG; ô đã gõ được giữ nguyên. Không có gì được lưu cho tới khi bạn bấm "Lưu báo giá". Tệp gốc không được lưu.</div>
+      <div style={caption}>Chọn tệp yêu cầu báo giá của khách (Excel, Word hoặc PDF có chữ{info.image ? ', hoặc ảnh chụp' : ''}). Hệ thống đọc tệp rồi điền vào các ô còn TRỐNG; ô đã gõ được giữ nguyên. Không có gì được lưu cho tới khi bạn bấm "Lưu báo giá". Tệp gốc không được lưu.</div>
 
       {st.phase === 'idle' || st.phase === 'error' ? (
         <>
-          <FileUpload compact multiple={false} accept=".xlsx,.docx,.pdf" title="Kéo tệp của khách vào đây hoặc bấm để chọn" hint=".xlsx, .docx, .pdf có chữ · tối đa 10 MB · bản đầu chưa đọc ảnh chụp" onFiles={pick} />
+          <FileUpload compact multiple={false} accept={info.image ? '.xlsx,.xls,.docx,.pdf,.jpg,.jpeg,.png,.webp' : '.xlsx,.xls,.docx,.pdf'} title="Kéo tệp của khách vào đây hoặc bấm để chọn" hint={'.xlsx, .xls, .docx, .pdf có chữ · tối đa 10 MB' + (info.image ? ' · ảnh chụp JPG / PNG / WEBP (AI đọc)' : ' · chưa đọc ảnh chụp')} onFiles={pick} />
           {st.phase === 'error' ? <ApiErrorBox error={st.error} /> : null}
         </>
       ) : null}
@@ -272,6 +349,18 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
         <div role="status" style={{ display: 'flex', gap: 8, alignItems: 'center', font: 'var(--type-sm)' }}>
           <Icon name="loader-circle" size={16} /> {'Đang đọc tệp ' + st.name + '…'}
         </div>
+      ) : null}
+
+      {st.phase === 'image' ? (
+        <>
+          <FileItem name={st.name} size={fmtSize(st.size)} meta="Ảnh chụp — chỉ AI đọc được" status="done" />
+          {lineCount || filled.length ? <div role="status" style={{ font: 'var(--type-sm)', color: 'var(--text-2)' }}>{'Đã điền từ ảnh: ' + filled.concat(lineCount ? [lineCount + ' dòng hàng'] : []).join(', ') + ' vào chỗ còn trống (viền xanh).'}</div> : null}
+          <ImageSection key={st.name + '|' + st.size} ctl={ctl} file={st.file} context={aiContext(templates, templateId, columns)} templateId={templateId} templates={templates} disabled={disabled} onSuggest={onSuggest} onTemplate={onTemplate} />
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Button size="sm" variant="ghost" icon="undo-2" disabled={disabled || !anyFilled} onClick={() => onUndo && onUndo()}>Hoàn tác</Button>
+            <Button size="sm" variant="ghost" icon="file-up" disabled={disabled} onClick={another}>Đọc tệp khác</Button>
+          </div>
+        </>
       ) : null}
 
       {d ? (

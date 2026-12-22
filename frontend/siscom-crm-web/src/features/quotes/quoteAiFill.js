@@ -72,7 +72,7 @@ export function undoAiFill(form, before, keys) {
   return n;
 }
 
-const KIND = { xlsx: 'Excel', docx: 'Word', pdf: 'PDF' };
+const KIND = { xlsx: 'Excel', xls: 'Excel (.xls)', docx: 'Word', pdf: 'PDF' };
 const sum = (a) => a.reduce((s, x) => s + x, 0);
 export function fileSummary(view) {
   if (!view) return '';
@@ -81,7 +81,7 @@ export function fileSummary(view) {
   const rows = sum(tables.map((b) => b.rowCount || 0));
   const paras = blocks.filter((b) => b.type !== 'table').length;
   const parts = [KIND[view.kind] || 'Tệp'];
-  if (view.kind === 'xlsx') {
+  if (view.kind === 'xlsx' || view.kind === 'xls') {
     parts.push((view.sheetCount || tables.length) + ' trang tính', rows + ' dòng');
     return parts.join(' · ');
   }
@@ -125,13 +125,31 @@ export function warningTexts(view) {
 }
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+// Ảnh chụp yêu cầu báo giá (Owner chốt 22/12/2026: "Phần ảnh thì viết cho AI đọc"): chỉ AI đọc được, và chỉ khi máy chủ bật
+// công tắc AI đọc ảnh. Trình duyệt thu ảnh về cạnh dài MAX_IMAGE_SIDE và nén JPEG trước khi gửi (nhẹ, rẻ, bỏ luôn thông tin
+// vị trí chụp trong tệp ảnh gốc).
 const IMAGE = /\.(jpe?g|png|heic|heif|webp|gif|bmp|tiff?)$/i;
-export function checkPickedFile(file) {
+const IMAGE_OK = /\.(jpe?g|png|webp)$/i;
+export const MAX_IMAGE_PICK_BYTES = 20 * 1024 * 1024;
+export const MAX_IMAGE_SIDE = 1568;
+export const isImageFile = (file) => IMAGE_OK.test(String((file && file.name) || ''));
+export function imageTargetSize(width, height, max = MAX_IMAGE_SIDE) {
+  if (!(width > 0) || !(height > 0)) return null;
+  const k = Math.min(1, max / Math.max(width, height));
+  return { width: Math.max(1, Math.round(width * k)), height: Math.max(1, Math.round(height * k)) };
+}
+export function checkPickedFile(file, opts = {}) {
   const name = String((file && file.name) || '');
   const size = Number(file && file.size);
-  if (/\.(xls|doc)$/i.test(name)) return 'Tệp .xls / .doc đời cũ: mở bằng Excel / Word, lưu thành .xlsx / .docx rồi chọn lại.';
-  if (IMAGE.test(name)) return 'Bản đầu chưa đọc ảnh chụp. Hãy gửi tệp Excel, Word hoặc PDF có chữ.';
-  if (!/\.(xlsx|docx|pdf)$/i.test(name)) return 'Chỉ đọc được tệp .xlsx, .docx hoặc .pdf.';
+  if (/\.doc$/i.test(name)) return 'Tệp Word .doc đời cũ: mở bằng Word, lưu thành .docx rồi chọn lại.';
+  if (IMAGE.test(name)) {
+    if (!IMAGE_OK.test(name)) return 'Chỉ đọc được ảnh JPG, PNG hoặc WEBP. Ảnh loại khác (HEIC của iPhone…): chụp lại màn hình hoặc đổi sang JPG rồi chọn lại.';
+    if (!opts.image) return 'AI đọc ảnh chưa bật trên máy chủ này. Hãy gửi tệp Excel, Word hoặc PDF có chữ.';
+    if (!(size > 0)) return 'Tệp rỗng.';
+    if (size > MAX_IMAGE_PICK_BYTES) return 'Ảnh lớn hơn 20 MB.';
+    return null;
+  }
+  if (!/\.(xlsx|xls|docx|pdf)$/i.test(name)) return 'Chỉ đọc được tệp .xlsx, .xls, .docx hoặc .pdf.';
   if (!(size > 0)) return 'Tệp rỗng.';
   if (size > MAX_FILE_BYTES) return 'Tệp lớn hơn 10 MB.';
   return null;
@@ -193,9 +211,14 @@ const ISSUE = {
   FIELD_NOT_IN_SOURCE: (n) => 'Dòng nguồn [' + n + ']: AI thêm chữ không có trong tệp — đã bỏ phần đó.',
   MONEY_REMOVED: (n) => 'Dòng nguồn [' + n + ']: có số tiền — đã bỏ phần đó (Đơn giá luôn để trống).',
 };
-export function issueTexts(issues) {
+// opts.image: gợi ý đọc từ ảnh — không có dòng nguồn đánh số, số là thứ tự dòng AI trả.
+const IMAGE_ISSUE = {
+  MONEY_REMOVED: (n) => 'Dòng thứ ' + n + ' AI đọc từ ảnh: có số tiền — đã bỏ phần đó (Đơn giá luôn để trống).',
+};
+export function issueTexts(issues, opts = {}) {
   const out = [];
-  for (const x of issues || []) { const f = x && ISSUE[x.code]; const t = f ? f(x.source) : null; if (t && !out.includes(t)) out.push(t); }
+  const table = opts.image ? IMAGE_ISSUE : ISSUE;
+  for (const x of issues || []) { const f = x && table[x.code]; const t = f ? f(x.source) : null; if (t && !out.includes(t)) out.push(t); }
   return out;
 }
 // Loại báo giá + cột riêng của loại đang chọn gửi kèm để AI chọn loại và điền cột riêng (chỉ mã và tên — cấu hình CRM).

@@ -3,6 +3,7 @@ import { readDocx } from './docx/docx-reader';
 import { LIMITS } from './limits';
 import { openSafeZip } from './safe-zip';
 import { ReadError } from './types';
+import { readXls } from './xls/xls-reader';
 import { readXlsx } from './xlsx/xlsx-reader';
 import type { ExtractBody } from './xlsx/xlsx-reader';
 
@@ -29,6 +30,9 @@ export async function readFileBuffer(buf: Buffer, opts: ReadOptions = {}): Promi
       const mod = require('./pdf/pdf-reader') as typeof import('./pdf/pdf-reader');
       return mod.readPdf(buf);
     }
+    case 'ole':
+      // Gói OLE không mật khẩu: chỉ đọc khi là sổ làm việc Excel đời cũ; Word .doc và loại khác bị từ chối ở trong.
+      return readXls(buf);
     case 'ole-encrypted':
       throw new ReadError('PASSWORD_PROTECTED');
     default:

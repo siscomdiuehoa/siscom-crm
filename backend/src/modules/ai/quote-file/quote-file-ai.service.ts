@@ -3,6 +3,7 @@ import type { RequestCtx } from '../../../common/auth/actor';
 import { DomainException } from '../../../common/errors/domain.exception';
 import { QuoteFileService } from '../../quote-file';
 import { AiChatService } from '../ai-chat.service';
+import { IMAGE_MESSAGES, checkImage, imagePrompt, suggestionFromImage } from './image';
 import { buildSendPlan, parseSelection, type PlanCounts, type PlanError } from './gate';
 import { buildPrompts, parseContext, type PromptContext } from './prompt';
 import { mergeReplies, parseReply, type AiReply, type Suggestion } from './reply';
@@ -29,6 +30,14 @@ export interface PreviewResult {
   truncated: boolean;
 }
 export type SuggestResult = Suggestion & { counts: PlanCounts; messages: number; failedMessages: number; truncated: boolean };
+// Gợi ý đọc từ ẢNH: cùng khuôn với gợi ý từ tệp có chữ để trang điền bằng một đường; fromImage báo cho trang biết các dòng
+// KHÔNG được đối chiếu với nguồn (phải nhắc người lập kiểm lại từng dòng).
+export type ImageSuggestResult = Suggestion & { fromImage: true; image: { width: number; height: number; bytes: number }; messages: 1; failedMessages: 0; truncated: false };
+export interface UploadedImageLike {
+  buffer: Buffer;
+  size: number;
+}
+const MAX_CONTEXT_FIELD_CHARS = 20_000;
 
 @Injectable()
 export class QuoteFileAiService {
@@ -87,6 +96,40 @@ export class QuoteFileAiService {
       const s = mergeReplies(parts, pctx);
       this.log.log(`gợi ý từ tệp: tin=${prompts.messages.length} lỗi=${failed} hàng=${plan.counts.rows} đoạn=${plan.counts.texts} dòng=${s.lines.length} cảnh_báo=${s.issues.length} req=${ctx.requestId ?? '-'}`);
       return { ...s, counts: plan.counts, messages: prompts.messages.length, failedMessages: failed, truncated: prompts.truncated };
+    } finally {
+      this.busy.delete(me);
+    }
+  }
+
+  // AI đọc ẢNH yêu cầu báo giá (Owner chốt 22/12/2026). fields là các trường chữ của form: confirm ("true" = người dùng đã xác
+  // nhận đây là ảnh yêu cầu báo giá của khách và đồng ý gửi cho AI), context (JSON như aiContext của trang). Ảnh chỉ nằm trong
+  // bộ nhớ của yêu cầu này; không lưu, không ghi log nội dung. Mọi chốt của bộ chạy Agent (quyền, hạn mức, cổng ra) vẫn áp.
+  async suggestFromImage(ctx: RequestCtx, file: UploadedImageLike | undefined, fields: unknown): Promise<ImageSuggestResult> {
+    if (!this.files.imageAllowed(ctx)) throw new DomainException(404, 'NOT_FOUND', 'Không tìm thấy.');
+    const f = fields && typeof fields === 'object' && !Array.isArray(fields) ? (fields as Record<string, unknown>) : {};
+    if (!file || !Buffer.isBuffer(file.buffer)) throw new DomainException(400, 'FILE_MISSING', 'Chưa chọn ảnh.');
+    let rawContext: unknown = {};
+    if (f.context !== undefined) {
+      if (typeof f.context !== 'string' || f.context.length > MAX_CONTEXT_FIELD_CHARS) throw badRequest();
+      try { rawContext = JSON.parse(f.context); } catch { throw badRequest(); }
+    }
+    const pctx = parseContext(rawContext);
+    if (!pctx) throw badRequest();
+    if (f.confirm !== 'true') throw new DomainException(422, 'QUOTE_FILE_NOT_CONFIRMED', 'Hãy xác nhận đây là ảnh yêu cầu báo giá của khách và đồng ý gửi ảnh cho AI trước khi gửi.');
+    const checked = checkImage(file.buffer);
+    if (!checked.ok) throw new DomainException(422, checked.code, IMAGE_MESSAGES[checked.code]);
+
+    const me = ctx.actor.employeeId;
+    if (this.busy.has(me)) throw new DomainException(429, 'QUOTE_FILE_AI_IN_PROGRESS', 'AI đang đọc tệp trước. Chờ xong rồi thử lại.');
+    this.busy.add(me);
+    try {
+      const conv = await this.chat.createConversation(ctx, 'sales');
+      const answer = await this.chat.sendMessage(ctx, conv.id, imagePrompt(pctx), [{ mediaType: checked.image.mediaType, data: file.buffer.toString('base64') }]);
+      const reply = parseReply(answer.text);
+      if (!reply) throw new DomainException(502, 'AI_REPLY_INVALID', 'AI trả lời không đúng dạng. Hãy thử lại.');
+      const s = suggestionFromImage(reply, pctx);
+      this.log.log(`gợi ý từ ảnh: ${checked.image.width}x${checked.image.height} bytes=${file.buffer.length} dòng=${s.lines.length} cảnh_báo=${s.issues.length} req=${ctx.requestId ?? '-'}`);
+      return { ...s, fromImage: true, image: { width: checked.image.width, height: checked.image.height, bytes: file.buffer.length }, messages: 1, failedMessages: 0, truncated: false };
     } finally {
       this.busy.delete(me);
     }

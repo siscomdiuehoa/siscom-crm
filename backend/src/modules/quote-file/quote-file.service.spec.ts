@@ -60,7 +60,7 @@ describe('QuoteFileService.read', () => {
     const svc = new QuoteFileService(new ConfigService({}), new FakeActors({ 'quote.create': 'ALL' }), reader, new QuoteFileStore(), new ReadLimiter());
     expect(await code(svc.read({ actor: ME }, FILE))).toEqual([404, 'QUOTE_FILE_READER_DISABLED']);
     expect(reader.calls).toBe(0);
-    expect(svc.status({ actor: ME })).toEqual({ enabled: false, ai: false });
+    expect(svc.status({ actor: ME })).toEqual({ enabled: false, ai: false, image: false });
   });
 
   it('không có quyền lập báo giá: 403, không gọi bộ đọc', async () => {
@@ -154,7 +154,7 @@ describe('QuoteFileEnabledGuard — chặn trước khi nhận tệp khi công t
     expect(() => new QuoteFileEnabledGuard(undefined).canActivate()).toThrow(DomainException);
     const svc = new QuoteFileService(undefined, new FakeActors({ 'quote.create': 'ALL' }), { read: jest.fn() } as never, new QuoteFileStore(), new ReadLimiter());
     expect(svc.enabled()).toBe(false);
-    expect(svc.status({ actor: { employeeId: 'e1' } } as never)).toEqual({ enabled: false, ai: false });
+    expect(svc.status({ actor: { employeeId: 'e1' } } as never)).toEqual({ enabled: false, ai: false, image: false });
   });
 });
 
@@ -194,14 +194,20 @@ describe('QuoteFileService — chế độ production (AI_PRODUCTION_FILE_READER
   const svcFor = (cfg: ConfigService, grants: Partial<Record<Permission, Scope>>) => new QuoteFileService(cfg, new FakeActors(grants), new FakeReader(), new QuoteFileStore(), new ReadLimiter());
   const ADMIN = { 'quote.create': 'ALL', 'ai.agent.manage': 'ALL' } as const;
   const SALE = { 'quote.create': 'OWN' } as const;
+  it('AI đọc ảnh: chỉ khi công tắc AI_FILE_IMAGE_ENABLED bật VÀ người gọi được dùng AI (Owner chốt 22/12/2026)', () => {
+    expect(svcFor(prodCfg({ AI_FILE_IMAGE_ENABLED: true }), ADMIN).status({ actor: ME })).toEqual({ enabled: true, ai: true, image: true });
+    expect(svcFor(prodCfg({ AI_FILE_IMAGE_ENABLED: true }), SALE).status({ actor: ME })).toEqual({ enabled: false, ai: false, image: false });
+    expect(svcFor(prodCfg({ AI_FILE_IMAGE_ENABLED: true, AI_CHAT_ENABLED: false }), ADMIN).imageAllowed({ actor: ME })).toBe(false);
+    expect(svcFor(prodCfg({ AI_FILE_IMAGE_ENABLED: 'true' }), ADMIN).imageAllowed({ actor: ME })).toBe(false);
+  });
   it('Quản trị CRM (có ai.agent.manage): đọc tệp + AI', () => {
     const svc = svcFor(prodCfg(), ADMIN);
-    expect(svc.status({ actor: ME })).toEqual({ enabled: true, ai: true });
+    expect(svc.status({ actor: ME })).toEqual({ enabled: true, ai: true, image: false });
     expect(svc.aiAllowed({ actor: ME })).toBe(true);
   });
   it('Kinh doanh: chưa thấy tính năng trong tuần đầu (đọc tệp và AI đều tắt)', () => {
     const svc = svcFor(prodCfg(), SALE);
-    expect(svc.status({ actor: ME })).toEqual({ enabled: false, ai: false });
+    expect(svc.status({ actor: ME })).toEqual({ enabled: false, ai: false, image: false });
     expect(svc.aiAllowed({ actor: ME })).toBe(false);
   });
   it('Kinh doanh không đọc tệp được qua API (403)', async () => {
@@ -210,11 +216,11 @@ describe('QuoteFileService — chế độ production (AI_PRODUCTION_FILE_READER
   });
   it('AI_FILE_READER_ADMIN_ONLY=false: mở cho người có quyền tạo báo giá', () => {
     const svc = svcFor(prodCfg({ AI_FILE_READER_ADMIN_ONLY: false }), SALE);
-    expect(svc.status({ actor: ME })).toEqual({ enabled: true, ai: true });
+    expect(svc.status({ actor: ME })).toEqual({ enabled: true, ai: true, image: false });
   });
   it('module AI chưa bật (AI_CHAT_ENABLED tắt): chỉ đọc tệp, không có AI', () => {
     const svc = svcFor(prodCfg({ AI_CHAT_ENABLED: false }), ADMIN);
-    expect(svc.status({ actor: ME })).toEqual({ enabled: true, ai: false });
+    expect(svc.status({ actor: ME })).toEqual({ enabled: true, ai: false, image: false });
     expect(svc.aiAllowed({ actor: ME })).toBe(false);
   });
 });

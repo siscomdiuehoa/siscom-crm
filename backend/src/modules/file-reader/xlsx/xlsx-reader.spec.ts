@@ -344,8 +344,9 @@ describe('bộ đọc Excel', () => {
       await failsWith(ole, 'PASSWORD_PROTECTED');
     });
 
-    it('tệp Office đời cũ (gói OLE không mã hoá) không thuộc loại hỗ trợ', async () => {
-      await failsWith(Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(512)]), 'UNSUPPORTED_TYPE');
+    // Từ khi có bộ đọc .xls: gói OLE được mở ra đọc; vỏ OLE rỗng là tệp hỏng. Word .doc bị từ chối ở xls/xls-reader.spec.ts.
+    it('gói OLE chỉ có chữ ký, không có nội dung hợp lệ: báo tệp hỏng', async () => {
+      await failsWith(Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(512)]), 'FILE_CORRUPT');
     });
 
     it('tệp nén có tệp con mã hoá bị từ chối', async () => {

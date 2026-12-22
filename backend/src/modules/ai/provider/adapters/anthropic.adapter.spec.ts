@@ -393,3 +393,23 @@ describe('buildProviderRegistry — adapter Anthropic', () => {
     expect(p.endpoint).toBe('https://api.anthropic.com/v1/messages');
   });
 });
+
+describe('ảnh đính kèm (Owner chốt 22/12/2026)', () => {
+  const IMG = { mediaType: 'image/jpeg' as const, data: Buffer.from('ảnh giả').toString('base64') };
+  it('khai đọc được ảnh; ảnh đi trước chữ trong đúng tin của người dùng, theo khuôn base64 của Messages API', async () => {
+    const api = await fakeApi([ok()]);
+    const p = provider(api);
+    expect(p.supportsImages).toBe(true);
+    await generateChecked(p, req([user('Đọc ảnh này')], { images: [IMG] }), { timeoutMs: 5_000 });
+    const sent = JSON.parse(api.requests[0].body) as { messages: unknown[] };
+    expect(sent.messages).toEqual([
+      { role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: IMG.data } }, { type: 'text', text: 'Đọc ảnh này' }] },
+    ]);
+    expect(Object.keys(sent)).not.toContain('images');
+  });
+  it('không có ảnh: thân yêu cầu y như trước', async () => {
+    const api = await fakeApi([ok()]);
+    await generateChecked(provider(api), req([user('Xin chào')]), { timeoutMs: 5_000 });
+    expect((JSON.parse(api.requests[0].body) as { messages: unknown[] }).messages).toEqual([{ role: 'user', content: [{ type: 'text', text: 'Xin chào' }] }]);
+  });
+});

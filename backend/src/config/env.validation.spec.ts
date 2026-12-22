@@ -286,3 +286,22 @@ describe('validateEnv — AI đọc tệp trên production (AI_PRODUCTION_FILE_R
     expect(validateEnv({ ...BASE, AI_PRODUCTION_FILE_READER: 'true' }, bad).AI_PRODUCTION_FILE_READER).toBe(true);
   });
 });
+
+describe('validateEnv — AI đọc ảnh (AI_FILE_IMAGE_ENABLED, Owner chốt 22/12/2026)', () => {
+  const prod = { NODE_ENV: 'production', CORS_ORIGINS: 'https://crm.example.test' };
+  const ok = () => ({ ok: true as const });
+  const bad = () => ({ ok: false as const, reason: 'OOM_POLICY' as const });
+  const all = { AI_PRODUCTION_FILE_READER: 'true', QUOTE_FILE_READER_ENABLED: 'true', AI_CHAT_ENABLED: 'true', AI_ANTHROPIC_ENABLED: 'true', ANTHROPIC_API_KEY: 'unit-test-only-key-aaaaaaaaaaaaaaaa' };
+  it('mặc định tắt; từ chối giá trị sai', () => {
+    expect(run().AI_FILE_IMAGE_ENABLED).toBe(false);
+    expect(errorOf({ AI_FILE_IMAGE_ENABLED: 'on' })).toContain('AI_FILE_IMAGE_ENABLED phải là true hoặc false');
+  });
+  it('ngoài production: bật được', () => {
+    expect(run({ AI_FILE_IMAGE_ENABLED: 'true' }).AI_FILE_IMAGE_ENABLED).toBe(true);
+  });
+  it('production: chỉ bật khi công tắc đọc tệp production đang mở (đạt K7); không thì TẮT, CRM vẫn khởi động', () => {
+    expect(validateEnv({ ...BASE, ...prod, ...all, AI_FILE_IMAGE_ENABLED: 'true' }, ok).AI_FILE_IMAGE_ENABLED).toBe(true);
+    expect(validateEnv({ ...BASE, ...prod, ...all, AI_FILE_IMAGE_ENABLED: 'true' }, bad).AI_FILE_IMAGE_ENABLED).toBe(false);
+    expect(validateEnv({ ...BASE, ...prod, AI_FILE_IMAGE_ENABLED: 'true' }, ok).AI_FILE_IMAGE_ENABLED).toBe(false);
+  });
+});

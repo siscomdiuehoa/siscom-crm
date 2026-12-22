@@ -1,6 +1,6 @@
 import type { Actor } from '../../../common/auth/actor';
 import { AiProvider, AiProviderError, AiProviderErrorKind, AiProviderRegistry, generateChecked } from '../provider/ai-provider';
-import { NeutralMessage, NeutralPart, NeutralRequest, NeutralResponse, validateNeutralMessages } from '../provider/neutral';
+import { NeutralImage, NeutralMessage, NeutralPart, NeutralRequest, NeutralResponse, validateNeutralImages, validateNeutralMessages } from '../provider/neutral';
 import { ModelPrice, costMicroUsd, maxBillableAttempts, reserveMicroUsd } from './budget';
 import { DataClass, Provenance, SourceRef, emptyProvenance, isRestricted, mergeProvenance, normalizeClasses, sealProvenance, sourceRefKey } from './data-policy';
 import { AI_EGRESS_ALLOWED_CLASSES, ApprovedExternal, EGRESS_CODES, EgressCode, EgressMeta, approvedPromptClass, checkEgress, isInProcess } from './egress';
@@ -55,7 +55,16 @@ export interface AgentRunInput {
   conversationId: string;
   text: string;
   requestId: string | null;
+  // Ảnh đính kèm câu hỏi (AI đọc ảnh yêu cầu báo giá, Owner chốt 22/12/2026). Lượt có ảnh là lượt MỘT LẦN: không nạp lịch
+  // sử, không đưa công cụ, ảnh không được lưu ở bất kỳ đâu (chỉ chữ của câu hỏi được lưu), và lượt mang lớp CUSTOMER_DATA
+  // không gắn nguồn nên không bao giờ được nạp lại hay hiện lại.
+  images?: readonly NeutralImage[];
 }
+
+// Số "token vào" giữ chỗ cho MỘT ảnh khi tính kích thước ngữ cảnh và hạn mức, thay cho số byte của ảnh (ảnh tính tiền theo
+// điểm ảnh, không theo byte). Đặt cao hơn hẳn mức một ảnh cạnh dài 1.600 điểm ảnh thường tốn; chi phí ghi nhận khi đóng lượt
+// luôn là số token nhà cung cấp báo.
+export const IMAGE_TOKEN_RESERVE = 8_000;
 
 export const RUN_REJECT_REASONS = [
   'EMPTY_INPUT',
@@ -71,6 +80,7 @@ export const RUN_REJECT_REASONS = [
   CONVERSATION_FULL,
   'RATE_LIMITED_MINUTE',
   'RATE_LIMITED_DAY',
+  'IMAGE_INVALID',
   ...EGRESS_CODES,
 ] as const;
 export type RunRejectReason = (typeof RUN_REJECT_REASONS)[number];
@@ -89,6 +99,8 @@ const NOTHING_APPROVED: ApprovedExternal = Object.freeze({ prompts: [], systemPr
 // Đứng thay cho một nhà cung cấp không lấy được khi kiểm chính sách đi ra: coi là bên ngoài; không bao giờ được gọi.
 const EXTERNAL_PLACEHOLDER: AiProvider = { key: 'unknown', isExternal: true, generate: () => Promise.reject(new Error('AI_EGRESS_PLACEHOLDER')) };
 const size = (v: unknown): number => Buffer.byteLength(JSON.stringify(v), 'utf8');
+// Kích thước một yêu cầu: phần chữ tính theo byte, mỗi ảnh tính theo mức giữ chỗ cố định.
+const requestSize = (req: NeutralRequest): number => size({ ...req, images: undefined }) + (req.images?.length ?? 0) * IMAGE_TOKEN_RESERVE;
 const textPart = (text: string): NeutralPart => ({ type: 'text', text });
 
 interface Turn {
@@ -249,6 +261,9 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
   // ── Các phép kiểm trước khi tạo lượt: không tốn tiền, không ghi gì. ──
   if (typeof input.text !== 'string' || !input.text.trim()) return { status: 'REJECTED', reason: 'EMPTY_INPUT' };
   if (input.text.length > limits.maxInputChars) return { status: 'REJECTED', reason: 'INPUT_TOO_LONG' };
+  // Ảnh sai dạng (số lượng, loại, không phải base64, quá lớn, có trường lạ): từ chối trước mọi việc khác.
+  const images: NeutralImage[] | null = input.images === undefined ? null : input.images.map((i) => ({ ...i }));
+  if (images !== null && validateNeutralImages(images).length > 0) return { status: 'REJECTED', reason: 'IMAGE_INVALID' };
 
   const usePermission = AGENT_USE_PERMISSION[input.agentCode];
   if (!usePermission || deps.permissions.scopeFor(actor, usePermission) === null) return { status: 'REJECTED', reason: 'FORBIDDEN' };
@@ -266,6 +281,8 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
   if (inputClasses === null) return { status: 'REJECTED', reason: 'INPUT_CHECK_FAILED' };
   if (inputClasses.some(isRestricted)) return { status: 'REJECTED', reason: 'INPUT_RESTRICTED' };
   if (!inputClasses.every((c) => deps.permissions.canSeeClass(actor, c))) return { status: 'REJECTED', reason: 'INPUT_CHECK_FAILED' };
+  // Không ai đọc được nội dung ảnh trước khi gửi, nên ảnh được coi là dữ liệu khách hàng: người hỏi phải được xem lớp đó.
+  if (images !== null && deps.permissions.canSeeClass(actor, 'CUSTOMER_DATA') !== true) return { status: 'REJECTED', reason: 'INPUT_CHECK_FAILED' };
 
   const agent = await deps.agents.get(input.agentCode);
   const version: AgentVersion | null = agent && agent.isEnabled ? agent.currentVersion : null;
@@ -286,6 +303,9 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
     }
   };
 
+  // Lượt có ảnh: mọi model có thể được dùng đều phải thuộc adapter khai đọc được ảnh.
+  if (images !== null && ![version.model, ...(fallback ? [fallback] : [])].every((m) => providerOf(m.providerKey)?.supportsImages === true)) return { status: 'REJECTED', reason: 'PROVIDER_NOT_CONFIGURED' };
+
   // ── Chính sách dữ liệu đi ra (SEC-02). Có model nào của cấu hình là nhà cung cấp bên ngoài thì câu hỏi phải nằm NGUYÊN VĂN
   // trong danh sách Owner đã duyệt, mang lớp Owner khai, và lớp đó phải nằm trong danh sách được phép đi ra. ──
   const approved = deps.egressApproved ?? NOTHING_APPROVED;
@@ -302,15 +322,18 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
     messageClasses = normalizeClasses([...inputClasses, declared]) ?? [declared];
   }
   // Câu hỏi không gắn với đối tượng nguồn nào: có dữ liệu khách hàng thì lượt này không được tái dùng (mục 3.11).
-  const inputProvenance = sealProvenance({ dataClasses: messageClasses, sourceRefs: [], isReusable: true });
+  // Lượt có ảnh: những gì được LƯU (câu hỏi, câu trả lời) mang thêm lớp CUSTOMER_DATA và không tái dùng. Lớp của phần CHỮ đi
+  // ra (messageClasses) không đổi: ảnh qua cổng ra bằng công tắc riêng (EGRESS_IMAGE), không bằng lớp của chữ.
+  const storedClasses: DataClass[] = images === null ? messageClasses : normalizeClasses([...messageClasses, 'CUSTOMER_DATA']) ?? ['CUSTOMER_DATA'];
+  const inputProvenance = sealProvenance({ dataClasses: storedClasses, sourceRefs: [], isReusable: images === null });
 
   // ── Dựng ngữ cảnh TRƯỚC khi tạo lượt: bị chặn bởi chính sách đi ra thì không ghi gì cả. ──
   // Danh sách công cụ theo quyền của người hỏi (lần kiểm thứ nhất). Model không dùng được công cụ thì không đưa công cụ nào.
-  const offered: OfferedTool[] = version.model.supportsTools ? offerTools(deps.tools, version.toolCodes, actor, deps.permissions) : [];
+  const offered: OfferedTool[] = version.model.supportsTools && images === null ? offerTools(deps.tools, version.toolCodes, actor, deps.permissions) : [];
   const tools = offered.map((t) => t.neutral);
   const userMessage: NeutralMessage = { role: 'user', parts: [textPart(input.text)] };
   const fixedBytes = size({ system: version.systemPrompt, tools, user: userMessage });
-  const history = await loadHistory(conversation.id, actor, deps, limits, limits.maxContextBytes - fixedBytes);
+  const history: LoadedHistory = images === null ? await loadHistory(conversation.id, actor, deps, limits, limits.maxContextBytes - fixedBytes) : { items: [], messages: [], provenance: emptyProvenance() };
   const produced: NeutralMessage[] = [];
   const buildRequest = (m: ModelRef, requestId: string): NeutralRequest => ({
     model: m.modelId,
@@ -319,6 +342,7 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
     tools: m.supportsTools ? tools : [],
     maxOutputTokens: version.maxOutputTokens,
     requestId,
+    ...(images === null ? {} : { images }),
   });
   const egressMeta = (): EgressMeta[] => [
     ...history.items.map((m): EgressMeta => ({ origin: 'history', dataClasses: m.dataClasses, runOrigin: m.runOrigin })),
@@ -445,7 +469,7 @@ export async function runAgentTurn(deps: AgentRunDeps, input: AgentRunInput): Pr
 
       calls += 1;
       const req = buildRequest(model, `${runId}:${calls}`);
-      if (size(req) > limits.maxContextBytes) return await stop('FAILED', 'CONTEXT_TOO_LARGE');
+      if (requestSize(req) > limits.maxContextBytes) return await stop('FAILED', 'CONTEXT_TOO_LARGE');
       const blocked = egressOf(model, req);
       if (blocked !== null) return await stop('FAILED', blocked);
 

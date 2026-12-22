@@ -79,6 +79,17 @@ export function createQuotesController(repo, describe, hooks = {}) {
     },
     // Phần 2: body = { readId, selection: { confirmRfq, extraColumns, texts }, context: aiContext(...) }. Xem trước không gọi AI.
     async filePreview(body) { try { return { ok: true, data: await repo.quoteFile('POST', '/quote-file/preview', body) }; } catch (e) { return { ok: false, error: err(e) }; } },
+    // AI đọc ẢNH yêu cầu báo giá (Owner chốt 22/12/2026): blob = ảnh ĐÃ thu nhỏ ở trình duyệt; context = aiContext(...). Chỉ gọi
+    // sau khi người dùng đánh dấu ô xác nhận (máy chủ kiểm lại trường confirm).
+    async fileImageSuggest(blob, context) {
+      try {
+        const fd = new FormData();
+        fd.append('confirm', 'true');
+        fd.append('context', JSON.stringify(context || {}));
+        fd.append('file', blob, 'anh-yeu-cau.jpg');
+        return { ok: true, data: await repo.quoteFile('POST', '/quote-file/image-suggest', fd, { form: true }) };
+      } catch (e) { return { ok: false, error: err(e) }; }
+    },
     async fileSuggest(body) { try { return { ok: true, data: await repo.quoteFile('POST', '/quote-file/suggest', body) }; } catch (e) { return { ok: false, error: err(e) }; } },
     // ───── Bảng giá (docs/PRICE_LIST_DESIGN.md) ─────
     // Người lập báo giá: tìm model (chỉ GIÁ BÁN) + số hàng của các dòng bảng giá đang có. Quản trị (quote.cost): xem / tải / áp dụng / hệ số.

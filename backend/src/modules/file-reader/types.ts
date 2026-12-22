@@ -4,7 +4,8 @@
 
 export const EXTRACT_VERSION = 1;
 
-export type FileKind = 'xlsx' | 'docx' | 'pdf';
+// 'xls' = Excel đời cũ (BIFF8); cùng khuôn bảng với 'xlsx' nhưng không có nội dung công thức.
+export type FileKind = 'xlsx' | 'xls' | 'docx' | 'pdf';
 
 // Mã lỗi cố định trả cho người dùng. Không bao giờ kèm nội dung tệp (Phần A mục 5).
 export type ReadErrorCode =

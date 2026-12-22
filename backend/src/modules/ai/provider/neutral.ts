@@ -29,6 +29,20 @@ export interface NeutralTool {
   inputSchema: JsonObject;
 }
 
+// Ảnh đính kèm của MỘT yêu cầu (Owner chốt 22/12/2026: AI đọc ảnh yêu cầu báo giá). Cố ý KHÔNG phải một loại NeutralPart:
+// tin nhắn là thứ được lưu làm trí nhớ, còn ảnh thì không bao giờ được lưu. Ảnh chỉ sống trong yêu cầu đang gửi, thuộc về
+// tin của người dùng duy nhất trong yêu cầu đó.
+export const NEUTRAL_IMAGE_MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export type NeutralImageMediaType = (typeof NEUTRAL_IMAGE_MEDIA_TYPES)[number];
+export interface NeutralImage {
+  mediaType: NeutralImageMediaType;
+  // Nội dung ảnh, mã hoá base64 chuẩn (không tiền tố "data:").
+  data: string;
+}
+export const MAX_REQUEST_IMAGES = 1;
+// 3 MB ảnh gốc ~ 4 triệu ký tự base64; trần đặt rộng hơn một chút.
+export const MAX_IMAGE_BASE64_CHARS = 4_200_000;
+
 export interface NeutralRequest {
   model: string;
   system: string;
@@ -37,6 +51,8 @@ export interface NeutralRequest {
   maxOutputTokens: number;
   temperature?: number;
   requestId: string;
+  // Chỉ hợp lệ khi yêu cầu có đúng MỘT tin (của người dùng) và không có công cụ.
+  images?: NeutralImage[];
 }
 
 export interface NeutralToolCall {
@@ -275,6 +291,26 @@ function checkMessages(messages: unknown, issues: Issues): NeutralRole | null {
   return prevRole;
 }
 
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+// Kiểm danh sách ảnh. Lỗi chỉ nêu vị trí và mã; không bao giờ mang dữ liệu ảnh.
+function checkImages(images: unknown, issues: Issues): void {
+  if (!Array.isArray(images)) { push(issues, 'images', 'NOT_LIST'); return; }
+  if (images.length < 1 || images.length > MAX_REQUEST_IMAGES) { push(issues, 'images', 'OUT_OF_RANGE'); return; }
+  images.forEach((img: unknown, i: number) => {
+    const at = `images[${i}]`;
+    if (!isObject(img)) { push(issues, at, 'NOT_OBJECT'); return; }
+    checkKeys(img, ['mediaType', 'data'], at, issues);
+    if (typeof img.mediaType !== 'string' || !(NEUTRAL_IMAGE_MEDIA_TYPES as readonly string[]).includes(img.mediaType)) push(issues, `${at}.mediaType`, 'BAD_TYPE');
+    if (typeof img.data !== 'string' || img.data.length === 0) push(issues, `${at}.data`, 'BAD_TYPE');
+    else if (img.data.length > MAX_IMAGE_BASE64_CHARS) push(issues, `${at}.data`, 'OUT_OF_RANGE');
+    else if (img.data.length % 4 !== 0 || !BASE64.test(img.data)) push(issues, `${at}.data`, 'BAD_TYPE');
+  });
+}
+// Dùng cho nơi nhận ảnh từ bên ngoài bộ chạy (kiểm trước khi làm bất cứ việc gì khác).
+export function validateNeutralImages(images: unknown): NeutralIssue[] {
+  return guarded('images', (issues) => { checkImages(images, issues); });
+}
+
 // Kiểm một lịch sử hội thoại đầy đủ. Trả về danh sách lỗi (rỗng = hợp lệ); không bao giờ ném.
 export function validateNeutralMessages(messages: unknown): NeutralIssue[] {
   return guarded('messages', (issues) => { checkMessages(messages, issues); });
@@ -283,7 +319,7 @@ export function validateNeutralMessages(messages: unknown): NeutralIssue[] {
 export function validateNeutralRequest(req: unknown): NeutralIssue[] {
   return guarded('request', (issues) => {
     if (!isObject(req)) { push(issues, 'request', 'NOT_OBJECT'); return; }
-    checkKeys(req, ['model', 'system', 'messages', 'tools', 'maxOutputTokens', 'temperature', 'requestId'], 'request', issues);
+    checkKeys(req, ['model', 'system', 'messages', 'tools', 'maxOutputTokens', 'temperature', 'requestId', 'images'], 'request', issues);
 
     if (typeof req.model !== 'string' || !req.model.trim()) push(issues, 'model', 'REQUIRED');
     if (typeof req.requestId !== 'string' || !req.requestId.trim()) push(issues, 'requestId', 'REQUIRED');
@@ -313,6 +349,13 @@ export function validateNeutralRequest(req: unknown): NeutralIssue[] {
     const lastRole = checkMessages(req.messages, issues);
     // Yêu cầu gửi model phải dừng ở lượt của người dùng hoặc ngay sau khi đủ kết quả công cụ.
     if (issues.length === before && lastRole === 'assistant') push(issues, 'messages', 'BAD_TURN_ORDER');
+
+    if (req.images !== undefined) {
+      // Ảnh chỉ đi với yêu cầu một tin, không công cụ: không lịch sử nào đi cùng ảnh, và model không gọi được công cụ khi đang giữ ảnh.
+      const single = Array.isArray(req.messages) && req.messages.length === 1 && Array.isArray(req.tools) && req.tools.length === 0;
+      if (!single) push(issues, 'images', 'BAD_TURN_ORDER');
+      else checkImages(req.images, issues);
+    }
   });
 }
 
