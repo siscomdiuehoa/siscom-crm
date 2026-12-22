@@ -47,6 +47,7 @@ const RETRYABLE: readonly AiProviderErrorKind[] = ['RATE_LIMITED', 'UNAVAILABLE'
 
 type WireBlock =
   | { type: 'text'; text: string }
+  | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } }
   | { type: 'tool_use'; id: string; name: string; input: JsonObject }
   | { type: 'tool_result'; tool_use_id: string; content: string; is_error?: true };
 type WireMessage = { role: 'user' | 'assistant'; content: WireBlock[] };
@@ -105,6 +106,8 @@ function toWireMessages(req: NeutralRequest): WireMessage[] {
       }
     }
     if (blocks.length === 0) continue;
+    // Ảnh đính kèm thuộc về tin duy nhất của yêu cầu (tầng trên đã kiểm: có ảnh thì chỉ có một tin của người dùng). Ảnh đặt trước chữ.
+    if (req.images && out.length === 0 && role === 'user') blocks.unshift(...req.images.map((i): WireBlock => ({ type: 'image', source: { type: 'base64', media_type: i.mediaType, data: i.data } })));
     const last = out[out.length - 1];
     if (last && last.role === role) last.content.push(...blocks);
     else out.push({ role, content: blocks });
@@ -202,6 +205,7 @@ const sleep = (ms: number, signal?: AbortSignal): Promise<void> =>
 export class AnthropicAiProvider implements AiProvider {
   readonly key = ANTHROPIC_PROVIDER_KEY;
   readonly isExternal = true;
+  readonly supportsImages = true;
   readonly endpoint: string;
   // Trường riêng thật của JavaScript: không hiện trong JSON.stringify, Object.entries hay khi in đối tượng ra nhật ký.
   readonly #apiKey: string;

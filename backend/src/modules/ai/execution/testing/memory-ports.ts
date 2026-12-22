@@ -317,6 +317,8 @@ export class ScriptedProvider implements AiProvider {
   private readonly script: ScriptStep[];
   // Mặc định là nhà cung cấp trong tiến trình (như adapter giả); bài kiểm chính sách dữ liệu đi ra đặt true.
   isExternal = false;
+  // Mặc định không đọc ảnh (như adapter giả); bài kiểm ảnh đặt true.
+  supportsImages?: boolean;
 
   constructor(readonly key: string, script: ScriptStep[] = [], readonly maxAttemptsPerCall?: number, readonly verifiedServedModels?: Readonly<Record<string, readonly string[]>>) {
     this.script = [...script];

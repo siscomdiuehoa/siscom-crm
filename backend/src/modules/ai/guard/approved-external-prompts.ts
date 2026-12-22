@@ -82,17 +82,21 @@ export interface ApprovedExternalOptions {
   databaseUrl: string | undefined;
   // Đã qua validateEnv (production: chỉ true khi đạt K7). Không truyền = tắt.
   productionFileReader?: boolean;
+  // AI_FILE_IMAGE_ENABLED đã qua validateEnv. Chỉ có tác dụng CÙNG một chế độ gửi chữ tự do ở dưới; đứng riêng không mở gì.
+  imageInput?: boolean;
 }
 
 // Bộ câu được gửi ra ngoài cho tiến trình này. Chế độ bản thử bật CHỈ KHI đủ ba điều kiện: cờ bật (đúng kiểu boolean true),
 // không phải production, database là database thử. Thiếu một điều: trả đúng APPROVED_EXTERNAL (hành vi cũ).
 export function buildApprovedExternal(opts: ApprovedExternalOptions): ApprovedExternal {
+  const image = opts.imageInput === true ? { imageInput: true as const } : {};
   // Chế độ production (AI đọc tệp): chỉ lời dẫn production của Agent bán hàng. Không cộng dồn với chế độ bản thử.
   if (opts.productionFileReader === true && opts.trialFreeInput !== true) {
     return Object.freeze({
       prompts: APPROVED_EXTERNAL.prompts,
       systemPrompts: Object.freeze([...APPROVED_EXTERNAL.systemPrompts, ...PRODUCTION_SYSTEM_PROMPTS]),
       freeTextClass: 'INTERNAL_KNOWLEDGE' as const,
+      ...image,
     });
   }
   if (opts.trialFreeInput !== true) return APPROVED_EXTERNAL;
@@ -102,5 +106,6 @@ export function buildApprovedExternal(opts: ApprovedExternalOptions): ApprovedEx
     prompts: APPROVED_EXTERNAL.prompts,
     systemPrompts: Object.freeze([...APPROVED_EXTERNAL.systemPrompts, ...TRIAL_SYSTEM_PROMPTS]),
     freeTextClass: 'INTERNAL_KNOWLEDGE' as const,
+    ...image,
   });
 }

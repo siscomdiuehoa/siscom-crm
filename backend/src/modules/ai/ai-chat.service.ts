@@ -8,6 +8,7 @@ import { DataClass } from './execution/data-policy';
 import { AI_HISTORY_MESSAGE_WINDOW } from './execution/limits';
 import { AGENT_CODES, AGENT_USE_PERMISSION, AgentCode, SourceAccessPort } from './execution/ports';
 import { ToolRegistry } from './execution/tool';
+import type { NeutralImage } from './provider/neutral';
 import { APPROVED_EXTERNAL } from './guard/approved-external-prompts';
 import type { ApprovedExternal } from './execution/egress';
 import { RuleInputGuard } from './guard/input-guard';
@@ -90,6 +91,8 @@ const REJECT_HTTP: Record<RunRejectReason, [number, string]> = {
   EGRESS_HISTORY: [422, 'Lịch sử cuộc trò chuyện không được gửi tới nhà cung cấp AI bên ngoài. Hãy mở cuộc trò chuyện mới.'],
   EGRESS_INPUT: [422, 'Câu hỏi không được gửi tới nhà cung cấp AI bên ngoài.'],
   EGRESS_TOOLS: [422, 'Công cụ không được dùng với nhà cung cấp AI bên ngoài.'],
+  EGRESS_IMAGE: [422, 'Tính năng AI đọc ảnh chưa được bật.'],
+  IMAGE_INVALID: [400, 'Ảnh gửi kèm không đúng dạng.'],
 };
 // Lý do từ chối liên quan tới NỘI DUNG câu hỏi: ghi nhật ký (không có câu hỏi) để theo dõi.
 const CONTENT_REASONS: readonly RunRejectReason[] = ['INPUT_RESTRICTED', 'INPUT_CHECK_FAILED', 'INPUT_NOT_APPROVED_FOR_EXTERNAL', 'INPUT_NOT_ALLOWED_FOR_PROVIDER', 'EGRESS_SYSTEM_PROMPT', 'EGRESS_HISTORY', 'EGRESS_INPUT', 'EGRESS_TOOLS'];
@@ -196,7 +199,8 @@ export class AiChatService {
     return { ...conv, messages };
   }
 
-  async sendMessage(ctx: RequestCtx, id: string, text: string): Promise<{ runId: string; text: string; truncated: boolean; dataClasses: DataClass[] }> {
+  // images: ảnh đính kèm của riêng lượt này (AI đọc ảnh yêu cầu báo giá); không được lưu, xem AgentRunInput.images.
+  async sendMessage(ctx: RequestCtx, id: string, text: string, images?: readonly NeutralImage[]): Promise<{ runId: string; text: string; truncated: boolean; dataClasses: DataClass[] }> {
     const conv = await this.ownConversation(ctx, id);
     if (!this.canUse(ctx, conv.agentCode)) throw fail(403, 'FORBIDDEN', 'Bạn không có quyền dùng Agent này.');
     const at = Date.now();
@@ -204,7 +208,7 @@ export class AiChatService {
 
     const result: AgentRunResult = await runAgentTurn(
       { agents: this.agents, conversations: this.conversations, access: this.access, permissions: this.gate, inputGuard: this.inputGuard, runs: this.runs, tools: this.tools, providers: this.providers, workerId: this.workerId, egressApproved: this.egressApproved },
-      { actor: ctx.actor, agentCode: conv.agentCode, conversationId: conv.id, text, requestId: typeof ctx.requestId === 'string' ? ctx.requestId.slice(0, 64) : null },
+      { actor: ctx.actor, agentCode: conv.agentCode, conversationId: conv.id, text, requestId: typeof ctx.requestId === 'string' ? ctx.requestId.slice(0, 64) : null, ...(images === undefined ? {} : { images }) },
     );
 
     switch (result.status) {

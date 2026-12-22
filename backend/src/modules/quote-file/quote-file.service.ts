@@ -94,9 +94,15 @@ export class QuoteFileService {
     return this.enabled() && on(this.config, 'AI_CHAT_ENABLED') && mode && this.canUse(ctx);
   }
 
-  status(ctx: RequestCtx): { enabled: boolean; ai: boolean } {
+  // AI đọc ẢNH yêu cầu báo giá (Owner chốt 22/12/2026): cùng điều kiện với nút AI, thêm công tắc riêng AI_FILE_IMAGE_ENABLED
+  // (mặc định tắt). Ảnh không qua được cổng kiểm chữ nên có công tắc của riêng nó.
+  imageAllowed(ctx: RequestCtx): boolean {
+    return this.aiAllowed(ctx) && on(this.config, 'AI_FILE_IMAGE_ENABLED');
+  }
+
+  status(ctx: RequestCtx): { enabled: boolean; ai: boolean; image: boolean } {
     const enabled = this.enabled() && this.canUse(ctx);
-    return { enabled, ai: enabled && this.aiAllowed(ctx) };
+    return { enabled, ai: enabled && this.aiAllowed(ctx), image: enabled && this.imageAllowed(ctx) };
   }
 
   async read(ctx: RequestCtx, file: UploadedFileLike | undefined, signal?: AbortSignal): Promise<ReadResult> {

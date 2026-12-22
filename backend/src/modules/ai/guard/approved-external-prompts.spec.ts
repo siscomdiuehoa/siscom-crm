@@ -85,3 +85,17 @@ describe('TRIAL_SYSTEM_PROMPTS — cách trình bày', () => {
     for (const s of TRIAL_SYSTEM_PROMPTS) expect(s.text).toContain('không dùng ký hiệu định dạng như ** hay #');
   });
 });
+
+describe('buildApprovedExternal — công tắc ảnh (AI_FILE_IMAGE_ENABLED, Owner chốt 22/12/2026)', () => {
+  it('chỉ mở cùng chế độ gửi chữ tự do (bản thử hoặc production đọc tệp); đứng riêng thì vô tác dụng', () => {
+    expect(buildApprovedExternal({ nodeEnv: 'development', trialFreeInput: false, databaseUrl: TEST_DB, imageInput: true })).toBe(APPROVED_EXTERNAL);
+    expect(buildApprovedExternal({ nodeEnv: 'development', trialFreeInput: true, databaseUrl: TEST_DB, imageInput: true }).imageInput).toBe(true);
+    expect(buildApprovedExternal({ nodeEnv: 'production', trialFreeInput: false, databaseUrl: PROD_DB, productionFileReader: true, imageInput: true }).imageInput).toBe(true);
+    expect(buildApprovedExternal({ nodeEnv: 'production', trialFreeInput: true, databaseUrl: PROD_DB, imageInput: true })).toBe(APPROVED_EXTERNAL);
+  });
+  it('mặc định tắt; giá trị không phải boolean true không mở', () => {
+    expect(buildApprovedExternal({ nodeEnv: 'development', trialFreeInput: true, databaseUrl: TEST_DB }).imageInput).toBeUndefined();
+    expect(buildApprovedExternal({ nodeEnv: 'production', trialFreeInput: false, databaseUrl: PROD_DB, productionFileReader: true }).imageInput).toBeUndefined();
+    expect(buildApprovedExternal({ nodeEnv: 'development', trialFreeInput: true, databaseUrl: TEST_DB, imageInput: 'true' as never }).imageInput).toBeUndefined();
+  });
+});

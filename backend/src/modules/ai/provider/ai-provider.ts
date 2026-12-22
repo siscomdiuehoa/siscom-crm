@@ -15,6 +15,9 @@ export interface AiProvider {
   // (PR284-R2-AUDIT-01). Chỉ thêm một dòng sau khi đã đối chiếu bảng giá của nhà cung cấp. Không khai = chỉ mã trùng khít
   // mới được coi là cùng đơn giá; tên giống phần đầu không được suy ra là cùng giá.
   readonly verifiedServedModels?: Readonly<Record<string, readonly string[]>>;
+  // true = adapter gửi được ảnh đính kèm (NeutralRequest.images). Không khai = không: bộ chạy từ chối lượt có ảnh, để một
+  // adapter không biết về ảnh không âm thầm bỏ ảnh rồi trả lời như thể đã đọc.
+  readonly supportsImages?: boolean;
   generate(req: NeutralRequest, opts?: { signal?: AbortSignal }): Promise<NeutralResponse>;
 }
 

@@ -140,7 +140,14 @@ function validateAiEnv(str: (k: string) => string, nodeEnv: string, errors: stri
   if (fileReaderRaw !== 'true' && fileReaderRaw !== 'false') errors.push('QUOTE_FILE_READER_ENABLED phải là true hoặc false');
   if (fileReaderRaw === 'true' && !prodOpen && !prodForced) errors.push('Môi trường production chưa được phép đặt QUOTE_FILE_READER_ENABLED=true');
 
+  // AI đọc ẢNH yêu cầu báo giá (Owner chốt 22/12/2026). Công tắc riêng, mặc định TẮT. Ảnh không quét được bằng bộ chặn chữ,
+  // nên bật công tắc này là chấp nhận ảnh của khách đi tới nhà cung cấp AI (người dùng vẫn phải xác nhận từng ảnh).
+  // Production: chỉ có hiệu lực khi công tắc đọc tệp production đang mở (đã đạt K7); không thì tắt, không báo lỗi.
+  const imageRaw = (str('AI_FILE_IMAGE_ENABLED') || 'false').toLowerCase();
+  if (imageRaw !== 'true' && imageRaw !== 'false') errors.push('AI_FILE_IMAGE_ENABLED phải là true hoặc false');
+
   return {
+    AI_FILE_IMAGE_ENABLED: imageRaw === 'true' && (nodeEnv !== 'production' || prodReader),
     AI_PRODUCTION_FILE_READER: prodReader,
     AI_PRODUCTION_BLOCKED: prodBlocked,
     QUOTE_FILE_READER_ENABLED: fileReaderRaw === 'true' && !prodForced,

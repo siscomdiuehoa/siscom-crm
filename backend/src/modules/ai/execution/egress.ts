@@ -25,6 +25,11 @@ export interface ApprovedExternal {
   // InputGuard nhận diện phải được phép, lịch sử phải chắc do nhà cung cấp bên ngoài sinh ra, không có công cụ. Chỉ
   // buildApprovedExternal (guard/approved-external-prompts.ts) đặt trường này, và không bao giờ ở production.
   freeTextClass?: DataClass;
+  // Owner chốt 22/12/2026 ("Phần ảnh thì viết cho AI đọc"): cho phép gửi ẢNH yêu cầu báo giá của khách tới nhà cung cấp bên
+  // ngoài. Ảnh KHÔNG quét được bằng bộ chặn chữ (không che được điện thoại, email, không nhận ra số tiền), nên đây là ngoại lệ
+  // có chủ đích của chính sách "dữ liệu khách hàng không đi ra", bật bằng công tắc riêng AI_FILE_IMAGE_ENABLED và người dùng
+  // phải xác nhận từng ảnh. Chỉ đúng boolean true mới mở. Chỉ buildApprovedExternal đặt trường này.
+  imageInput?: boolean;
 }
 
 export type EgressOrigin = 'history' | 'input' | 'produced';
@@ -36,7 +41,7 @@ export interface EgressMeta {
   runOrigin: RunOrigin | null;
 }
 
-export const EGRESS_CODES = ['INPUT_NOT_APPROVED_FOR_EXTERNAL', 'INPUT_NOT_ALLOWED_FOR_PROVIDER', 'EGRESS_SYSTEM_PROMPT', 'EGRESS_HISTORY', 'EGRESS_INPUT', 'EGRESS_TOOLS'] as const;
+export const EGRESS_CODES = ['INPUT_NOT_APPROVED_FOR_EXTERNAL', 'INPUT_NOT_ALLOWED_FOR_PROVIDER', 'EGRESS_SYSTEM_PROMPT', 'EGRESS_HISTORY', 'EGRESS_INPUT', 'EGRESS_TOOLS', 'EGRESS_IMAGE'] as const;
 export type EgressCode = (typeof EGRESS_CODES)[number];
 export type EgressVerdict = { ok: true } | { ok: false; code: EgressCode };
 
@@ -71,6 +76,8 @@ export function checkEgress(req: NeutralRequest, meta: readonly EgressMeta[], pr
   if (meta.length !== req.messages.length) return { ok: false, code: 'EGRESS_INPUT' };
   if (req.tools.length > 0) return { ok: false, code: 'EGRESS_TOOLS' };
   if (!isSystemPromptApproved(req.system, approved)) return { ok: false, code: 'EGRESS_SYSTEM_PROMPT' };
+  // Ảnh: chỉ khi công tắc ảnh bật, và chỉ trong yêu cầu một tin là câu vừa hỏi (không lịch sử nào đi cùng ảnh).
+  if (req.images !== undefined && (approved.imageInput !== true || meta.length !== 1 || meta[0].origin !== 'input')) return { ok: false, code: 'EGRESS_IMAGE' };
   for (let i = 0; i < req.messages.length; i += 1) {
     const m = req.messages[i];
     const info = meta[i];

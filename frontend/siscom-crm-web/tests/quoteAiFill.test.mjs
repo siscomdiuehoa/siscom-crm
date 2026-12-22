@@ -3,6 +3,7 @@
 // trống, chèn dòng hàng lên trên khối hàng ghim, tóm tắt tệp đã đọc, kiểm tệp trước khi tải lên. Dữ liệu giả.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { isImageFile, imageTargetSize, MAX_IMAGE_SIDE } from '../src/features/quotes/quoteAiFill.js';
 import { applyAiFill, undoAiFill, headFromContacts, fileSummary, warningTexts, checkPickedFile, AI_HEAD_KEYS, textChoicesFromView, unknownColumnsFromView, issueTexts, aiContext , autoTemplate, fillForTemplate, fileRows, planAutoFill } from '../src/features/quotes/quoteAiFill.js';
 import { emptyLine } from '../src/features/quotes/quotesModel.js';
 
@@ -91,7 +92,27 @@ describe('checkPickedFile', () => {
   });
   it('từ chối loại khác, tệp cũ và tệp quá lớn', () => {
     assert.match(checkPickedFile({ name: 'a.doc', size: 10 }), /\.docx/);
-    assert.match(checkPickedFile({ name: 'anh.jpg', size: 10 }), /ảnh/);
+    assert.match(checkPickedFile({ name: 'anh.jpg', size: 10 }), /chưa bật/);
+    assert.match(checkPickedFile({ name: 'anh.heic', size: 10 }, { image: true }), /JPG, PNG hoặc WEBP/);
+    assert.match(checkPickedFile({ name: 'anh.png', size: 20 * 1024 * 1024 + 1 }, { image: true }), /20 MB/);
+  });
+  it('ảnh JPG / PNG / WEBP: nhận khi máy chủ bật AI đọc ảnh (Owner chốt 22/12/2026)', () => {
+    for (const name of ['Yeu cau.JPG', 'a.jpeg', 'b.png', 'c.webp']) {
+      assert.equal(checkPickedFile({ name, size: 5 * 1024 * 1024 }, { image: true }), null);
+      assert.equal(isImageFile({ name }), true);
+    }
+    assert.equal(isImageFile({ name: 'a.xlsx' }), false);
+    assert.equal(isImageFile({ name: 'a.heic' }), false);
+  });
+  it('thu ảnh về cạnh dài tối đa 1.568 điểm ảnh, giữ tỉ lệ; ảnh nhỏ giữ nguyên', () => {
+    assert.equal(MAX_IMAGE_SIDE, 1568);
+    assert.deepEqual(imageTargetSize(4000, 3000), { width: 1568, height: 1176 });
+    assert.deepEqual(imageTargetSize(3000, 4000), { width: 1176, height: 1568 });
+    assert.deepEqual(imageTargetSize(800, 600), { width: 800, height: 600 });
+    assert.equal(imageTargetSize(0, 600), null);
+  });
+  it('cảnh báo của gợi ý đọc từ ảnh chỉ theo thứ tự dòng', () => {
+    assert.deepEqual(issueTexts([{ source: 3, code: 'MONEY_REMOVED' }], { image: true }), ['Dòng thứ 3 AI đọc từ ảnh: có số tiền — đã bỏ phần đó (Đơn giá luôn để trống).']);
     assert.match(checkPickedFile({ name: 'a.docx', size: 10 * 1024 * 1024 + 1 }), /10 MB/);
     assert.match(checkPickedFile({ name: 'a.docx', size: 0 }), /rỗng/);
   });
@@ -243,5 +264,30 @@ describe('planAutoFill — cùng một model xuất hiện hai lần trong tệp
     const p = planAutoFill(rows, { vrv: ['FX80', 'fx80'] });
     assert.deepEqual(p.lines.map((l) => l.description), ['FX80', 'Dàn lạnh FX80 (khu sảnh)']);
     assert.equal(p.hit, 1); assert.equal(p.plain, 1);
+  });
+});
+
+// Cổng API đọc tệp: thêm đúng một đường cho ảnh (Owner chốt 22/12/2026); đường lạ vẫn bị chặn trước khi gọi máy chủ.
+import { createCustomerApi } from '../src/data/api/customerApiClient.js';
+describe('cổng API /quote-file', () => {
+  const auth = { getState: () => ({ status: 'AUTHENTICATED' }), getAuthHeader: () => 'Bearer test.token-value', handleUnauthorized() {} };
+  const make = () => {
+    const calls = [];
+    const f = async (url, init) => { calls.push({ url: String(url), init }); return new Response(JSON.stringify({ data: { ok: true } }), { status: 200, headers: { 'content-type': 'application/json' } }); };
+    return { api: createCustomerApi({ enabled: true, baseUrl: 'https://crm.example.test/api/v1' }, f, { auth }), calls };
+  };
+  it('nhận /quote-file/image-suggest với FormData (không tự đặt Content-Type)', async () => {
+    const { api, calls } = make();
+    const fd = new FormData(); fd.append('confirm', 'true');
+    await api.quoteFile('POST', '/quote-file/image-suggest', fd, { form: true });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /\/quote-file\/image-suggest$/);
+    assert.equal(calls[0].init.body, fd);
+  });
+  it('đường lạ: từ chối, không gọi máy chủ', async () => {
+    const { api, calls } = make();
+    await assert.rejects(() => api.quoteFile('POST', '/quote-file/image-suggest/x', {}));
+    await assert.rejects(() => api.quoteFile('POST', '/quote-file/anything', {}));
+    assert.equal(calls.length, 0);
   });
 });
