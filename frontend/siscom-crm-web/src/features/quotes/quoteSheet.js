@@ -35,6 +35,15 @@ export function padLines(lines, min) {
   return out;
 }
 
+// Nút "Xoá hết dòng" (Owner 22/12/2026): bảng trở về như lúc mới mở — bảng tính (minRows) có đủ hàng trống, loại báo giá có hàng
+// điền sẵn (starter) thì các hàng đó trở lại nguyên bản, ghim ở cuối; biểu mẫu thường (không bảng tính) thì không còn dòng nào.
+export function clearedLines(starter, minRows) {
+  const pinned = starterLines(starter);
+  return padLines(pinned, minRows ? (starter ? starter.rows : minRows) : pinned.length);
+}
+// Có gì để xoá không: một dòng nhóm, hoặc một dòng hàng đã có nội dung (hàng trống và hàng điền sẵn chưa gõ thêm thì không tính).
+export const hasLineContent = (lines) => (lines || []).some((l) => !!l && !isBlankLine(l));
+
 // Bỏ hàng trống trước khi kiểm / lưu. kept[j] = vị trí trên màn hình của dòng thứ j được gửi đi — để trả lỗi về đúng hàng đang hiện.
 export function stripBlank(lines) {
   const out = []; const kept = [];

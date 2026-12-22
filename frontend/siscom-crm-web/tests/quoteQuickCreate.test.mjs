@@ -406,3 +406,38 @@ describe('Trang Tạo báo giá — loại báo giá mặc định', () => {
     assert.equal(defaultTemplateId(null), '');
   });
 });
+
+// Nút "Xoá hết dòng" (Owner 22/12/2026: "cho 1 nút làm sạch dữ liệu trên bảng tính, khỏi phải xóa từng dòng").
+import { clearedLines, hasLineContent } from '../src/features/quotes/quoteSheet.js';
+describe('Xoá hết dòng của bảng dòng hàng', () => {
+  const item = (o) => ({ kind: 'ITEM', description: '', unit: '', note: '', extra: {}, quantity: '', unitPriceVnd: '', vatPercent: null, costPriceVnd: '', ...o });
+  const ST = { rows: 6, lines: [{ description: 'Vận chuyển', unit: 'chuyến', quantity: '1' }] };
+  it('bảng tính (trang Tạo báo giá): trả về đúng số hàng trống lúc mới mở', () => {
+    const out = clearedLines(null, 15);
+    assert.equal(out.length, 15);
+    assert.ok(out.every(isBlankLine));
+  });
+  it('loại báo giá có hàng điền sẵn: hàng điền sẵn trở lại như lúc mới mở, ghim ở cuối', () => {
+    const out = clearedLines(ST, 15);
+    assert.equal(out.length, 6);
+    assert.deepEqual(out.slice(0, 5).map((l) => l.description), ['', '', '', '', '']);
+    assert.equal(out[5].description, 'Vận chuyển'); assert.equal(out[5].pinned, true); assert.equal(out[5].unitPriceVnd, '');
+  });
+  it('biểu mẫu sửa phiên bản (không phải bảng tính): không còn dòng nào', () => {
+    assert.deepEqual(clearedLines(null, 0), []);
+  });
+  it('mỗi lần trả mảng và dòng mới (không dùng chung đối tượng)', () => {
+    const a = clearedLines(null, 2); const b = clearedLines(null, 2);
+    assert.notEqual(a[0], b[0]); assert.notEqual(a[0], a[1]); assert.notEqual(a[0].extra, a[1].extra);
+  });
+  it('hasLineContent: có gì để xoá không (hàng trống và hàng điền sẵn chưa gõ thì không tính)', () => {
+    assert.equal(hasLineContent(clearedLines(null, 15)), false);
+    assert.equal(hasLineContent(clearedLines(ST, 15)), false);
+    assert.equal(hasLineContent([item({ description: 'Cửa gió' })]), true);
+    assert.equal(hasLineContent([item({ extra: { kt: '800x95' } })]), true);
+    assert.equal(hasLineContent([{ ...item({}), kind: 'SECTION' }]), true);
+    const edited = clearedLines(ST, 15); edited[5] = { ...edited[5], unitPriceVnd: '500.000' };
+    assert.equal(hasLineContent(edited), true);
+    assert.equal(hasLineContent([]), false); assert.equal(hasLineContent(null), false);
+  });
+});
