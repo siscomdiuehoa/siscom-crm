@@ -209,3 +209,43 @@ describe('Q9 — PDF có hình minh hoạ', () => {
     expect(json(on[0])).toContain('Hình ảnh');
   });
 });
+
+// Owner 22/12/2026: "Chỗ ghi chú khi xuất ra file phải có gạch chân, các dòng hàng xem dãn chưa đều, đang lộn xộn".
+describe('Q9 PDF — khối Ghi chú', () => {
+  type Node = { text?: unknown; stack?: Node[]; columns?: Node[]; decoration?: string; bold?: boolean; margin?: number[]; leadingIndent?: number };
+  const TERMS = 'Thông số kỹ thuật: Theo tiêu chuẩn.\n\n  \nBảo hành 01 năm.   \n1. Điều khoản có số thứ tự\n- Điều khoản có gạch đầu dòng\nTrân trọng,\n\n';
+  const notes = (terms: string | null): Node[] => {
+    const def = quotePdfDefinition({ ...fakeVrv('SENT'), terms }, 'BG-0099', logo, null);
+    const block = (def.content as Node[]).find((n) => n.stack?.[0]?.columns?.[0]?.text === 'Ghi chú:');
+    return [block!.stack![0].columns![0], ...block!.stack!.slice(1)];
+  };
+  it('nhãn "Ghi chú:" đậm và gạch chân', () => {
+    expect(notes(TERMS)[0]).toMatchObject({ text: 'Ghi chú:', bold: true, decoration: 'underline' });
+  });
+  it('bỏ dòng trống và khoảng trắng cuối dòng: các dòng cách đều nhau', () => {
+    const lines = notes(TERMS).slice(1);
+    expect(lines.map((n) => n.text)).toEqual(['Thông số kỹ thuật: Theo tiêu chuẩn.', 'Bảo hành 01 năm.', '1. Điều khoản có số thứ tự', '- Điều khoản có gạch đầu dòng', 'Trân trọng,']);
+    expect(new Set(lines.map((n) => n.margin![1])).size).toBe(1);
+    expect(new Set(lines.map((n) => n.margin![3])).size).toBe(1);
+  });
+  it('dòng thường xuống hàng thẳng lề với dòng đầu; dòng có số thứ tự / gạch đầu dòng thì phần sau thụt vào sau dấu', () => {
+    const [plain, , numbered, dashed] = notes(TERMS).slice(1);
+    expect(plain.leadingIndent).toBeUndefined();
+    expect(numbered.leadingIndent).toBeLessThan(0);
+    expect(dashed.leadingIndent).toBeLessThan(0);
+    expect(numbered.margin![0] + numbered.leadingIndent!).toBeCloseTo(plain.margin![0]);
+  });
+  // Owner 22/12/2026: "ghi chú chưa dài quá ô kẻ thì cho nó cùng 1 hàng" — dòng ghi chú trải hết bề ngang bảng, không bị ô "Hiệu lực đến" ép hẹp.
+  it('các dòng ghi chú nằm NGOÀI hàng có "Hiệu lực đến" nên rộng bằng cả bảng', () => {
+    const def = quotePdfDefinition({ ...fakeVrv('SENT'), terms: TERMS }, 'BG-0099', logo, null);
+    const block = (def.content as Node[]).find((n) => n.stack?.[0]?.columns?.[0]?.text === 'Ghi chú:')!;
+    expect(json(block.stack![0])).toContain('Hiệu lực đến');
+    expect(json(block.stack![0])).not.toContain('Bảo hành');
+    expect(block.stack!.slice(1).every((n) => typeof n.text === 'string' && !n.columns)).toBe(true);
+    expect((block as { unbreakable?: boolean }).unbreakable).toBe(true);
+  });
+  it('không có ghi chú: chỉ còn nhãn', () => {
+    expect(notes(null)).toHaveLength(1);
+    expect(notes(' \n \n')).toHaveLength(1);
+  });
+});

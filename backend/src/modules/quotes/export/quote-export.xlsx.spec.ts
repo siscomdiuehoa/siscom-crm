@@ -169,3 +169,32 @@ describe('Q10 — Excel có hình minh hoạ', () => {
     expect([...f.keys()].filter((k) => k.startsWith('xl/media/'))).toEqual(['xl/media/image1.png']);
   });
 });
+
+// Owner 22/12/2026: nhãn "Ghi chú:" gạch chân; bỏ dòng trống trong ghi chú để các dòng cách đều.
+describe('Q10 Excel — khối Ghi chú', () => {
+  const f = unzip(buildQuoteXlsx({ ...fakeVrv(), terms: 'Dòng một\n\n   \nDòng hai   \nTrân trọng,\n' }, 'BG-0099', PNG));
+  const sheet = f.get('xl/worksheets/sheet1.xml')!;
+  const styles = f.get('xl/styles.xml')!;
+  const hit = (text: string) => [...sheet.matchAll(/<c r="[A-Z]+(\d+)" s="(\d+)" t="inlineStr"><is><t xml:space="preserve">([^<]*)<\/t>/g)].find((x) => x[3] === text);
+  const rowOf = (text: string) => Number(hit(text)?.[1]);
+  const styleOfText = (text: string) => Number(hit(text)?.[2]);
+  it('nhãn "Ghi chú:" dùng phông đậm có gạch chân', () => {
+    const xfs = [...styles.match(/<cellXfs[^>]*>(.*)<\/cellXfs>/)![1].matchAll(/<xf [^>]*fontId="(\d+)"/g)].map((m) => Number(m[1]));
+    const fonts = [...styles.match(/<fonts[^>]*>(.*)<\/fonts>/)![1].matchAll(/<font>(.*?)<\/font>/g)].map((m) => m[1]);
+    const font = fonts[xfs[styleOfText('Ghi chú:')]];
+    expect(font).toContain('<b/>');
+    expect(font).toContain('<u/>');
+    expect(styles).toContain('<fonts count="' + fonts.length + '">');
+  });
+  it('các dòng ghi chú nằm liền nhau ngay dưới nhãn, không có hàng trống xen giữa', () => {
+    const r = rowOf('Ghi chú:');
+    expect(rowOf('Dòng một')).toBe(r + 1);
+    expect(rowOf('Dòng hai')).toBe(r + 2);
+    expect(rowOf('Trân trọng,')).toBe(r + 3);
+  });
+  // Owner 22/12/2026: "cho khối này lùi vào 1" — lùi bằng thụt lề của ô (indent 1), không dùng dấu cách.
+  it('các dòng ghi chú lùi vào 1 mức bằng thụt lề của ô', () => {
+    const xf = [...styles.match(/<cellXfs[^>]*>(.*)<\/cellXfs>/)![1].matchAll(/<xf [^>]*?(?:\/>|>.*?<\/xf>)/g)].map((m) => m[0]);
+    for (const t of ['Dòng một', 'Dòng hai', 'Trân trọng,']) { expect(xf[styleOfText(t)]).toContain('indent="1"'); expect(xf[styleOfText(t)]).toContain('wrapText="1"'); }
+  });
+});

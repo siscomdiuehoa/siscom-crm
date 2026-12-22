@@ -25,6 +25,16 @@ export interface ExportVersion {
 export interface ExportImage { bytes: Buffer; type: 'png' | 'jpeg' }
 export type ExportImages = ReadonlyMap<string, ExportImage>;
 
+// Khối "Ghi chú" (Owner 22/12/2026: "dãn chưa đều, đang lộn xộn"): bỏ dòng trống và khoảng trắng cuối dòng để các dòng cách đều;
+// marker = dòng mở đầu bằng số thứ tự ("1.", "2)") hoặc gạch đầu dòng — chỉ những dòng này khi xuống hàng mới thụt vào sau dấu,
+// dòng thường xuống hàng thẳng lề với dòng đầu..
+export interface TermLine { text: string; marker: boolean }
+const TERM_MARKER = /^(\d{1,2}[.)]|[-–—•+*])\s+\S/;
+export function termLines(terms: string | null | undefined): TermLine[] {
+  return String(terms ?? '').split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim() !== '')
+    .map((l) => { const text = l.replace(/^\s+/, ''); return { text, marker: TERM_MARKER.test(text) }; });
+}
+
 // Thông tin liên hệ CÔNG KHAI của công ty (như đầu trang bản in siscom-v1 / siscom-pl1).
 export const COMPANY = {
   name: 'CÔNG TY CỔ PHẦN THƯƠNG MẠI KỸ THUẬT SISCOM',
