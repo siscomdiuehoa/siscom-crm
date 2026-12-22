@@ -5,7 +5,7 @@ import { useCustomerApiState } from '../customers/useCustomerApi.js';
 import { addDays } from './quoteQuickCreate.js';
 import { applyAiFill, undoAiFill } from './quoteAiFill.js';
 import { SALE_KEYS, SALE_LABELS, isPriced, pricingInfo, reprice, calcParams, liveRate, vnDec, editQty } from './quotePricing.js';
-import { colMinCh, sideStep, insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
+import { clearedLines, hasLineContent, colMinCh, sideStep, insertAbovePinned, isBlankLine, padLines, rowIndex, starterLines, starterOf, parseGrid, pasteGrid, remapLineErrors, stripBlank } from './quoteSheet.js';
 import { emptyLine, fmtVnd, fromVersion, headerLabels, moveLine, previewMargin, previewTotals, MAX_LINES, liveVnd, isTypedInput } from './quotesModel.js';
 import { applyProfitFactor, accChoices, accChoose, accFromLines, insertModel, isOutdoorItem, lineModel, needsPositions, outdoorSystems, pickTyped, pickVariant, plNumbers, removeLineAt, replaceTyped, sameCode, suggestKey, swapLine, syncAccessories, variantCandidates, wantsSuggest } from './priceListModel.js';
 import { addFilterAfter, belowMin, faceOfExtra, familyOf, filterQuery, FILTER_FACTOR_DEFAULT, insertFamily, isSized, pendingResize, pickFamily, pickFilter, PROFIT_FACTOR_DEFAULT, resizeAt, sizeCols, syncFilters } from './priceListModel.js';
@@ -415,6 +415,13 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
     if (gone && gone.kind === 'ITEM' && accKeys.has(gone.priceKey)) pickAcc([gone.priceKey], false);   // xoá dòng đi kèm = tắt nó (không tự thêm lại)
     setF((x) => ({ ...x, lines: removeLineAt(x.lines, i) })); setErrs({}); setSavedAt(null);
   };
+  // Xoá hết dòng (Owner 22/12/2026): hỏi lại một lần; bảng về như lúc mới mở. Các dòng đi kèm đang bật được tắt để không tự thêm lại.
+  const clearAll = () => ui.confirm({ title: 'Xoá hết dòng hàng?', description: 'Mọi dòng hàng và dòng nhóm trong bảng sẽ bị xoá để nhập lại từ đầu' + (st ? '; các hàng điền sẵn của loại báo giá trở lại như lúc mới mở' : '') + '. Các ô khách hàng, ngày, điều khoản được giữ nguyên. Chưa có gì được lưu cho tới khi bạn bấm lưu.',
+    icon: 'trash-2', confirmLabel: 'Xoá hết', cancelLabel: 'Giữ lại', onConfirm: () => {
+      const on = f.lines.filter((l) => l && l.kind === 'ITEM' && accKeys.has(l.priceKey)).map((l) => l.priceKey);
+      if (on.length) pickAcc(on, false);
+      setF((x) => ({ ...x, lines: clearedLines(st, minRows) })); setErrs({}); setSavedAt(null);
+    } });
   const move = (i, d) => { setF((x) => ({ ...x, lines: moveLine(x.lines, i, d) })); setErrs({}); setSavedAt(null); };
   // Hàng trống của bảng tính không tham gia tổng tạm tính / lãi gộp (giữ nguyên vị trí để chỉ số dòng không lệch).
   const calcLines = sheet ? f.lines.map((l) => (isBlankLine(l) ? { ...l, kind: 'SECTION' } : l)) : f.lines;
@@ -639,6 +646,7 @@ export function QuoteEditor({ ui, q, v, onSaved, submit = null, busy: extBusy = 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Button size="sm" variant="secondary" icon="plus" disabled={busy || f.lines.length >= MAX_LINES} onClick={() => add('ITEM')}>Thêm dòng hàng</Button>
           <Button size="sm" variant="ghost" icon="heading" disabled={busy || f.lines.length >= MAX_LINES} onClick={() => add('SECTION')}>Thêm dòng nhóm</Button>
+          <Button size="sm" variant="ghost" icon="trash-2" disabled={busy || !hasLineContent(f.lines)} onClick={clearAll} style={{ marginLeft: 'auto' }}>Xoá hết dòng</Button>
         </div>
         <div style={{ display: 'flex', flexDirection: ui.mobile ? 'column' : 'row', justifyContent: 'space-between', alignItems: ui.mobile ? 'stretch' : 'flex-start', gap: 16 }}>
         <div aria-label="Ngày và hiệu lực báo giá" style={{ display: 'grid', gridTemplateColumns: ui.mobile ? '1fr' : 'repeat(2, minmax(160px, 220px))', gap: 12, paddingTop: 8 }}>
