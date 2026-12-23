@@ -287,6 +287,18 @@ describe('validateEnv — AI đọc tệp trên production (AI_PRODUCTION_FILE_R
   });
 });
 
+describe('validateEnv — AI đọc tệp chỉ Quản trị (AI_FILE_READER_ADMIN_ONLY; Owner cho mở cho Kinh doanh 23/12/2026)', () => {
+  it('mặc định BẬT (chỉ Quản trị); chữ "false" trong tệp cấu hình phải thành giá trị false thật để công tắc có hiệu lực', () => {
+    expect(run().AI_FILE_READER_ADMIN_ONLY).toBe(true);
+    expect(run({ AI_FILE_READER_ADMIN_ONLY: 'true' }).AI_FILE_READER_ADMIN_ONLY).toBe(true);
+    expect(run({ AI_FILE_READER_ADMIN_ONLY: 'false' }).AI_FILE_READER_ADMIN_ONLY).toBe(false);
+    expect(run({ AI_FILE_READER_ADMIN_ONLY: 'FALSE' }).AI_FILE_READER_ADMIN_ONLY).toBe(false);
+  });
+  it('từ chối giá trị sai', () => {
+    expect(errorOf({ AI_FILE_READER_ADMIN_ONLY: 'off' })).toContain('AI_FILE_READER_ADMIN_ONLY phải là true hoặc false');
+  });
+});
+
 describe('validateEnv — AI đọc ảnh (AI_FILE_IMAGE_ENABLED, Owner chốt 22/12/2026)', () => {
   const prod = { NODE_ENV: 'production', CORS_ORIGINS: 'https://crm.example.test' };
   const ok = () => ({ ok: true as const });
