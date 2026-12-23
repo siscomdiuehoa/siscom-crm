@@ -1,3 +1,4 @@
+import { CURRENT_PRINT_TEMPLATE, PRICE_LIST_PRINT_TEMPLATE } from '../quotes.service';
 import { fakeVrv, item, sec, tinyPng } from './quote-export.fixture-spec';
 import { ASSET_DIR, type ExportLine, logoPng } from './quote-export.layout';
 import { spawnSync } from 'node:child_process';
@@ -82,6 +83,15 @@ describe('Q9 — định nghĩa PDF báo giá', () => {
   it('bố cục siscom-pl2 (bảng giá, mục 36) vẫn in số thứ tự kiểu bảng giá ở dòng tiêu đề như siscom-pl1', () => {
     const [body] = tableBodies(quotePdfDefinition({ ...fakeVrv(), printTemplate: 'siscom-pl2' }, 'BG-0099', logo, null));
     expect(body.slice(1).map((r) => r[0].text)).toEqual(['-', 'I.', '', 'II.', '1', '', '', '2']);
+  });
+  it('bố cục siscom-pl3 (Owner 22/12/2026: bản in màn hình khớp tệp xuất) vẫn in số thứ tự kiểu bảng giá; siscom-v3 để trống ô TT của dòng tiêu đề', () => {
+    const [body] = tableBodies(quotePdfDefinition({ ...fakeVrv(), printTemplate: 'siscom-pl3' }, 'BG-0099', logo, null));
+    expect(body.slice(1).map((r) => r[0].text)).toEqual(['-', 'I.', '', 'II.', '1', '', '', '2']);
+    const v = { ...fakeVrv(), printTemplate: 'siscom-v3', lines: [sec(1, 'Nhóm thử', null), item(2, { description: 'A', amountVnd: '0' })] as ExportLine[] };
+    expect(tableBodies(quotePdfDefinition(v, 'BG-0099', logo, null))[0].slice(1).map((r) => r[0].text)).toEqual(['', '1']);
+  });
+  it('phiên bản mới ghi mã bố cục hiện hành: siscom-v3 (thường) / siscom-pl3 (loại có bảng giá)', () => {
+    expect(CURRENT_PRINT_TEMPLATE).toBe('siscom-v3'); expect(PRICE_LIST_PRINT_TEMPLATE).toBe('siscom-pl3');
   });
   it('bố cục siscom-v1 (không phải bảng giá): dòng tiêu đề để trống ô TT, dòng hàng đánh số 1, 2', () => {
     const v = { ...fakeVrv(), printTemplate: 'siscom-v1', lines: [sec(1, 'Nhóm thử', null), item(2, { description: 'A', amountVnd: '0' }), item(3, { description: 'B', amountVnd: '0' })] as ExportLine[] };

@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import './quotesSetupModel.test.mjs'; // Q8b: chạy kèm trong CI (không đổi danh sách tệp của CI)
 import {
-  LIST_STATE_FILTERS, buildQuoteListQuery, validityLabel, quotesNav, parseQuotesRoute, printLayout,
+  LIST_STATE_FILTERS, buildQuoteListQuery, validityLabel, quotesNav, parseQuotesRoute, printLayout, termLines,
 } from '../src/features/quotes/quotesModel.js';
 
 describe('Báo giá Q8a — model danh sách và bản in', () => {
@@ -94,6 +94,11 @@ describe('Báo giá Q8a — model danh sách và bản in', () => {
   it('mục 4.3: bố cục in đã có mã thì không sửa — chốt mã băm của tệp bố cục siscom-v1 (đổi mẫu / logo = thêm bố cục mới với mã mới)', () => {
     const src = readFileSync(new URL('../src/features/quotes/print/siscom-v1.jsx', import.meta.url), 'utf8').split(String.fromCharCode(13)).join('');
     assert.equal(createHash('sha256').update(src).digest('hex'), '358ee8871515ab75d5221bddbca79e3a165c47686c042f38d99bee4870fdd6a4');
+  });
+  it('Owner 22/12/2026: termLines — bỏ dòng trống và khoảng trắng thừa; marker = dòng mở đầu bằng số thứ tự / gạch đầu dòng (như tệp xuất)', () => {
+    assert.deepEqual(termLines('  Chung  \n\n1. Một\n2) Hai\n- Ba\n• Bốn\n10 ngày\n   \n'), [
+      { text: 'Chung', marker: false }, { text: '1. Một', marker: true }, { text: '2) Hai', marker: true }, { text: '- Ba', marker: true }, { text: '• Bốn', marker: true }, { text: '10 ngày', marker: false }]);
+    assert.deepEqual(termLines(null), []); assert.deepEqual(termLines(''), []);
   });
   it('PR275-R1-ARCH-01: logo trên bản in đã phát hành không đổi — chốt mã băm của tệp ảnh (đổi logo = thêm bố cục mới với mã mới)', () => {
     const png = readFileSync(new URL('../src/assets/logo-siscom.png', import.meta.url));

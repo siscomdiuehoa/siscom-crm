@@ -8,6 +8,8 @@ import { SISCOM_V1_CSS, SiscomV1Sheet } from './print/siscom-v1.jsx';
 import { SISCOM_PL1_CSS, SiscomPl1Sheet } from './print/siscom-pl1.jsx';
 import { SISCOM_V2_CSS, SiscomV2Sheet } from './print/siscom-v2.jsx';
 import { SISCOM_PL2_CSS, SiscomPl2Sheet } from './print/siscom-pl2.jsx';
+import { SISCOM_V3_CSS, SiscomV3Sheet } from './print/siscom-v3.jsx';
+import { SISCOM_PL3_CSS, SiscomPl3Sheet } from './print/siscom-pl3.jsx';
 
 // Báo giá Q8a: xem bản in (#/quotes/:id/print/:no) — mục 4.2, 4.4. Trang xem trước trong CRM; bấm "In / Lưu PDF" để in bằng trình duyệt
 // (nút tải PDF / Excel do máy chủ dựng là Q9 / Q10). Mọi thứ trên tờ in đọc từ CHÍNH phiên bản (mục 4.3); giá vốn không bao giờ có ở đây.
@@ -17,8 +19,10 @@ import { SISCOM_PL2_CSS, SiscomPl2Sheet } from './print/siscom-pl2.jsx';
 const LAYOUTS = {
   'siscom-v1': { Sheet: SiscomV1Sheet, css: SISCOM_V1_CSS }, 'siscom-pl1': { Sheet: SiscomPl1Sheet, css: SISCOM_PL1_CSS },
   'siscom-v2': { Sheet: SiscomV2Sheet, css: SISCOM_V2_CSS }, 'siscom-pl2': { Sheet: SiscomPl2Sheet, css: SISCOM_PL2_CSS },
+  // siscom-v3 / siscom-pl3 (Owner 22/12/2026): khối Ghi chú và căn ô như tệp PDF / Excel do máy chủ dựng.
+  'siscom-v3': { Sheet: SiscomV3Sheet, css: SISCOM_V3_CSS }, 'siscom-pl3': { Sheet: SiscomPl3Sheet, css: SISCOM_PL3_CSS },
 };
-const CURRENT_LAYOUT = 'siscom-v2';
+const CURRENT_LAYOUT = 'siscom-v3';
 
 // Khi in: chỉ còn tờ in. Mọi phần tử KHÔNG chứa tờ in bị ẩn; các khung bọc ngoài bỏ cuộn / chiều cao cố định / hiệu ứng kính để nội dung dài tự sang trang.
 export const printCss = (landscape) => `

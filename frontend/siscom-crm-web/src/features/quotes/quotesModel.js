@@ -239,6 +239,13 @@ export function parseQuotesRoute(p) {
   if (no === undefined || no === '' || no === 'latest') return { page: 'quotes', id, print: 'latest' };
   return { page: 'quotes', id, print: /^[1-9][0-9]{0,5}$/.test(no) ? no : 'invalid' };
 }
+// Khối "Ghi chú" của bản in siscom-v3 / siscom-pl3 (Owner 22/12/2026) — CÙNG quy tắc với tệp xuất của máy chủ (quote-export.layout.ts termLines):
+// bỏ dòng trống và khoảng trắng thừa; marker = dòng mở đầu bằng số thứ tự ("1.", "2)") hoặc gạch đầu dòng.
+const TERM_MARKER = /^(\d{1,2}[.)]|[-–—•+*])\s+\S/;
+export function termLines(terms) {
+  return String(terms == null ? '' : terms).split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim() !== '')
+    .map((l) => { const text = l.replace(/^\s+/, ''); return { text, marker: TERM_MARKER.test(text) }; });
+}
 const nonZero = (s) => s !== null && s !== undefined && String(s) !== '0';
 // Bố cục bản in của MỘT phiên bản (mọi thứ đọc từ chính phiên bản — mục 4.3). quoteCode chỉ dùng khi phiên bản chưa có mã chép.
 export function printLayout(v, quoteCode = '') {

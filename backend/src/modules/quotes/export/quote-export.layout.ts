@@ -105,7 +105,7 @@ export function exportLayout(v: ExportVersion, quoteCode: string): ExportLayout 
   return {
     columns, landscape: columns.length > 3, vatColumn: v.vatMode === 'LINE' && vatRows.length === 2, vatRows, draft: v.status === 'DRAFT', rows,
     codeLabel: (v.codeSnapshot || quoteCode) + (v.versionNo > 1 ? ' (v' + v.versionNo + ')' : ''),
-    sectionNumbers: v.printTemplate === 'siscom-pl1' || v.printTemplate === 'siscom-pl2',
+    sectionNumbers: /^siscom-pl[123]$/.test(v.printTemplate),
     labels: headerLabels(v.fixedLabels),
   };
 }
