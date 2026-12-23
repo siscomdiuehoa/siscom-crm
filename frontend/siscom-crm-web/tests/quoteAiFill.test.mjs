@@ -291,3 +291,32 @@ describe('cổng API /quote-file', () => {
     assert.equal(calls.length, 0);
   });
 });
+
+// Dán ảnh từ bộ nhớ tạm (Owner 23/12/2026: sao chép ảnh ở Zalo rồi Ctrl+V, không phải tải về rồi chọn tệp).
+import { pastedImageFile } from '../src/features/quotes/quoteAiFill.js';
+describe('pastedImageFile — ảnh dán từ bộ nhớ tạm', () => {
+  const item = (type, name, kind = 'file') => ({ kind, type, getAsFile: () => (kind === 'file' ? new File([new Uint8Array(8)], name, { type }) : null) });
+  const cd = (...items) => ({ items });
+  const at = new Date(2026, 11, 23, 9, 5, 7);
+  it('lấy ảnh PNG / JPG / WEBP đầu tiên; đặt lại tên theo giờ dán để ảnh nào cũng có đuôi đúng', () => {
+    const f = pastedImageFile(cd(item('text/plain', '', 'string'), item('image/png', 'image.png')), at);
+    assert.equal(f.name, 'anh-dan-090507.png');
+    assert.equal(f.type, 'image/png');
+    assert.equal(f.size, 8);
+    assert.equal(isImageFile(f), true);
+    assert.equal(checkPickedFile(f, { image: true }), null);
+    assert.equal(pastedImageFile(cd(item('image/jpeg', 'x')), at).name, 'anh-dan-090507.jpg');
+    assert.equal(pastedImageFile(cd(item('image/webp', '')), at).name, 'anh-dan-090507.webp');
+  });
+  it('không có ảnh (dán chữ, dán tệp Excel) => null, để trình duyệt dán như thường', () => {
+    assert.equal(pastedImageFile(cd(item('text/plain', '', 'string')), at), null);
+    assert.equal(pastedImageFile(cd(item('application/vnd.ms-excel', 'a.xls')), at), null);
+    assert.equal(pastedImageFile(null, at), null);
+    assert.equal(pastedImageFile({}, at), null);
+  });
+  it('ảnh loại khác (BMP, GIF…) vẫn trả về với đuôi gốc để khung báo đúng lỗi "chỉ đọc JPG, PNG, WEBP"', () => {
+    const f = pastedImageFile(cd(item('image/bmp', 'a.bmp')), at);
+    assert.equal(f.name, 'anh-dan-090507.bmp');
+    assert.match(checkPickedFile(f, { image: true }), /JPG, PNG hoặc WEBP/);
+  });
+});

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Button, FileItem, FileUpload, Icon } from '../../ds/index.js';
 import { ApiErrorBox } from '../customers/ApiListStatus.jsx';
-import { aiContext, checkPickedFile, fileSummary, imageTargetSize, isImageFile, headFromContacts, issueTexts, textChoicesFromView, unknownColumnsFromView, warningTexts } from './quoteAiFill.js';
+import { aiContext, checkPickedFile, fileSummary, imageTargetSize, isImageFile, headFromContacts, issueTexts, pastedImageFile, textChoicesFromView, unknownColumnsFromView, warningTexts } from './quoteAiFill.js';
 
 // Khung "AI đọc tệp yêu cầu" ở đầu trang "Tạo báo giá" (Owner chốt "Theo đề xuất" 10/12/2026; chỉ bản thử).
 // Phần 1: nhân viên chọn tệp Excel / Word / PDF có chữ của khách → máy chủ CRM đọc trong tiến trình cô lập (tệp gốc không được lưu)
@@ -293,7 +293,23 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
     ctl.fileStatus().then((r) => { if (alive.current) setInfo(r && r.ok && r.data ? r.data : { enabled: false, ai: false, image: false }); });
     return () => { alive.current = false; };
   }, []);
-  if (!info || !info.enabled) return null;
+  // Dán ảnh (Owner 23/12/2026): Ctrl+V ở bất kỳ đâu trên trang khi khung đang chờ tệp và bộ nhớ tạm có ẢNH => nhận như ảnh vừa chọn.
+  // Dán chữ không bị đụng tới. Chỉ nghe khi máy chủ bật AI đọc ảnh. pickRef: luôn gọi bản pick mới nhất.
+  const pickRef = React.useRef(null);
+  const waiting = st.phase === 'idle' || st.phase === 'error';
+  const canPaste = !!(info && info.enabled && info.image) && waiting && !disabled;
+  React.useEffect(() => {
+    if (!canPaste || typeof document === 'undefined') return undefined;
+    const onPaste = (e) => {
+      const file = pastedImageFile(e.clipboardData);
+      if (!file) return;
+      e.preventDefault();
+      if (pickRef.current) pickRef.current([file]);
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, [canPaste]);
+  if (!info || !info.enabled) { pickRef.current = null; return null; }
 
   const pick = async (files) => {
     const file = files && files[0];
@@ -313,6 +329,8 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
     const a = await onAuto(r.data.file);
     if (alive.current) setAuto(a ? { phase: 'done', ...a } : null);
   };
+
+  pickRef.current = pick;
 
   const d = st.phase === 'done' ? st.data : null;
   const warns = d ? warningTexts(d.file) : [];
@@ -340,7 +358,7 @@ export function QuoteAiFilePanel({ ui, disabled = false, onFill, onUndo, result 
 
       {st.phase === 'idle' || st.phase === 'error' ? (
         <>
-          <FileUpload compact multiple={false} accept={info.image ? '.xlsx,.xls,.docx,.pdf,.jpg,.jpeg,.png,.webp' : '.xlsx,.xls,.docx,.pdf'} title="Kéo tệp của khách vào đây hoặc bấm để chọn" hint={'.xlsx, .xls, .docx, .pdf có chữ · tối đa 10 MB' + (info.image ? ' · ảnh chụp JPG / PNG / WEBP (AI đọc)' : ' · chưa đọc ảnh chụp')} onFiles={pick} />
+          <FileUpload compact multiple={false} accept={info.image ? '.xlsx,.xls,.docx,.pdf,.jpg,.jpeg,.png,.webp' : '.xlsx,.xls,.docx,.pdf'} title={info.image ? 'Kéo tệp vào đây, bấm để chọn, hoặc dán ảnh bằng Ctrl+V' : 'Kéo tệp của khách vào đây hoặc bấm để chọn'} hint={'.xlsx, .xls, .docx, .pdf có chữ · tối đa 10 MB' + (info.image ? ' · ảnh chụp JPG / PNG / WEBP (AI đọc) · sao chép ảnh ở Zalo rồi bấm Ctrl+V ngay trên trang này' : ' · chưa đọc ảnh chụp')} onFiles={pick} />
           {st.phase === 'error' ? <ApiErrorBox error={st.error} /> : null}
         </>
       ) : null}
