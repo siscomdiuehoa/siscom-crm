@@ -6,6 +6,7 @@ import { createServer } from 'vite';
 import React from 'react';
 import './quotesSetupUi.test.mjs'; // Q8b: chạy kèm trong CI (không đổi danh sách tệp của CI)
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { installDom, text, findAll, byTag, buttonByText, inputByLabel, click, type } from './helpers/miniDom.mjs';
 
 const BASE = 'http://127.0.0.1:3000/api/v1';
@@ -406,5 +407,42 @@ describe('Báo giá Q8a — trang danh sách và bản in', () => {
       assert.deepEqual(heads, ['STT', 'Chi tiết', 'Công suất (kW)', 'ĐVT', 'Số lượng', 'Đơn giá', 'Thuế', 'Thành tiền', 'Ghi chú']);
     }
     assert.ok(!html(SiscomV1Sheet, L).includes('Chi tiết'), 'bố cục v1 (phiên bản cũ) không dùng tên mới');
+  });
+  // Owner 22/12/2026 ("làm bản in màn hình khớp tệp xuất"): bố cục siscom-v3 / siscom-pl3 = v2 / pl2 + khối Ghi chú như tệp PDF / Excel
+  // (nhãn gạch chân, bỏ dòng trống, dòng trải hết bề ngang bảng) + ô căn như tệp xuất (SL và cột riêng căn giữa, ô dòng hàng căn giữa dọc).
+  it('siscom-v3 / siscom-pl3: khối Ghi chú như tệp xuất; phần còn lại giữ như v2 / pl2', async () => {
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { SiscomV2Sheet } = await vite.ssrLoadModule('/src/features/quotes/print/siscom-v2.jsx');
+    const { SiscomV3Sheet, SISCOM_V3_CSS } = await vite.ssrLoadModule('/src/features/quotes/print/siscom-v3.jsx');
+    const { SiscomPl3Sheet, SISCOM_PL3_CSS } = await vite.ssrLoadModule('/src/features/quotes/print/siscom-pl3.jsx');
+    const { printLayout } = await vite.ssrLoadModule('/src/features/quotes/quotesModel.js');
+    const html = (Sheet, v) => renderToStaticMarkup(React.createElement(Sheet, { v, layout: printLayout(v, 'BG-0001') }));
+    const v = version(1, 'SENT', { terms: 'Điều khoản chung   \n\n1. Giá chưa gồm vận chuyển\n   \n- Bảo hành 12 tháng\n', columns: [{ key: 'kw', label: 'Công suất', unit: 'kW' }],
+      lines: [line(1, 'SECTION', { description: 'NHÓM' }), line(2, 'ITEM', { description: 'Hàng A', quantity: '2', unitPriceVnd: '1000', extra: { kw: '5.6' } })] });
+    for (const Sheet of [SiscomV3Sheet, SiscomPl3Sheet]) {
+      const h = html(Sheet, v);
+      assert.match(h, /<b style="text-decoration:underline">Ghi chú:<\/b>/);
+      const terms = [...h.matchAll(/<div class="qp-term( qp-term-mark)?"[^>]*>([^<]*)<\/div>/g)].map((m) => [m[2], !!m[1]]);
+      assert.deepEqual(terms, [['Điều khoản chung', false], ['1. Giá chưa gồm vận chuyển', true], ['- Bảo hành 12 tháng', true]]);
+      // "Hiệu lực đến" chung hàng với nhãn, đứng TRƯỚC các dòng ghi chú (dòng ghi chú không còn bị cột này ép hẹp).
+      assert.ok(h.indexOf('Hiệu lực đến') < h.indexOf('qp-term'), 'Hiệu lực đến nằm cùng hàng nhãn');
+      // Ô dòng hàng: căn giữa dọc; SL và cột riêng căn giữa ngang (như tệp xuất).
+      assert.match(h, /<td style="[^"]*vertical-align:middle[^"]*text-align:center[^"]*">5\.6<\/td>/);
+      assert.match(h, /<td style="[^"]*text-align:center[^"]*">2<\/td>/);
+      // Tiêu đề bảng, tổng tiền, đầu trang: như v2.
+      const heads = (x) => [...x.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]);
+      assert.deepEqual(heads(h), heads(html(SiscomV2Sheet, v)));
+      assert.ok(h.includes('Tổng giá trị sau VAT') && h.includes('XÁC NHẬN CÔNG TY'));
+    }
+    assert.ok(!html(SiscomV2Sheet, v).includes('text-decoration:underline'), 'bố cục v2 (phiên bản cũ) giữ khối Ghi chú cũ');
+    // pl3 vẫn in số ở ô TT của dòng tiêu đề như pl2; v3 để trống.
+    assert.match(SISCOM_V3_CSS, /qp-term/); assert.equal(SISCOM_PL3_CSS, SISCOM_V3_CSS);
+    const none = version(1, 'SENT', { terms: '' });
+    assert.ok(!html(SiscomV3Sheet, none).includes('qp-term"'), 'không có ghi chú => không có dòng nào');
+  });
+  it('QuotePrint: phiên bản mang mã siscom-v3 / siscom-pl3 có bố cục riêng; bố cục hiện hành = siscom-v3', () => {
+    const src = readFileSync(new URL('../src/features/quotes/QuotePrint.jsx', import.meta.url), 'utf8');
+    assert.match(src, /'siscom-v3': \{ Sheet: SiscomV3Sheet/); assert.match(src, /'siscom-pl3': \{ Sheet: SiscomPl3Sheet/);
+    assert.match(src, /const CURRENT_LAYOUT = 'siscom-v3'/);
   });
 });

@@ -272,7 +272,7 @@ describe('GET /opportunities/:id/quotes/defaults — giá trị điền sẵn', 
     expect(d.projectName).toBe('Toà nhà thử ' + TAG);
     expect(d.quoter).toMatchObject({ title: 'Kinh doanh dự án' });
     expect(typeof d.quoter['name']).toBe('string');
-    expect(d).toMatchObject({ intro: 'Kính gửi', terms: 'Điều khoản thử', vatPercent: 8, printTemplate: 'siscom-v2', paymentInfo: 'TK thử của A ' + TAG });
+    expect(d).toMatchObject({ intro: 'Kính gửi', terms: 'Điều khoản thử', vatPercent: 8, printTemplate: 'siscom-v3', paymentInfo: 'TK thử của A ' + TAG });
     expect(d.template).toMatchObject({ id: tpl, columns: COLS });
     expect((new Date(d.validUntil).getTime() - new Date(d.quoteDate).getTime()) / 86_400_000).toBe(20);
     // mục 29: chưa có mặc định theo loại => note null, ba ô còn lại như cũ
