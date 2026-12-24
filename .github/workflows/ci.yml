@@ -448,7 +448,7 @@ jobs:
           npm run test:e2e:customers
         env:
           CONCURRENCY_ROUNDS: "20"
-      - name: B1.4 P3b/P3c + B3 A3 + Sales S3 - dien tap rollback quyen (V1 => FAIL; V2 => FAIL muc G; V4 = rollback S3 => FAIL B1s + E5s + B1ai + B1pl; V3 = rollback A3 => FAIL B1 + E5 + B1s + E5s + B1ai + B1pl; V5 lai => PASS app + auth)
+      - name: B1.4 P3b/P3c + B3 A3 + Sales S3 - dien tap rollback quyen (V1 => FAIL; V2 => FAIL muc G; V4 = rollback S3 => FAIL B1s + E5s + B1ai + B1pl + B1hd; V3 = rollback A3 => FAIL B1 + E5 + B1s + E5s + B1ai + B1pl + B1hd; V5 lai => PASS app + auth)
         run: |
           set -euo pipefail
           bash scripts/ci/pg-temp-db.sh grants v1
@@ -456,19 +456,19 @@ jobs:
           bash scripts/ci/pg-temp-db.sh grants v2
           bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY.sql.txt fail app
           # Sales S3: V4 la duong rollback cua V5 => VERIFY phai FAIL dung 3 muc B1s + E5s (app mat ghi opportunity / opportunity_change: catalog + probe)
-          #   + B1ai (AI R1-2, review R12-R1-CI-01: V4 khong co muc 2f => app mat quyen tren 9 bang ai_*) + B1pl (Bang gia: V4 khong co muc 2g => mat quyen 6 bang price_*), VERIFY_AUTH van PASS
+          #   + B1ai (AI R1-2, review R12-R1-CI-01: V4 khong co muc 2f => app mat quyen tren 9 bang ai_*) + B1pl (Bang gia: V4 khong co muc 2g => mat quyen 6 bang price_*) + B1hd (Hop dong: V4 khong co muc 2h => mat quyen 4 bang contract*; Owner duyet sua CI 24/12/2026), VERIFY_AUTH van PASS
           bash scripts/ci/pg-temp-db.sh grants v4
-          out="$(bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY.sql.txt res app 2>&1)" && { echo "$out" | tail -5; echo 'KHONG DAT: VERIFY phai FAIL (B1s + E5s + B1ai + B1pl) sau khi rollback ve V4'; exit 1; } || true
-          for m in B1s E5s B1ai B1pl; do echo "$out" | grep -E "^$m .*KHONG DAT" >/dev/null || { echo "$out" | tail -20; echo "KHONG DAT: khong thay $m bi bat sau V4"; exit 1; }; done
-          echo "$out" | grep -E '^FAIL\|4$' >/dev/null || { echo "$out" | grep -E 'KHONG DAT|FAIL'; echo 'KHONG DAT: sau V4 chi duoc FAIL dung 4 muc (B1s + E5s + B1ai + B1pl)'; exit 1; }
-          echo 'DAT (RED mong doi): rollback V5 -> V4 => VERIFY bat B1s + E5s (app mat ghi Sales) + B1ai (mat quyen AI) + B1pl (mat quyen Bang gia), khong muc nao khac'
+          out="$(bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY.sql.txt res app 2>&1)" && { echo "$out" | tail -5; echo 'KHONG DAT: VERIFY phai FAIL (B1s + E5s + B1ai + B1pl + B1hd) sau khi rollback ve V4'; exit 1; } || true
+          for m in B1s E5s B1ai B1pl B1hd; do echo "$out" | grep -E "^$m .*KHONG DAT" >/dev/null || { echo "$out" | tail -20; echo "KHONG DAT: khong thay $m bi bat sau V4"; exit 1; }; done
+          echo "$out" | grep -E '^FAIL\|5$' >/dev/null || { echo "$out" | grep -E 'KHONG DAT|FAIL'; echo 'KHONG DAT: sau V4 chi duoc FAIL dung 5 muc (B1s + E5s + B1ai + B1pl + B1hd)'; exit 1; }
+          echo 'DAT (RED mong doi): rollback V5 -> V4 => VERIFY bat B1s + E5s (app mat ghi Sales) + B1ai (mat quyen AI) + B1pl (mat quyen Bang gia) + B1hd (mat quyen Hop dong), khong muc nao khac'
           bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY_AUTH.sql.txt res su
-          # B3 A3: V3 la duong rollback cua V4 => them B1 + E5 (app mat ghi activity) => FAIL dung 6 muc B1 + E5 + B1s + E5s + B1ai + B1pl
+          # B3 A3: V3 la duong rollback cua V4 => them B1 + E5 (app mat ghi activity) => FAIL dung 7 muc B1 + E5 + B1s + E5s + B1ai + B1pl + B1hd
           bash scripts/ci/pg-temp-db.sh grants v3
           out="$(bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY.sql.txt res app 2>&1)" && { echo "$out" | tail -5; echo 'KHONG DAT: VERIFY phai FAIL sau khi rollback ve V3'; exit 1; } || true
-          for m in B1 E5 B1s E5s B1ai B1pl; do echo "$out" | grep -E "^$m .*KHONG DAT" >/dev/null || { echo "$out" | tail -20; echo "KHONG DAT: khong thay $m bi bat sau V3"; exit 1; }; done
-          echo "$out" | grep -E '^FAIL\|6$' >/dev/null || { echo "$out" | grep -E 'KHONG DAT|FAIL'; echo 'KHONG DAT: sau V3 chi duoc FAIL dung 6 muc (B1 + E5 + B1s + E5s + B1ai + B1pl)'; exit 1; }
-          echo 'DAT (RED mong doi): rollback ve V3 => VERIFY bat B1 + E5 + B1s + E5s + B1ai + B1pl, khong muc nao khac'
+          for m in B1 E5 B1s E5s B1ai B1pl B1hd; do echo "$out" | grep -E "^$m .*KHONG DAT" >/dev/null || { echo "$out" | tail -20; echo "KHONG DAT: khong thay $m bi bat sau V3"; exit 1; }; done
+          echo "$out" | grep -E '^FAIL\|7$' >/dev/null || { echo "$out" | grep -E 'KHONG DAT|FAIL'; echo 'KHONG DAT: sau V3 chi duoc FAIL dung 7 muc (B1 + E5 + B1s + E5s + B1ai + B1pl + B1hd)'; exit 1; }
+          echo 'DAT (RED mong doi): rollback ve V3 => VERIFY bat B1 + E5 + B1s + E5s + B1ai + B1pl + B1hd, khong muc nao khac'
           bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY_AUTH.sql.txt res su
           bash scripts/ci/pg-temp-db.sh grants v5
           bash scripts/ci/pg-sql-check.sh docs/B1.3_S1_VERIFY.sql.txt res app
