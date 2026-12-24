@@ -136,6 +136,12 @@ export function createCustomerApi(config, fetchImpl, options) {
       if (!/^\/(quotes(\/|\?|$)|opportunities\/[0-9a-fA-F-]{36}\/quotes(\/|\?|$))/.test(p) || /\.\.|\/\//.test(p)) throw new Error('Đường dẫn API báo giá không hợp lệ.');
       return await call(method, p, body);
     },
+    // Hợp đồng đợt 1: MỘT cổng cho /contracts…; đường dẫn khác bị từ chối trước khi gọi mạng.
+    async contractRequest(method, path, body) {
+      const p = String(path);
+      if (!/^\/contracts(\/|\?|$)/.test(p) || /\.\.|\/\//.test(p)) throw new Error('Đường dẫn API hợp đồng không hợp lệ.');
+      return await call(method, p, body);
+    },
     // Q9 / Q10: tải PDF / Excel của MỘT phiên bản (GET, máy chủ kiểm quote.export + phạm vi, ghi nhật ký). Trả { blob, disposition }.
     async quoteExport(id, no, format) {
       if (!/^[0-9a-fA-F-]{36}$/.test(String(id)) || !/^[1-9]\d{0,2}$/.test(String(no)) || (format !== 'pdf' && format !== 'xlsx')) throw new Error('Yêu cầu tải tệp báo giá không hợp lệ.');

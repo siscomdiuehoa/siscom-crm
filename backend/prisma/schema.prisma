@@ -149,11 +149,11 @@ model LookupItem {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  industryOf Customer[] @relation("CustIndustry")
-  sourceOf   Customer[] @relation("CustSource")
-  provinceOf Customer[] @relation("CustProvince")
-  tierOf     Customer[] @relation("CustTier")
-  statusOf   Customer[] @relation("CustStatus")
+  industryOf              Customer[]    @relation("CustIndustry")
+  sourceOf                Customer[]    @relation("CustSource")
+  provinceOf              Customer[]    @relation("CustProvince")
+  tierOf                  Customer[]    @relation("CustTier")
+  statusOf                Customer[]    @relation("CustStatus")
   // Sales S2
   opportunityTypeOf       Opportunity[] @relation("OppType")
   opportunityStageOf      Opportunity[] @relation("OppStage")
@@ -202,70 +202,70 @@ model Employee {
   deletedAt     DateTime?      @map("deleted_at") @db.Timestamptz(3)
   deletedById   String?        @map("deleted_by") @db.Uuid
 
-  department Department? @relation("EmployeeDept", fields: [departmentId], references: [id], onDelete: Restrict)
-  manager    Employee?   @relation("EmpTree", fields: [managerId], references: [id], onDelete: Restrict)
-  reports    Employee[]  @relation("EmpTree")
-  deletedBy  Employee?   @relation("EmpDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
-  deletedEmployees Employee[] @relation("EmpDeletedBy")
-  headOf     Department[] @relation("DeptHead")
-  roles      EmployeeRole[]
+  department       Department?    @relation("EmployeeDept", fields: [departmentId], references: [id], onDelete: Restrict)
+  manager          Employee?      @relation("EmpTree", fields: [managerId], references: [id], onDelete: Restrict)
+  reports          Employee[]     @relation("EmpTree")
+  deletedBy        Employee?      @relation("EmpDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
+  deletedEmployees Employee[]     @relation("EmpDeletedBy")
+  headOf           Department[]   @relation("DeptHead")
+  roles            EmployeeRole[]
 
-  ownedCustomers     Customer[] @relation("CustomerOwner")
-  customersCreated   Customer[] @relation("CustomerCreatedBy")
-  customersUpdated   Customer[] @relation("CustomerUpdatedBy")
-  customersDeleted   Customer[] @relation("CustomerDeletedBy")
-  customersRestored  Customer[] @relation("CustomerRestoredBy")
-  contactsCreated    Contact[]  @relation("ContactCreatedBy")
-  contactsUpdated    Contact[]  @relation("ContactUpdatedBy")
-  contactsDeleted    Contact[]  @relation("ContactDeletedBy")
-  activitiesPerformed Activity[] @relation("ActivityPerformedBy")
-  activitiesCreated  Activity[] @relation("ActivityCreatedBy")
-  activitiesUpdated  Activity[] @relation("ActivityUpdatedBy")
-  activitiesDeleted  Activity[] @relation("ActivityDeletedBy")
+  ownedCustomers              Customer[]                 @relation("CustomerOwner")
+  customersCreated            Customer[]                 @relation("CustomerCreatedBy")
+  customersUpdated            Customer[]                 @relation("CustomerUpdatedBy")
+  customersDeleted            Customer[]                 @relation("CustomerDeletedBy")
+  customersRestored           Customer[]                 @relation("CustomerRestoredBy")
+  contactsCreated             Contact[]                  @relation("ContactCreatedBy")
+  contactsUpdated             Contact[]                  @relation("ContactUpdatedBy")
+  contactsDeleted             Contact[]                  @relation("ContactDeletedBy")
+  activitiesPerformed         Activity[]                 @relation("ActivityPerformedBy")
+  activitiesCreated           Activity[]                 @relation("ActivityCreatedBy")
+  activitiesUpdated           Activity[]                 @relation("ActivityUpdatedBy")
+  activitiesDeleted           Activity[]                 @relation("ActivityDeletedBy")
   // B3 A2
-  activitiesCompleted      Activity[]                @relation("ActivityCompletedBy")
-  activityAccesses         ActivityAccess[]          @relation("ActivityAccessEmployee")
-  activityAccessesGranted  ActivityAccess[]          @relation("ActivityAccessGrantedBy")
-  activityAccessesRevoked  ActivityAccess[]          @relation("ActivityAccessRevokedBy")
-  activityTransfersFrom    ActivityTransferRequest[] @relation("ActivityTransferFrom")
-  activityTransfersTo      ActivityTransferRequest[] @relation("ActivityTransferTo")
-  activityTransfersDecided ActivityTransferRequest[] @relation("ActivityTransferDecidedBy")
+  activitiesCompleted         Activity[]                 @relation("ActivityCompletedBy")
+  activityAccesses            ActivityAccess[]           @relation("ActivityAccessEmployee")
+  activityAccessesGranted     ActivityAccess[]           @relation("ActivityAccessGrantedBy")
+  activityAccessesRevoked     ActivityAccess[]           @relation("ActivityAccessRevokedBy")
+  activityTransfersFrom       ActivityTransferRequest[]  @relation("ActivityTransferFrom")
+  activityTransfersTo         ActivityTransferRequest[]  @relation("ActivityTransferTo")
+  activityTransfersDecided    ActivityTransferRequest[]  @relation("ActivityTransferDecidedBy")
   // Sales S2
-  opportunitiesOwned   Opportunity[]       @relation("OpportunityOwner")
-  opportunitiesCreated Opportunity[]       @relation("OpportunityCreatedBy")
-  opportunitiesUpdated Opportunity[]       @relation("OpportunityUpdatedBy")
-  opportunitiesDeleted Opportunity[]       @relation("OpportunityDeletedBy")
-  opportunityChanges   OpportunityChange[] @relation("OpportunityChangedBy")
-  opportunityDocumentsCreated OpportunityDocument[] @relation("OpportunityDocumentCreatedBy")
-  opportunityDocumentsDeleted OpportunityDocument[] @relation("OpportunityDocumentDeletedBy")
+  opportunitiesOwned          Opportunity[]              @relation("OpportunityOwner")
+  opportunitiesCreated        Opportunity[]              @relation("OpportunityCreatedBy")
+  opportunitiesUpdated        Opportunity[]              @relation("OpportunityUpdatedBy")
+  opportunitiesDeleted        Opportunity[]              @relation("OpportunityDeletedBy")
+  opportunityChanges          OpportunityChange[]        @relation("OpportunityChangedBy")
+  opportunityDocumentsCreated OpportunityDocument[]      @relation("OpportunityDocumentCreatedBy")
+  opportunityDocumentsDeleted OpportunityDocument[]      @relation("OpportunityDocumentDeletedBy")
   // Bao gia Q2
-  quoteTemplatesCreated QuoteTemplate[]   @relation("QuoteTemplateCreatedBy")
-  quoteTemplatesUpdated QuoteTemplate[]   @relation("QuoteTemplateUpdatedBy")
-  quoteUserDefault      QuoteUserDefault?
-  quoteUserTemplateDefaults QuoteUserTemplateDefault[]
-  quotesCreated         Quote[]           @relation("QuoteCreatedBy")
-  quotesDeleted         Quote[]           @relation("QuoteDeletedBy")
-  quoteVersionsCreated  QuoteVersion[]    @relation("QuoteVersionCreatedBy")
-  quoteVersionsSent     QuoteVersion[]    @relation("QuoteVersionSentBy")
-  quoteVersionsDecided  QuoteVersion[]    @relation("QuoteVersionDecidedBy")
+  quoteTemplatesCreated       QuoteTemplate[]            @relation("QuoteTemplateCreatedBy")
+  quoteTemplatesUpdated       QuoteTemplate[]            @relation("QuoteTemplateUpdatedBy")
+  quoteUserDefault            QuoteUserDefault?
+  quoteUserTemplateDefaults   QuoteUserTemplateDefault[]
+  quotesCreated               Quote[]                    @relation("QuoteCreatedBy")
+  quotesDeleted               Quote[]                    @relation("QuoteDeletedBy")
+  quoteVersionsCreated        QuoteVersion[]             @relation("QuoteVersionCreatedBy")
+  quoteVersionsSent           QuoteVersion[]             @relation("QuoteVersionSentBy")
+  quoteVersionsDecided        QuoteVersion[]             @relation("QuoteVersionDecidedBy")
   // Bảng giá (docs/PRICE_LIST_DESIGN.md)
-  priceListVersionsCreated PriceListVersion[] @relation("PriceListVersionCreatedBy")
-  priceListVersionsApplied PriceListVersion[] @relation("PriceListVersionAppliedBy")
-  priceFactorsUpdated      PriceFactor[]      @relation("PriceFactorUpdatedBy")
-  priceFactorLogs          PriceFactorLog[]   @relation("PriceFactorLogChangedBy")
+  priceListVersionsCreated    PriceListVersion[]         @relation("PriceListVersionCreatedBy")
+  priceListVersionsApplied    PriceListVersion[]         @relation("PriceListVersionAppliedBy")
+  priceFactorsUpdated         PriceFactor[]              @relation("PriceFactorUpdatedBy")
+  priceFactorLogs             PriceFactorLog[]           @relation("PriceFactorLogChangedBy")
   // AI R1-2 (docs/SISCOM_AI_R1_DB_PLAN.md)
-  aiModelsUpdated        AiModel[]        @relation("AiModelUpdatedBy")
-  aiAgentsUpdated        AiAgent[]        @relation("AiAgentUpdatedBy")
-  aiAgentVersionsCreated AiAgentVersion[] @relation("AiAgentVersionCreatedBy")
-  aiConversations        AiConversation[] @relation("AiConversationEmployee")
-  aiRuns                 AiRun[]          @relation("AiRunEmployee")
-  aiApprovalsRequested   AiApproval[]     @relation("AiApprovalRequestedFor")
-  aiApprovalsDecided     AiApproval[]     @relation("AiApprovalDecidedBy")
-  aiBudgets              AiBudget[]       @relation("AiBudgetEmployee")
-  aiBudgetsUpdated       AiBudget[]       @relation("AiBudgetUpdatedBy")
-  assignments        CustomerAssignment[] @relation("AssignmentEmployee")
-  assignmentsMade    CustomerAssignment[] @relation("AssignmentAssignedBy")
-  auditEntries       AuditLog[]
+  aiModelsUpdated             AiModel[]                  @relation("AiModelUpdatedBy")
+  aiAgentsUpdated             AiAgent[]                  @relation("AiAgentUpdatedBy")
+  aiAgentVersionsCreated      AiAgentVersion[]           @relation("AiAgentVersionCreatedBy")
+  aiConversations             AiConversation[]           @relation("AiConversationEmployee")
+  aiRuns                      AiRun[]                    @relation("AiRunEmployee")
+  aiApprovalsRequested        AiApproval[]               @relation("AiApprovalRequestedFor")
+  aiApprovalsDecided          AiApproval[]               @relation("AiApprovalDecidedBy")
+  aiBudgets                   AiBudget[]                 @relation("AiBudgetEmployee")
+  aiBudgetsUpdated            AiBudget[]                 @relation("AiBudgetUpdatedBy")
+  assignments                 CustomerAssignment[]       @relation("AssignmentEmployee")
+  assignmentsMade             CustomerAssignment[]       @relation("AssignmentAssignedBy")
+  auditEntries                AuditLog[]
 
   // B1.3 auth core (M1)
   credential          EmployeeCredential?
@@ -277,6 +277,15 @@ model Employee {
   privRequestsMade    PrivilegedChangeRequest[] @relation("PcrRequestedBy")
   privRequestsDecided PrivilegedChangeRequest[] @relation("PcrApprovedBy")
   privRequestsDone    PrivilegedChangeRequest[] @relation("PcrExecutedBy")
+
+  // Hop dong dot 1 (migration 20261223000000_contracts)
+  contractsOwned          Contract[]        @relation("ContractOwner")
+  contractsCreated        Contract[]        @relation("ContractCreatedBy")
+  contractsUpdated        Contract[]        @relation("ContractUpdatedBy")
+  contractsCancelled      Contract[]        @relation("ContractCancelledBy")
+  contractPaymentsCreated ContractPayment[] @relation("ContractPaymentCreatedBy")
+  contractPaymentsVoided  ContractPayment[] @relation("ContractPaymentVoidedBy")
+  contractChanges         ContractChange[]  @relation("ContractChangeBy")
 
   @@index([departmentId])
   @@index([managerId])
@@ -339,32 +348,32 @@ model EmployeeRole {
 
 // ───────── Khach hang ─────────
 model Customer {
-  id          String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  code        String  @unique @default(dbgenerated("fn_next_customer_code()")) @db.VarChar(20)
-  name        String  @db.VarChar(300)
-  shortName   String? @map("short_name") @db.VarChar(120)
-  taxId       String? @map("tax_id") @db.VarChar(14)
-  industryId  String? @map("industry_id") @db.Uuid
-  sourceId    String? @map("source_id") @db.Uuid
-  provinceId  String? @map("province_id") @db.Uuid
-  tierId      String  @map("tier_id") @db.Uuid
-  statusId    String  @map("status_id") @db.Uuid
-  address     String?
-  phone       String? @db.VarChar(40) // 04/11/2026: khong bat buoc; NULL = chua co so (CHECK cam chuoi rong)
-  phoneE164   String? @map("phone_e164") @db.VarChar(20)
-  email       String? @db.VarChar(254)
-  website     String? @db.VarChar(255)
-  ownerId     String? @map("owner_id") @db.Uuid
-  note        String?
-  tags        String[] @default([])
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code       String   @unique @default(dbgenerated("fn_next_customer_code()")) @db.VarChar(20)
+  name       String   @db.VarChar(300)
+  shortName  String?  @map("short_name") @db.VarChar(120)
+  taxId      String?  @map("tax_id") @db.VarChar(14)
+  industryId String?  @map("industry_id") @db.Uuid
+  sourceId   String?  @map("source_id") @db.Uuid
+  provinceId String?  @map("province_id") @db.Uuid
+  tierId     String   @map("tier_id") @db.Uuid
+  statusId   String   @map("status_id") @db.Uuid
+  address    String?
+  phone      String?  @db.VarChar(40) // 04/11/2026: khong bat buoc; NULL = chua co so (CHECK cam chuoi rong)
+  phoneE164  String?  @map("phone_e164") @db.VarChar(20)
+  email      String?  @db.VarChar(254)
+  website    String?  @db.VarChar(255)
+  ownerId    String?  @map("owner_id") @db.Uuid
+  note       String?
+  tags       String[] @default([])
 
   // Tam thoi, tuong thich B0. KHONG phai doanh thu thuc te; suy ra tu hop dong o B2.
   revenueVnd   BigInt       @default(0) @map("revenue_vnd")
   revenueBasis RevenueBasis @default(ESTIMATED) @map("revenue_basis")
 
-  isDemo      Boolean  @default(false) @map("is_demo")
-  version     Int      @default(1)
-  legacyId    String?  @unique @map("legacy_id") @db.VarChar(40)
+  isDemo   Boolean @default(false) @map("is_demo")
+  version  Int     @default(1)
+  legacyId String? @unique @map("legacy_id") @db.VarChar(40)
 
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   createdById  String?   @map("created_by") @db.Uuid
@@ -387,10 +396,12 @@ model Customer {
   deletedBy  Employee?   @relation("CustomerDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
   restoredBy Employee?   @relation("CustomerRestoredBy", fields: [restoredById], references: [id], onDelete: Restrict)
 
-  contacts    Contact[]
-  activities  Activity[]
-  assignments CustomerAssignment[]
+  contacts      Contact[]
+  activities    Activity[]
+  assignments   CustomerAssignment[]
   opportunities Opportunity[] // Sales S2
+
+  contracts Contract[]
 
   @@index([ownerId])
   @@index([tierId])
@@ -421,11 +432,11 @@ model Contact {
   deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
   deletedById String?   @map("deleted_by") @db.Uuid
 
-  customer  Customer   @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  createdBy Employee?  @relation("ContactCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  updatedBy Employee?  @relation("ContactUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
-  deletedBy Employee?  @relation("ContactDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
-  activities Activity[]
+  customer      Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  createdBy     Employee?     @relation("ContactCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy     Employee?     @relation("ContactUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  deletedBy     Employee?     @relation("ContactDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
+  activities    Activity[]
   opportunities Opportunity[] // Sales S2
 
   @@unique([id, customerId]) // Sales S2 (PR237-R1-01): dich cua FK ghep opportunity(contact_id, contact_customer_id)
@@ -436,29 +447,29 @@ model Contact {
 
 // ───────── Tuong tac (TT-xxxxxx) ─────────
 model Activity {
-  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  code          String       @unique @default(dbgenerated("fn_next_activity_code()")) @db.VarChar(20)
-  customerId    String       @map("customer_id") @db.Uuid
-  contactId     String?      @map("contact_id") @db.Uuid
-  type          ActivityType
-  occurredAt    DateTime     @map("occurred_at") @db.Timestamptz(3)
-  content       String
-  outcome       String?
-  nextActionAt  DateTime?    @map("next_action_at") @db.Timestamptz(3)
-  performedById String?      @map("performed_by") @db.Uuid
-  isDemo        Boolean      @default(false) @map("is_demo")
+  id                  String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code                String         @unique @default(dbgenerated("fn_next_activity_code()")) @db.VarChar(20)
+  customerId          String         @map("customer_id") @db.Uuid
+  contactId           String?        @map("contact_id") @db.Uuid
+  type                ActivityType
+  occurredAt          DateTime       @map("occurred_at") @db.Timestamptz(3)
+  content             String
+  outcome             String?
+  nextActionAt        DateTime?      @map("next_action_at") @db.Timestamptz(3)
+  performedById       String?        @map("performed_by") @db.Uuid
+  isDemo              Boolean        @default(false) @map("is_demo")
   // B3 A2 (cong them; CHECK/trigger/chi muc rieng phan nam trong SQL migration)
-  title         String?        @db.VarChar(200)
-  dueAt         DateTime?      @map("due_at") @db.Timestamptz(3)
-  remindAt      DateTime?      @map("remind_at") @db.Timestamptz(3)
-  status        ActivityStatus @default(DONE)
-  completedAt   DateTime?      @map("completed_at") @db.Timestamptz(3)
-  completedById String?        @map("completed_by") @db.Uuid
-  version       Int            @default(1)
+  title               String?        @db.VarChar(200)
+  dueAt               DateTime?      @map("due_at") @db.Timestamptz(3)
+  remindAt            DateTime?      @map("remind_at") @db.Timestamptz(3)
+  status              ActivityStatus @default(DONE)
+  completedAt         DateTime?      @map("completed_at") @db.Timestamptz(3)
+  completedById       String?        @map("completed_by") @db.Uuid
+  version             Int            @default(1)
   // Sales S2 (cong them; trigger cung khach nam trong SQL migration)
-  opportunityId String?        @map("opportunity_id") @db.Uuid
+  opportunityId       String?        @map("opportunity_id") @db.Uuid
   // Sales S8b (cong them; CHECK + chi muc unique rieng phan nam trong SQL migration): viec tu sinh HOLD_REMINDER | WIN_HANDOVER, NULL = viec thuong
-  opportunityAutoKind String?  @map("opportunity_auto_kind") @db.VarChar(20)
+  opportunityAutoKind String?        @map("opportunity_auto_kind") @db.VarChar(20)
 
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   createdById String?   @map("created_by") @db.Uuid
@@ -467,13 +478,13 @@ model Activity {
   deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
   deletedById String?   @map("deleted_by") @db.Uuid
 
-  customer    Customer  @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  contact     Contact?  @relation(fields: [contactId], references: [id], onDelete: Restrict)
-  performedBy Employee? @relation("ActivityPerformedBy", fields: [performedById], references: [id], onDelete: Restrict)
-  createdBy   Employee? @relation("ActivityCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  updatedBy   Employee? @relation("ActivityUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
-  deletedBy   Employee? @relation("ActivityDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
-  completedBy Employee? @relation("ActivityCompletedBy", fields: [completedById], references: [id], onDelete: Restrict)
+  customer         Customer                  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  contact          Contact?                  @relation(fields: [contactId], references: [id], onDelete: Restrict)
+  performedBy      Employee?                 @relation("ActivityPerformedBy", fields: [performedById], references: [id], onDelete: Restrict)
+  createdBy        Employee?                 @relation("ActivityCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy        Employee?                 @relation("ActivityUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  deletedBy        Employee?                 @relation("ActivityDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
+  completedBy      Employee?                 @relation("ActivityCompletedBy", fields: [completedById], references: [id], onDelete: Restrict)
   accesses         ActivityAccess[]
   transferRequests ActivityTransferRequest[]
   opportunity      Opportunity?              @relation(fields: [opportunityId], references: [id], onDelete: Restrict)
@@ -575,22 +586,25 @@ model Opportunity {
   deletedById  String?   @map("deleted_by") @db.Uuid
   deleteReason String?   @map("delete_reason") @db.VarChar(500)
 
-  customer   Customer    @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  contact    Contact?    @relation(fields: [contactId, contactCustomerId], references: [id, customerId], onDelete: Restrict, onUpdate: Restrict)
-  type       LookupItem  @relation("OppType", fields: [typeId], references: [id], onDelete: Restrict)
-  stage      LookupItem  @relation("OppStage", fields: [stageId], references: [id], onDelete: Restrict)
-  lostReason LookupItem? @relation("OppLostReason", fields: [lostReasonId], references: [id], onDelete: Restrict)
-  owner      Employee    @relation("OpportunityOwner", fields: [ownerId], references: [id], onDelete: Restrict)
-  createdBy  Employee?   @relation("OpportunityCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  updatedBy  Employee?   @relation("OpportunityUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
-  deletedBy  Employee?   @relation("OpportunityDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
-  changes    OpportunityChange[]
-  documents  OpportunityDocument[]
-  activities Activity[]
+  customer              Customer              @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  contact               Contact?              @relation(fields: [contactId, contactCustomerId], references: [id, customerId], onDelete: Restrict, onUpdate: Restrict)
+  type                  LookupItem            @relation("OppType", fields: [typeId], references: [id], onDelete: Restrict)
+  stage                 LookupItem            @relation("OppStage", fields: [stageId], references: [id], onDelete: Restrict)
+  lostReason            LookupItem?           @relation("OppLostReason", fields: [lostReasonId], references: [id], onDelete: Restrict)
+  owner                 Employee              @relation("OpportunityOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  createdBy             Employee?             @relation("OpportunityCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy             Employee?             @relation("OpportunityUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  deletedBy             Employee?             @relation("OpportunityDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
+  changes               OpportunityChange[]
+  documents             OpportunityDocument[]
+  activities            Activity[]
   // Bao gia Q2
   quotes                Quote[]
-  quoteVersionsAccepted QuoteVersion[] @relation("QuoteVersionAcceptedOpportunity")
+  quoteVersionsAccepted QuoteVersion[]        @relation("QuoteVersionAcceptedOpportunity")
 
+  contracts Contract[]
+
+  @@unique([id, customerId]) // Bao gia Q2: dich cua FK ghep quote(opportunity_id, customer_id)
   @@index([customerId])
   @@index([ownerId, status])
   @@index([stageId])
@@ -598,7 +612,6 @@ model Opportunity {
   @@index([deletedAt])
   @@index([titleFold(ops: raw("gin_trgm_ops"))], map: "ix_opportunity_title_fold", type: Gin)
   @@index([projectNameFold(ops: raw("gin_trgm_ops"))], map: "ix_opportunity_project_name_fold", type: Gin)
-  @@unique([id, customerId]) // Bao gia Q2: dich cua FK ghep quote(opportunity_id, customer_id)
   @@map("opportunity")
 }
 
@@ -689,11 +702,11 @@ model QuoteTemplate {
   updatedById      String?      @map("updated_by") @db.Uuid
   updatedAt        DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  createdBy Employee? @relation("QuoteTemplateCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  updatedBy Employee? @relation("QuoteTemplateUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
-  quotes    Quote[]
+  createdBy    Employee?                  @relation("QuoteTemplateCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy    Employee?                  @relation("QuoteTemplateUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  quotes       Quote[]
   userDefaults QuoteUserTemplateDefault[]
-  priceList PriceList?
+  priceList    PriceList?
 
   @@map("quote_template")
 }
@@ -749,6 +762,8 @@ model Quote {
   createdBy   Employee       @relation("QuoteCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   deletedBy   Employee?      @relation("QuoteDeletedBy", fields: [deletedById], references: [id], onDelete: Restrict)
   versions    QuoteVersion[]
+
+  contracts Contract[]
 
   @@index([opportunityId])
   @@index([customerId])
@@ -814,6 +829,8 @@ model QuoteVersion {
   sentBy              Employee?    @relation("QuoteVersionSentBy", fields: [sentById], references: [id], onDelete: Restrict)
   decidedBy           Employee?    @relation("QuoteVersionDecidedBy", fields: [decidedById], references: [id], onDelete: Restrict)
   lines               QuoteLine[]
+
+  contracts Contract[]
 
   @@unique([quoteId, versionNo])
   @@map("quote_version")
@@ -948,25 +965,25 @@ model EmployeeCredential {
 
 // Phien refresh (rotation theo family). Chi muc (employee_id) WHERE revoked_at IS NULL viet tay trong migration.
 model AuthSession {
-  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  employeeId    String    @map("employee_id") @db.Uuid
-  familyId      String    @map("family_id") @db.Uuid
-  refreshHash   String    @unique @map("refresh_hash") @db.VarChar(64)
-  csrfHash      String    @map("csrf_hash") @db.VarChar(64)
-  issuedAt      DateTime  @default(now()) @map("issued_at") @db.Timestamptz(3)
-  lastUsedAt    DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(3)
-  idleExpiresAt DateTime  @map("idle_expires_at") @db.Timestamptz(3)
-  absExpiresAt  DateTime  @map("abs_expires_at") @db.Timestamptz(3)
-  rotatedAt     DateTime? @map("rotated_at") @db.Timestamptz(3)
-  replacedById  String?   @unique @map("replaced_by") @db.Uuid
-  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz(3)
-  revokeReason  String?   @map("revoke_reason") @db.VarChar(40)
-  mfaVerifiedAt DateTime? @map("mfa_verified_at") @db.Timestamptz(3)
-  ipPrefix      String?   @map("ip_prefix") @db.VarChar(64)
-  uaShort       String?   @map("ua_short") @db.VarChar(200)
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  employeeId       String    @map("employee_id") @db.Uuid
+  familyId         String    @map("family_id") @db.Uuid
+  refreshHash      String    @unique @map("refresh_hash") @db.VarChar(64)
+  csrfHash         String    @map("csrf_hash") @db.VarChar(64)
+  issuedAt         DateTime  @default(now()) @map("issued_at") @db.Timestamptz(3)
+  lastUsedAt       DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(3)
+  idleExpiresAt    DateTime  @map("idle_expires_at") @db.Timestamptz(3)
+  absExpiresAt     DateTime  @map("abs_expires_at") @db.Timestamptz(3)
+  rotatedAt        DateTime? @map("rotated_at") @db.Timestamptz(3)
+  replacedById     String?   @unique @map("replaced_by") @db.Uuid
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+  revokeReason     String?   @map("revoke_reason") @db.VarChar(40)
+  mfaVerifiedAt    DateTime? @map("mfa_verified_at") @db.Timestamptz(3)
+  ipPrefix         String?   @map("ip_prefix") @db.VarChar(64)
+  uaShort          String?   @map("ua_short") @db.VarChar(200)
   // B1.4 (owner duyet 2026-11-01): phien khoi phuc tu thiet bi ghi nho mang family_id cua thiet bi (NULL = dang nhap bang mat khau).
   // Thu hoi thiet bi => thu hoi phien co cung remember_family_id. Chi muc rieng phan (WHERE ... revoked_at IS NULL) viet tay trong migration.
-  rememberFamilyId String? @map("remember_family_id") @db.Uuid
+  rememberFamilyId String?   @map("remember_family_id") @db.Uuid
 
   employee   Employee     @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   replacedBy AuthSession? @relation("SessionRotation", fields: [replacedById], references: [id], onDelete: SetNull)
@@ -1416,18 +1433,18 @@ model PriceNode {
 }
 
 model PriceItem {
-  id          String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  versionId   String @map("version_id") @db.Uuid
-  nodeId      String @map("node_id") @db.Uuid
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  versionId   String   @map("version_id") @db.Uuid
+  nodeId      String   @map("node_id") @db.Uuid
   seq         Int
-  itemKey     String @map("item_key") @db.VarChar(64)
-  model       String @db.VarChar(80)
-  description String @db.VarChar(500)
-  capacityKw  String @default("") @map("capacity_kw") @db.VarChar(30)
-  origin      String @default("") @db.VarChar(100)
-  unit        String @default("Bộ") @db.VarChar(30)
-  costVnd     BigInt @map("cost_vnd")
-  vatPercent  Int?   @map("vat_percent") @db.SmallInt
+  itemKey     String   @map("item_key") @db.VarChar(64)
+  model       String   @db.VarChar(80)
+  description String   @db.VarChar(500)
+  capacityKw  String   @default("") @map("capacity_kw") @db.VarChar(30)
+  origin      String   @default("") @db.VarChar(100)
+  unit        String   @default("Bộ") @db.VarChar(30)
+  costVnd     BigInt   @map("cost_vnd")
+  vatPercent  Int?     @map("vat_percent") @db.SmallInt
   // Bảng giá theo kích thước (cửa gió nhựa AMIV, PRICE_LIST_DESIGN mục 8): KT mặt / KT cổ, giá bán tối thiểu, hệ số giá bán riêng (lưới 1.3).
   faceSize    String   @default("") @map("face_size") @db.VarChar(30)
   neckSize    String   @default("") @map("neck_size") @db.VarChar(30)
@@ -1476,4 +1493,113 @@ model PriceFactorLog {
 
   @@index([priceListId])
   @@map("price_factor_log")
+}
+
+// ───────── Hop dong dot 1 (migration 20261223000000_contracts; dac ta DAC-TA_HOP-DONG_2026-12-23, Owner duyet 23/12/2026) ─────────
+// Rang buoc Prisma khong mo ta duoc nam trong migration.sql: CHECK, 2 chi muc duy nhat rieng phan (so hop dong / bao gia cua hop dong con hieu luc),
+// trigger chi-them cho contract_payment (chi cho phep HUY mot lan thu) va contract_change. Tien: dong, so nguyen.
+enum ContractStatus {
+  ACTIVE
+  PAID
+  CANCELLED
+
+  @@map("contract_status")
+}
+
+model Contract {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  contractNo     String         @map("contract_no") @db.VarChar(100)
+  name           String         @db.VarChar(200)
+  customerId     String         @map("customer_id") @db.Uuid
+  opportunityId  String?        @map("opportunity_id") @db.Uuid
+  quoteId        String?        @map("quote_id") @db.Uuid
+  quoteVersionId String?        @map("quote_version_id") @db.Uuid
+  ownerId        String         @map("owner_id") @db.Uuid
+  signedOn       DateTime       @map("signed_on") @db.Date
+  subtotalVnd    BigInt         @map("subtotal_vnd")
+  vatPercent     Int?           @map("vat_percent") @db.SmallInt
+  vatVnd         BigInt         @map("vat_vnd")
+  totalVnd       BigInt         @map("total_vnd")
+  signedUrl      String?        @map("signed_url") @db.VarChar(1000)
+  note           String?        @db.VarChar(2000)
+  status         ContractStatus @default(ACTIVE)
+  cancelReason   String?        @map("cancel_reason") @db.VarChar(500)
+  cancelledAt    DateTime?      @map("cancelled_at") @db.Timestamptz(3)
+  cancelledById  String?        @map("cancelled_by") @db.Uuid
+  version        Int            @default(1)
+  createdById    String         @map("created_by") @db.Uuid
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedById    String         @map("updated_by") @db.Uuid
+  updatedAt      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  customer     Customer              @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  opportunity  Opportunity?          @relation(fields: [opportunityId], references: [id], onDelete: Restrict)
+  quote        Quote?                @relation(fields: [quoteId], references: [id], onDelete: Restrict)
+  quoteVersion QuoteVersion?         @relation(fields: [quoteVersionId], references: [id], onDelete: Restrict)
+  owner        Employee              @relation("ContractOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  createdBy    Employee              @relation("ContractCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy    Employee              @relation("ContractUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+  cancelledBy  Employee?             @relation("ContractCancelledBy", fields: [cancelledById], references: [id], onDelete: Restrict)
+  installments ContractInstallment[]
+  payments     ContractPayment[]
+  changes      ContractChange[]
+
+  @@index([customerId])
+  @@index([opportunityId])
+  @@index([ownerId])
+  @@index([status])
+  @@map("contract")
+}
+
+model ContractInstallment {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  contractId String    @map("contract_id") @db.Uuid
+  seq        Int       @db.SmallInt
+  name       String    @db.VarChar(120)
+  amountVnd  BigInt    @map("amount_vnd")
+  dueDate    DateTime? @map("due_date") @db.Date
+
+  contract Contract          @relation(fields: [contractId], references: [id], onDelete: Restrict)
+  payments ContractPayment[]
+
+  @@unique([contractId, seq])
+  @@map("contract_installment")
+}
+
+model ContractPayment {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  contractId    String    @map("contract_id") @db.Uuid
+  installmentId String    @map("installment_id") @db.Uuid
+  paidOn        DateTime  @map("paid_on") @db.Date
+  amountVnd     BigInt    @map("amount_vnd")
+  note          String?   @db.VarChar(500)
+  createdById   String    @map("created_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  voidedAt      DateTime? @map("voided_at") @db.Timestamptz(3)
+  voidedById    String?   @map("voided_by") @db.Uuid
+  voidReason    String?   @map("void_reason") @db.VarChar(500)
+
+  contract    Contract            @relation(fields: [contractId], references: [id], onDelete: Restrict)
+  installment ContractInstallment @relation(fields: [installmentId], references: [id], onDelete: Restrict)
+  createdBy   Employee            @relation("ContractPaymentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  voidedBy    Employee?           @relation("ContractPaymentVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+
+  @@index([contractId])
+  @@index([installmentId])
+  @@map("contract_payment")
+}
+
+model ContractChange {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  contractId  String   @map("contract_id") @db.Uuid
+  kind        String   @db.VarChar(40)
+  summary     String   @db.VarChar(500)
+  changedById String   @map("changed_by") @db.Uuid
+  changedAt   DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  contract  Contract @relation(fields: [contractId], references: [id], onDelete: Restrict)
+  changedBy Employee @relation("ContractChangeBy", fields: [changedById], references: [id], onDelete: Restrict)
+
+  @@index([contractId, changedAt])
+  @@map("contract_change")
 }

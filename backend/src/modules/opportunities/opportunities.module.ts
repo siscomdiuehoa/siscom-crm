@@ -21,6 +21,7 @@ import { OpportunityWritesService } from './opportunities.write.service';
   controllers: [CustomerOpportunitiesController, OpportunitiesController],
   providers: [OpportunitiesService, OpportunityWritesService, OpportunityLifecycleService, OpportunityActivitiesService, OpportunityDocumentsService, OpportunityChoicesService, { provide: OPP_EMPLOYEE_ACCESS, useClass: DbOppEmployeeAccess }],
   // BIZ-02: QuickQuoteModule gọi OpportunityWritesService.createInTx trong giao dịch của nó.
-  exports: [OpportunityWritesService],
+  // Hợp đồng đợt 1: ContractsModule gọi OpportunityLifecycleService.winInTx trong giao dịch tạo hợp đồng.
+  exports: [OpportunityWritesService, OpportunityLifecycleService],
 })
 export class OpportunitiesModule {}

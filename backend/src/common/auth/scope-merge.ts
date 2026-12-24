@@ -21,6 +21,8 @@ export const KNOWN: ReadonlySet<string> = new Set<Permission>(['customer.read', 
   'access.approve',
   // AI R1-2
   'ai.sales.use', 'ai.knowledge.use', 'ai.agent.manage', 'ai.approval.decide', 'ai.audit.read', 'ai.usage.read',
+  // Hợp đồng đợt 1
+  'contract.read', 'contract.create', 'contract.update', 'contract.pay', 'contract.pay_void', 'contract.manage',
   // Sales S5
   'opportunity.read', 'opportunity.read_assigned', 'opportunity.create', 'opportunity.update', 'opportunity.move_stage', 'opportunity.close', 'opportunity.assign', 'opportunity.reopen', 'opportunity.delete', 'opportunity.restore']);
 

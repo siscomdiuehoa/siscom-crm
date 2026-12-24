@@ -7,6 +7,7 @@ import { createTasksController } from '../activities/tasksUi.js';
 import { createOpportunitiesController } from '../opportunities/opportunitiesUi.js';
 import { createAccountsController } from '../accounts/accountsUi.js';
 import { createQuotesController } from '../quotes/quotesUi.js';
+import { createContractsController } from '../contracts/contractsUi.js';
 
 // Backend DTO field -> UI form field (details strings from class-validator start with the property name, e.g. "phone must be ...").
 const BACKEND_TO_UI = { name: 'name', phone: 'phone', shortName: 'short', taxId: 'taxId', email: 'email', website: 'website', address: 'address', note: 'note', industry: 'industry', source: 'source', province: 'city', tier: 'tier', status: 'status' };
@@ -410,5 +411,7 @@ export function createCustomerApiUi({ env, fetchImpl, auth, session } = {}) {
   ctl.accounts = createAccountsController(repo, describeRepoError);
   // Báo giá Q7 (API /quotes). Gửi / đổi đang theo đuổi / chấp nhận có thể đồng bộ giá trị cơ hội => trang cơ hội tự đọc lại (onReload của tab).
   ctl.quotes = createQuotesController(repo, describeRepoError);
+  // Hợp đồng đợt 1 (API /contracts).
+  ctl.contracts = createContractsController(repo, describeRepoError);
   return ctl;
 }
