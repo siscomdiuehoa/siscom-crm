@@ -138,6 +138,19 @@ export function imageTargetSize(width, height, max = MAX_IMAGE_SIDE) {
   const k = Math.min(1, max / Math.max(width, height));
   return { width: Math.max(1, Math.round(width * k)), height: Math.max(1, Math.round(height * k)) };
 }
+// Dán ảnh (Owner 23/12/2026): sao chép ảnh ở Zalo / chụp màn hình rồi Ctrl+V vào trang, không phải tải về rồi chọn tệp.
+// clipboardData của sự kiện paste => tệp ảnh đầu tiên, đặt lại tên theo giờ dán (ảnh dán thường tên "image.png" hoặc không tên);
+// không có ảnh => null (trình duyệt dán chữ như thường). Ảnh loại không đọc được giữ đuôi gốc để checkPickedFile báo đúng lỗi.
+const PASTE_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+export function pastedImageFile(clipboardData, now = new Date()) {
+  const items = clipboardData && clipboardData.items ? Array.from(clipboardData.items) : [];
+  const it = items.find((x) => x && x.kind === 'file' && /^image\//.test(String(x.type || '')));
+  const raw = it ? it.getAsFile() : null;
+  if (!raw) return null;
+  const p2 = (n) => String(n).padStart(2, '0');
+  const ext = PASTE_EXT[raw.type] || String(raw.type).slice(6).replace(/[^a-z0-9]/gi, '').toLowerCase() || 'png';
+  return new File([raw], 'anh-dan-' + p2(now.getHours()) + p2(now.getMinutes()) + p2(now.getSeconds()) + '.' + ext, { type: raw.type });
+}
 export function checkPickedFile(file, opts = {}) {
   const name = String((file && file.name) || '');
   const size = Number(file && file.size);

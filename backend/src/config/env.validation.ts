@@ -146,7 +146,13 @@ function validateAiEnv(str: (k: string) => string, nodeEnv: string, errors: stri
   const imageRaw = (str('AI_FILE_IMAGE_ENABLED') || 'false').toLowerCase();
   if (imageRaw !== 'true' && imageRaw !== 'false') errors.push('AI_FILE_IMAGE_ENABLED phải là true hoặc false');
 
+  // AI đọc tệp trên production chỉ cho Quản trị CRM (Owner chốt 21/12/2026, Q2). Mặc định BẬT; đặt false để mở cho người có quyền tạo báo giá
+  // (Owner cho mở 23/12/2026). Phải đổi chữ trong tệp cấu hình thành boolean: quote-file.service so sánh === false.
+  const adminOnlyRaw = (str('AI_FILE_READER_ADMIN_ONLY') || 'true').toLowerCase();
+  if (adminOnlyRaw !== 'true' && adminOnlyRaw !== 'false') errors.push('AI_FILE_READER_ADMIN_ONLY phải là true hoặc false');
+
   return {
+    AI_FILE_READER_ADMIN_ONLY: adminOnlyRaw !== 'false',
     AI_FILE_IMAGE_ENABLED: imageRaw === 'true' && (nodeEnv !== 'production' || prodReader),
     AI_PRODUCTION_FILE_READER: prodReader,
     AI_PRODUCTION_BLOCKED: prodBlocked,
