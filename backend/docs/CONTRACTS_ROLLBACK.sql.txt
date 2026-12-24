@@ -1,0 +1,147 @@
+-- SISCOM CRM - ROLLBACK Hop dong dot 1 (20261223000000_contracts). VIET SAN, KHONG TU CHAY.
+-- Dich: backend\docs\CONTRACTS_ROLLBACK.sql.txt (noi dung la SQL - chay bang psql -f). Dac ta: DAC-TA_HOP-DONG_2026-12-23 (Owner duyet 23/12/2026).
+-- CHI dung tren BAN SAO THU (siscom_crm_restore_* / siscom_crm_test_*). Ap len siscom_crm_dev/staging/production: CAM, tru khi co phe duyet RIENG.
+-- Viec lam: go 4 bang contract, contract_installment, contract_payment, contract_change (+ trigger, chi muc), 2 ham trigger fn_contract_payment_guard va
+--   fn_contract_payment_same_contract, enum contract_status; xoa ma quyen contract.* trong permission (chi khi KHONG con dong role_permission nao);
+--   tra fn_auth_perm_class ve ban AI R1-2 (20261209000000_ai_foundation: khong con tien to "contract."); xoa dong _prisma_migrations.
+--   GIU NGUYEN fn_block_mutation (dung chung voi audit_log va cac bang khac).
+-- THU TU: (1) trien khai lai backend ban truoc Hop dong (ban cu khong doc / ghi 4 bang nay); (2) go 13 dong quyen contract.* qua yeu cau 2 nguoi
+--   (man hinh phan quyen, tung dong mot); (3) file nay; roi moi toi rollback cua migration cu hon (PRICE_TIERS_IMAGES_ROLLBACK ...).
+-- MOT transaction. KHOA TRUOC, KIEM HET, ROI MOI GO. KHONG BAO GIO tu xoa/sua du lieu nghiep vu hay nhat ky. TU CHOI (khong go gi) khi:
+--   (1) con dong trong bat ky bang contract / contract_installment / contract_payment / contract_change (hop dong va lan thu la so sach - xuat truoc, khong tu xoa);
+--   (2) con dong role_permission tren ma contract.*, hoac con yeu cau dac quyen PENDING / APPROVED nham toi ma contract.*
+--       ("con ma contract.*" trong phan dau migration = ma con dang duoc cap; ma khong con ai giu thi file nay xoa);
+--   (3) co doi tuong NGOAI nhom Hop dong phu thuoc vao 4 bang / kieu contract_status (khoa ngoai, view, cot dung enum) - vd dot 2 => rollback dot do truoc;
+--   (4) bang _prisma_migrations co migration MOI HON 20261223000000_contracts chua rollback.
+--   KHONG tu choi: in role dang co quyen tren 4 bang (go bang thu luon quyen do); in so dong audit_log entity_type contract - nhat ky GIU NGUYEN.
+-- Chay bang CHU SO HUU BANG (siscom_migrator sau tach role; siscom_app neu DB chua tach - CI chuoi unsplit); khong phai chu so huu => 42501, huy.
+\set ON_ERROR_STOP on
+\set ON_ERROR_ROLLBACK off
+\pset pager off
+SET client_encoding TO 'UTF8';
+SELECT current_database() AS db_rollback, current_user AS chay_bang;
+BEGIN;
+DO $$ BEGIN
+  IF current_database() !~ '^siscom_crm_(restore|test)_[0-9]{8}_[0-9]{6}$'
+     OR current_database() IN ('siscom_crm_restore_20261014_214105', 'siscom_crm_restore_20261015_214948') THEN
+    RAISE EXCEPTION 'TU CHOI: % khong phai ban sao thu hop le cho rollback.', current_database();
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261223000000_contracts') THEN
+    RAISE EXCEPTION 'TU CHOI: chua ap 20261223000000_contracts (khong co gi de rollback).';
+  END IF;
+END $$;
+-- KHOA: cung thu tu voi migration / script quyen: permission + role_permission TRUOC, khoa tu van siscom.rbac SAU; yeu cau dac quyen; roi
+-- ACCESS EXCLUSIVE tren 4 bang (bang cha truoc - cung thu tu ung dung khoa dong hop dong roi moi dung bang con). Chay khi bao tri.
+LOCK TABLE public.permission, public.role_permission IN SHARE ROW EXCLUSIVE MODE;
+DO $$ BEGIN PERFORM pg_advisory_xact_lock(hashtext('siscom.rbac')); END $$;
+LOCK TABLE public.privileged_change_request IN SHARE ROW EXCLUSIVE MODE;
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['contract', 'contract_installment', 'contract_payment', 'contract_change'] LOOP
+    IF to_regclass('public.' || t) IS NOT NULL THEN EXECUTE format('LOCK TABLE public.%I IN ACCESS EXCLUSIVE MODE', t); END IF;
+  END LOOP;
+END $$;
+
+-- KIEM (1)-(4): bat ky dieu kien nao truot => RAISE, transaction huy, khong go gi.
+DO $$
+DECLARE t text; n bigint; v_list text;
+  hd_tables CONSTANT text[] := ARRAY['contract', 'contract_installment', 'contract_payment', 'contract_change'];
+BEGIN
+  -- (1) du lieu: liet ke DU moi bang con dong trong MOT thong bao (vd "contract=2, contract_payment=1")
+  FOREACH t IN ARRAY hd_tables LOOP
+    IF to_regclass('public.' || t) IS NOT NULL THEN
+      EXECUTE format('SELECT count(*) FROM public.%I', t) INTO n;
+      IF n > 0 THEN v_list := concat_ws(', ', v_list, t || '=' || n); END IF;
+    END IF;
+  END LOOP;
+  IF v_list IS NOT NULL THEN RAISE EXCEPTION 'TU CHOI (1): con du lieu hop dong: % - xuat du lieu truoc, khong tu xoa.', v_list; END IF;
+  -- (2) quyen nghiep vu con cap + yeu cau dac quyen dang cho
+  SELECT count(*), string_agg(DISTINCT r.code || ':' || p.code, ', ') INTO n, v_list
+    FROM public.role_permission rp JOIN public.permission p ON p.id = rp.permission_id JOIN public.role r ON r.id = rp.role_id
+   WHERE p.code ~ '^contract\.';
+  IF n > 0 THEN
+    RAISE EXCEPTION 'TU CHOI (2): con % dong role_permission tren ma contract.* (%) - go qua yeu cau 2 nguoi truoc.', n, v_list;
+  END IF;
+  SELECT count(*) INTO n FROM public.privileged_change_request q
+   WHERE q.status IN ('PENDING', 'APPROVED') AND q.type = 'ROLE_PERMISSION_CHANGE'
+     AND EXISTS (SELECT 1 FROM public.permission p WHERE p.id::text = q.payload ->> 'permissionId' AND p.code ~ '^contract\.');
+  IF n > 0 THEN
+    RAISE EXCEPTION 'TU CHOI (2): con % yeu cau dac quyen PENDING / APPROVED nham toi ma contract.* - xu ly (tu choi / het han) truoc.', n;
+  END IF;
+  -- (3) doi tuong NGOAI nhom Hop dong phu thuoc vao 4 bang / kieu contract_status
+  SELECT string_agg(DISTINCT x, ', ') INTO v_list FROM (
+    SELECT 'FK ' || c.conrelid::regclass::text || ' -> ' || c.confrelid::regclass::text AS x
+      FROM pg_constraint c
+     WHERE c.contype = 'f' AND c.confrelid IN (SELECT to_regclass('public.' || u) FROM unnest(hd_tables) u)
+       AND c.conrelid NOT IN (SELECT coalesce(to_regclass('public.' || u), 0::regclass) FROM unnest(hd_tables) u)
+    UNION ALL
+    SELECT 'VIEW ' || rw.ev_class::regclass::text
+      FROM pg_depend d JOIN pg_rewrite rw ON rw.oid = d.objid
+     WHERE d.classid = 'pg_rewrite'::regclass AND d.refclassid = 'pg_class'::regclass
+       AND d.refobjid IN (SELECT to_regclass('public.' || u) FROM unnest(hd_tables) u)
+       AND rw.ev_class NOT IN (SELECT coalesce(to_regclass('public.' || u), 0::regclass) FROM unnest(hd_tables) u)
+    UNION ALL
+    SELECT 'COLUMN ' || a.attrelid::regclass::text || '.' || a.attname
+      FROM pg_attribute a JOIN pg_type ty ON ty.oid = a.atttypid JOIN pg_class rel ON rel.oid = a.attrelid
+     WHERE ty.typname = 'contract_status' AND ty.typnamespace = 'public'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped
+       AND rel.relkind NOT IN ('i', 'I')
+       AND a.attrelid NOT IN (SELECT coalesce(to_regclass('public.' || u), 0::regclass) FROM unnest(hd_tables) u)
+  ) s;
+  IF v_list IS NOT NULL THEN
+    RAISE EXCEPTION 'TU CHOI (3): co doi tuong ngoai nhom Hop dong phu thuoc vao bang / kieu contract*: % - rollback dot moi hon truoc.', v_list;
+  END IF;
+  -- (4) migration moi hon chua rollback
+  SELECT string_agg(migration_name, ', ' ORDER BY migration_name) INTO v_list FROM public._prisma_migrations
+   WHERE migration_name > '20261223000000_contracts' AND rolled_back_at IS NULL;
+  IF v_list IS NOT NULL THEN
+    RAISE EXCEPTION 'TU CHOI (4): con migration moi hon chua rollback: % - rollback chung truoc.', v_list;
+  END IF;
+END $$;
+-- bao (khong chan): role dang co quyen tren 4 bang (go bang thu luon)
+SELECT 'QUYEN SE BI THU (GO BANG): ' || string_agg(DISTINCT grantee || ' ' || table_name, ', ') AS bao_quyen
+  FROM information_schema.role_table_grants
+ WHERE table_schema = 'public' AND table_name IN ('contract', 'contract_installment', 'contract_payment', 'contract_change') AND grantee <> current_user HAVING count(*) > 0;
+-- bao (khong chan): nhat ky hop dong duoc giu nguyen
+CREATE TEMP TABLE hd1_audit_keep ON COMMIT DROP AS SELECT count(*) AS n FROM public.audit_log WHERE entity_type = 'contract';
+SELECT 'audit_log entity_type contract GIU NGUYEN: ' || n || ' dong' AS bao_nhat_ky FROM hd1_audit_keep;
+
+-- GO: ma quyen (da chac khong con role_permission o (2)); bang con truoc, bang cha sau; ham trigger; enum.
+DELETE FROM public.permission WHERE code ~ '^contract\.';
+DROP TABLE IF EXISTS public.contract_change;
+DROP TABLE IF EXISTS public.contract_payment;
+DROP TABLE IF EXISTS public.contract_installment;
+DROP TABLE IF EXISTS public.contract;
+DROP FUNCTION IF EXISTS public.fn_contract_payment_guard();
+DROP FUNCTION IF EXISTS public.fn_contract_payment_same_contract();
+DROP TYPE IF EXISTS public.contract_status;
+-- fn_auth_perm_class ve ban AI R1-2 (20261209000000_ai_foundation)
+CREATE OR REPLACE FUNCTION public.fn_auth_perm_class(p_code text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog, public AS $$
+  SELECT CASE
+    WHEN p_code = 'access.approve' THEN 'APPROVE'
+    WHEN p_code IN ('employee.manage', 'role.manage', 'auth.credential.manage', 'auth.reset.request', 'access.request') THEN 'REQUEST'
+    WHEN p_code ~ '^(customer|contact|activity|interaction|approval|opportunity|quote|ai|knowledge)\.' THEN 'BIZ'
+    ELSE 'OTHER' END $$;
+COMMENT ON FUNCTION public.fn_auth_perm_class(text) IS 'B1.3 + Sales S5 + Bao gia Q2 + AI R1-2: phan loai quyen APPROVE/REQUEST/BIZ/OTHER cho SoD (BIZ gom opportunity.*, quote.*, ai.*, knowledge.*). Doi = migration moi.';
+DELETE FROM public._prisma_migrations WHERE migration_name = '20261223000000_contracts';
+
+-- TU KIEM: khong con doi tuong contract*; phan loai quyen nhu truoc migration; nhat ky con nguyen; doi tuong cu con nguyen.
+DO $$ BEGIN
+  IF to_regclass('public.contract') IS NOT NULL OR to_regclass('public.contract_installment') IS NOT NULL
+     OR to_regclass('public.contract_payment') IS NOT NULL OR to_regclass('public.contract_change') IS NOT NULL
+     OR to_regclass('public.uq_contract_no_live') IS NOT NULL OR to_regclass('public.uq_contract_quote_live') IS NOT NULL
+     OR EXISTS (SELECT 1 FROM pg_type t WHERE t.typnamespace = 'public'::regnamespace AND t.typname = 'contract_status')
+     OR EXISTS (SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE 'fn\_contract\_%')
+     OR EXISTS (SELECT 1 FROM public.permission WHERE code ~ '^contract\.')
+     OR EXISTS (SELECT 1 FROM public._prisma_migrations WHERE migration_name = '20261223000000_contracts')
+     OR public.fn_auth_perm_class('contract.read') <> 'OTHER'
+     OR public.fn_auth_perm_class('ai.sales.use') <> 'BIZ' OR public.fn_auth_perm_class('knowledge.read') <> 'BIZ'
+     OR public.fn_auth_perm_class('quote.read') <> 'BIZ' OR public.fn_auth_perm_class('opportunity.read') <> 'BIZ' OR public.fn_auth_perm_class('customer.read') <> 'BIZ'
+     OR public.fn_auth_perm_class('access.approve') <> 'APPROVE' OR public.fn_auth_perm_class('role.manage') <> 'REQUEST' OR public.fn_auth_perm_class('lookup.read') <> 'OTHER'
+     OR to_regprocedure('public.fn_block_mutation()') IS NULL OR to_regclass('public.quote') IS NULL OR to_regclass('public.opportunity') IS NULL
+     OR (SELECT count(*) FROM public.audit_log WHERE entity_type = 'contract') <> (SELECT n FROM hd1_audit_keep) THEN
+    RAISE EXCEPTION 'Rollback Hop dong dot 1 (contracts) chua sach.';
+  END IF;
+END $$;
+COMMIT;
+SELECT 'ROLLBACK HOP DONG DOT 1 (20261223000000_contracts) XONG' AS ket_qua;

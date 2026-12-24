@@ -134,6 +134,8 @@ export function QuoteView({ ui, id }) {
           <Button size="sm" variant="secondary" icon="printer" onClick={() => ui.navigate('/quotes/' + q.id + '/print/' + shown.versionNo)}>Xem bản in</Button>
           <QuoteExportButtons ui={ui} ctl={ctl} q={q} no={shown.versionNo} unsavedNote={editing} />
           {editing && q.can.send ? <Button size="sm" icon="send" onClick={() => setSending(true)}>Đánh dấu đã gửi</Button> : null}
+          {/* Hợp đồng đợt 1: chỉ từ phiên bản Đã gửi / Được chấp nhận, người có contract.create (máy chủ kiểm lại; báo giá đã có hợp đồng => trang tạo báo và dẫn sang hợp đồng đó). */}
+          {!editing && (shown.status === 'SENT' || shown.status === 'ACCEPTED') && ui.can && ui.can('contract.create') && ui.customerApi.contracts ? <Button size="sm" variant="secondary" icon="file-pen-line" onClick={() => ui.navigate('/contracts/new/' + q.id + '/' + shown.versionNo)}>Tạo hợp đồng</Button> : null}
         </div>
         {latest.status === 'DRAFT' && !(q.can && q.can.update) ? <div style={{ font: 'var(--type-caption)', color: 'var(--text-3)' }}>Bạn chỉ xem được bản nháp này.</div> : null}
       </section>

@@ -116,6 +116,16 @@ export class OpportunityLifecycleService {
   // ───── POST /opportunities/:id/win ───── Thắng từ OPEN hoặc ON_HOLD: bắt buộc chứng từ + giá trị chốt + người nhận bàn giao. §6.5.
   async win(ctx: RequestCtx, id: string, dto: WinOpportunityDto) {
     const { actor } = ctx; const scopeOf = this.scopeOf(actor);
+    return this.writes.inTx(async (tx) => {
+      await this.winInTx(tx, ctx, id, dto);
+      return this.reads.detailIn(tx, actor, scopeOf, id);
+    });
+  }
+  // Cùng thao tác Thắng nhưng chạy TRONG giao dịch của bên gọi (Hợp đồng đợt 1: tạo hợp đồng tự chốt Thắng cơ hội — đặc tả mục 7). Cùng mã quyền
+  // (opportunity.close), cùng khoá, cùng lịch sử / nhật ký / việc bàn giao. dto.version = null: bên gọi không có version của cơ hội (vừa đổi trong
+  // cùng giao dịch) => bỏ qua khoá lạc quan; dòng cơ hội vẫn được khoá FOR UPDATE trong loadForWrite.
+  async winInTx(tx: Tx, ctx: RequestCtx, id: string, dto: Omit<WinOpportunityDto, 'version'> & { version: number | null }): Promise<void> {
+    const { actor } = ctx; const scopeOf = this.scopeOf(actor);
     const errs: FieldError[] = [];
     const docDate = dateOf(dto.wonDocDate, 'wonDocDate', errs);
     const docNo = trimmed(dto.wonDocNo);
@@ -124,10 +134,10 @@ export class OpportunityLifecycleService {
     const due = dateOf(dueDay, 'handoverDueDate', errs);
     if (due && dueDay < todayVn()) errs.push({ field: 'handoverDueDate', message: 'Hạn bàn giao không được ở quá khứ.' });
     if (errs.length || !docDate || !docNo || !due) throw opportunityErrors.validation(errs);
-    return this.writes.inTx(async (tx) => {
+    {
       const row = await this.writes.loadForWrite(tx, actor, scopeOf, id, 'opportunity.close');
       if (row.status !== 'OPEN' && row.status !== 'ON_HOLD') throw opportunityErrors.state('Cơ hội đã đóng.');
-      if (row.version !== dto.version) throw opportunityErrors.versionConflict(row.version);
+      if (dto.version !== null && row.version !== dto.version) throw opportunityErrors.versionConflict(row.version);
       await this.apply(tx, ctx, row, { status: 'WON', wonAmountVnd: BigInt(dto.wonAmountVnd), wonDocType: dto.wonDocType, wonDocNo: docNo, wonDocDate: docDate, wonDocUrl: dto.wonDocUrl, wonDocFileName: trimmed(dto.wonDocFileName), closedAt: new Date() },
         [{ field: 'STATUS', oldValue: row.status, newValue: 'WON' }], 'opportunity.win', 'Chốt Thắng cơ hội', { status: [row.status, 'WON'], handoverToId: [null, dto.handoverToId] });
       const c = this.taskCtx(tx, ctx, row);
@@ -135,8 +145,7 @@ export class OpportunityLifecycleService {
       const handover = await this.tasks.createHandover(c, dto.handoverToId, new Date(dueDay + 'T02:00:00.000Z'), { ownerId: row.customer.ownerId, ownerDepartmentId: row.customer.owner ? row.customer.owner.departmentId : null });
       // Người nhận không hợp lệ => ném lỗi => TOÀN BỘ thao tác Thắng rollback (trạng thái, lịch sử, việc nhắc vừa đóng, nhật ký).
       if (handover === 'INVALID') throw opportunityErrors.validation([{ field: 'handoverToId', message: 'Người nhận bàn giao không hợp lệ: phải đang làm việc và đọc được khách hàng, hoặc có thẩm quyền kỹ thuật.' }]);
-      return this.reads.detailIn(tx, actor, scopeOf, id);
-    });
+    }
   }
 
   // ───── POST /opportunities/:id/lose ───── Thua từ OPEN hoặc ON_HOLD: bắt buộc lý do (danh mục); "Khác" phải kèm ghi chú. §6.6.
