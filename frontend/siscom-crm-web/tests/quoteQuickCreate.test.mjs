@@ -56,6 +56,11 @@ describe('Trang Tạo báo giá — bản nháp tại chỗ', () => {
     const v = draftFromTemplate(TPLX);
     // Trang truyền ngày hôm nay => ngày báo giá = hôm nay, hiệu lực = hôm nay + số ngày của loại (mặc định 15); không truyền => để trống như cũ.
     const d = draftFromTemplate({ ...TPLX, defaultValidDays: 15 }, '2026-12-20'); assert.deepEqual([d.quoteDate, d.validUntil, d.validDays], ['2026-12-20', '2027-01-04', 15]);
+    // Mục 37 (Owner 30/12/2026): có mặc định chung của công ty => câu chào + thông tin tài khoản của MỌI loại lấy từ đó; điều khoản vẫn của loại.
+    const c = draftFromTemplate({ ...TPLX, intro: 'Câu chào riêng của loại', defaultTerms: 'Điều khoản của loại' }, '2026-12-20', { intro: 'Chào chung', paymentInfo: 'TK chung' });
+    assert.deepEqual([c.intro, c.paymentInfo, c.terms], ['Chào chung', 'TK chung', 'Điều khoản của loại']);
+    const n = draftFromTemplate({ ...TPLX, intro: 'Câu chào riêng của loại' }, '2026-12-20', null);
+    assert.deepEqual([n.intro, n.paymentInfo], ['Câu chào riêng của loại', ''], 'chưa đọc được mặc định chung => như trước');
     assert.equal(draftFromTemplate({ ...TPLX, defaultValidDays: null }, '2026-12-20').validUntil, '2027-01-04', 'loại không ghi số ngày => 15');
     assert.equal(draftFromTemplate({ ...TPLX, defaultValidDays: 30 }, '2026-12-20').validUntil, '2027-01-19');
     assert.deepEqual([v.status, v.vatMode, v.costVisible, v.columns, v.intro, v.terms, v.lines], ['DRAFT', 'QUOTE', true, TPLX.columns, 'Kính gửi Quý khách', 'Giá chưa gồm vận chuyển', []]);

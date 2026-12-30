@@ -5,6 +5,7 @@ import type { PrismaService } from '../src/prisma/prisma.service';
 import { as, makeApp, TestApp } from './helpers/test-app';
 import { assertTestConnection, caught, createTestPrisma } from './helpers/test-db';
 import { ensureFixtures, Fixtures, makeCustomer, makeOpportunity, uniq } from './helpers/fixtures';
+import { QUOTE_COMMON_DEFAULTS as COMMON } from '../src/modules/quotes/quote-common-defaults';
 
 const T = '/api/v1/quotes/templates';
 const MY = '/api/v1/quotes/my-defaults';
@@ -376,14 +377,14 @@ describe('PUT /quotes/my-defaults — mặc định cá nhân [QB15] (C12)', () 
     expect((await a('salesA').put(MY, { paymentInfo: 'x'.repeat(2001) })).status).toBe(400);
     for (const who of ['acctA', 'techB']) expect({ who, ...err(await a(who).put(MY, { paymentInfo: 'x' })) }).toEqual({ who, s: 403, code: 'FORBIDDEN' });
   });
-  it('mặc định mới được dùng để điền sẵn báo giá mới; báo giá đã lập không đổi', async () => {
+  it('mặc định mới được dùng để điền sẵn báo giá mới (chức vụ; thông tin tài khoản thì LUÔN là mặc định chung — mục 37); báo giá đã lập không đổi', async () => {
     await a('salesA').put(MY, { quoterTitle: 'Chức vụ điền sẵn', paymentInfo: 'TK điền sẵn' });
     const tp = (await a('crmAdmin').post(T, body())).body.data;
     const o = await newOpp();
     const q = (await a('salesA').post('/api/v1/opportunities/' + o.id + '/quotes', { templateId: tp.id, itemName: 'Điền sẵn' })).body.data;
-    expect(q.versions[0]).toMatchObject({ quoter: { title: 'Chức vụ điền sẵn' }, paymentInfo: 'TK điền sẵn' });
+    expect(q.versions[0]).toMatchObject({ quoter: { title: 'Chức vụ điền sẵn' }, paymentInfo: COMMON.paymentInfo });
     await a('salesA').put(MY, { quoterTitle: 'Đổi sau', paymentInfo: 'TK sau' });
-    expect((await a('salesA').get('/api/v1/quotes/' + q.id)).body.data.versions[0]).toMatchObject({ quoter: { title: 'Chức vụ điền sẵn' }, paymentInfo: 'TK điền sẵn' });
+    expect((await a('salesA').get('/api/v1/quotes/' + q.id)).body.data.versions[0]).toMatchObject({ quoter: { title: 'Chức vụ điền sẵn' }, paymentInfo: COMMON.paymentInfo });
   });
 });
 
@@ -471,34 +472,34 @@ describe('GET | PUT /quotes/my-template-defaults/:templateId — mặc định t
     expect(max.status).toBe(200);
     expect([max.body.data.intro.length, max.body.data.terms.length, max.body.data.paymentInfo.length, max.body.data.note.length]).toEqual([300, 4000, 2000, 2000]);
   });
-  it('lập báo giá: có dòng cho loại đó => phiên bản 1 lấy CẢ BỐN ô từ dòng (kể cả ô rỗng), thay cho loại báo giá và mặc định cá nhân; GET …/defaults báo trước đúng như vậy', async () => {
+  it('lập báo giá (mục 37): có dòng cho loại đó => phiên bản 1 lấy ĐIỀU KHOẢN + GHI CHÚ NỘI BỘ từ dòng (kể cả ô rỗng); câu chào + thông tin tài khoản luôn là mặc định chung; GET …/defaults báo trước đúng như vậy', async () => {
     await a('salesA').put(MY, { paymentInfo: 'TK mặc định cá nhân' });
     const tp = await newTpl(); // loại: intro 'Kính gửi', defaultTerms 'Thanh toán 50 %'
     await a('salesA').put(MT + tp.id, { intro: 'Câu chào đã nhớ', terms: '', paymentInfo: 'TK theo loại', note: 'Ghi chú đã nhớ' });
     const { o, q } = await quoteOf('salesA', tp.id);
-    expect(q.versions[0]).toMatchObject({ intro: 'Câu chào đã nhớ', terms: '', paymentInfo: 'TK theo loại', note: 'Ghi chú đã nhớ' });
+    expect(q.versions[0]).toMatchObject({ intro: COMMON.intro, terms: '', paymentInfo: COMMON.paymentInfo, note: 'Ghi chú đã nhớ' });
     const d = (await a('salesA').get('/api/v1/opportunities/' + o.id + '/quotes/defaults?templateId=' + tp.id)).body.data;
-    expect(d).toMatchObject({ intro: 'Câu chào đã nhớ', terms: '', paymentInfo: 'TK theo loại', note: 'Ghi chú đã nhớ' });
-    // cả bốn ô rỗng: vẫn lấy từ dòng (không rơi về loại báo giá / mặc định cá nhân); ghi chú rỗng lưu NULL như bản nháp
+    expect(d).toMatchObject({ intro: COMMON.intro, terms: '', paymentInfo: COMMON.paymentInfo, note: 'Ghi chú đã nhớ' });
+    // dòng rỗng: điều khoản vẫn lấy từ dòng (không rơi về loại báo giá); ghi chú rỗng lưu NULL như bản nháp
     await a('salesA').put(MT + tp.id, {});
     const blank = await quoteOf('salesA', tp.id);
-    expect(blank.q.versions[0]).toMatchObject({ intro: '', terms: '', paymentInfo: '', note: null });
-    expect((await a('salesA').get('/api/v1/opportunities/' + blank.o.id + '/quotes/defaults?templateId=' + tp.id)).body.data).toMatchObject({ intro: '', terms: '', paymentInfo: '', note: null });
+    expect(blank.q.versions[0]).toMatchObject({ intro: COMMON.intro, terms: '', paymentInfo: COMMON.paymentInfo, note: null });
+    expect((await a('salesA').get('/api/v1/opportunities/' + blank.o.id + '/quotes/defaults?templateId=' + tp.id)).body.data).toMatchObject({ intro: COMMON.intro, terms: '', paymentInfo: COMMON.paymentInfo, note: null });
     // báo giá đã lập không đổi khi mặc định đổi sau đó
-    await a('salesA').put(MT + tp.id, { intro: 'Đổi sau' });
-    expect((await a('salesA').get('/api/v1/quotes/' + q.id)).body.data.versions[0]).toMatchObject({ intro: 'Câu chào đã nhớ', note: 'Ghi chú đã nhớ' });
+    await a('salesA').put(MT + tp.id, { terms: 'Đổi sau', note: 'Đổi sau' });
+    expect((await a('salesA').get('/api/v1/quotes/' + q.id)).body.data.versions[0]).toMatchObject({ terms: '', note: 'Ghi chú đã nhớ' });
   });
-  it('lập báo giá: không có dòng cho loại đó => như cũ (loại báo giá + mặc định cá nhân, không ghi chú); dòng của người khác / của loại khác không được dùng', async () => {
+  it('lập báo giá: không có dòng cho loại đó => điều khoản của loại, không ghi chú, câu chào + thông tin tài khoản chung; dòng của người khác / của loại khác không được dùng', async () => {
     await a('salesA').put(MY, { paymentInfo: 'TK mặc định cá nhân' });
     const tp = await newTpl();
     const other = await newTpl();
     await a('salesA').put(MT + other.id, { intro: 'Của loại khác', terms: 'Của loại khác', paymentInfo: 'Của loại khác', note: 'Của loại khác' });
     await a('salesB').put(MT + tp.id, { intro: 'Của người khác', terms: 'Của người khác', paymentInfo: 'Của người khác', note: 'Của người khác' });
     const { o, q } = await quoteOf('salesA', tp.id);
-    expect(q.versions[0]).toMatchObject({ intro: 'Kính gửi', terms: 'Thanh toán 50 %', paymentInfo: 'TK mặc định cá nhân', note: null });
-    expect((await a('salesA').get('/api/v1/opportunities/' + o.id + '/quotes/defaults?templateId=' + tp.id)).body.data).toMatchObject({ intro: 'Kính gửi', terms: 'Thanh toán 50 %', paymentInfo: 'TK mặc định cá nhân', note: null });
-    // B lập báo giá cùng loại: nhận dòng của B
-    expect((await quoteOf('salesB', tp.id)).q.versions[0]).toMatchObject({ intro: 'Của người khác', note: 'Của người khác' });
+    expect(q.versions[0]).toMatchObject({ intro: COMMON.intro, terms: 'Thanh toán 50 %', paymentInfo: COMMON.paymentInfo, note: null });
+    expect((await a('salesA').get('/api/v1/opportunities/' + o.id + '/quotes/defaults?templateId=' + tp.id)).body.data).toMatchObject({ intro: COMMON.intro, terms: 'Thanh toán 50 %', paymentInfo: COMMON.paymentInfo, note: null });
+    // B lập báo giá cùng loại: nhận điều khoản + ghi chú của dòng B; câu chào + thông tin tài khoản vẫn là mặc định chung
+    expect((await quoteOf('salesB', tp.id)).q.versions[0]).toMatchObject({ intro: COMMON.intro, terms: 'Của người khác', paymentInfo: COMMON.paymentInfo, note: 'Của người khác' });
   });
   it('DB chặn ghi thẳng: trùng (nhân viên, loại) => 23505; loại không tồn tại => 23503', async () => {
     const tp = await newTpl();

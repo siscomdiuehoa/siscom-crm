@@ -4,6 +4,7 @@ import { Actor, ACTOR_PROVIDER, ActorProvider, RequestCtx } from '../../common/a
 import { PrismaService } from '../../prisma/prisma.service';
 import { fullReadWhere, OppRef, ScopeOf } from '../opportunities/opportunities.access';
 import { loadCompanySeal } from './quotes.seal';
+import { QUOTE_COMMON_DEFAULTS } from './quote-common-defaults';
 import { allowsQuoteWrite, assertQuoteReadCode, hasPriceListLines, mayHaveDefaults, mayManageTemplates, mayUseTemplates, quoteReadWhere, readsQuotesOf, seesVersionCost } from './quotes.access';
 import { quoteErrors } from './quotes.errors';
 import {
@@ -152,7 +153,7 @@ export class QuotesService {
     if (all && !mayManageTemplates(scopeOf)) throw quoteErrors.forbidden('Không có quyền quản lý loại báo giá.');
     return this.snapshot(async (tx) => {
       const rows = (await tx.quoteTemplate.findMany({ where: all ? {} : { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }, { code: 'asc' }], select: TEMPLATE_SELECT })) as TemplateRow[];
-      return { items: rows.map(toTemplate), canManage: mayManageTemplates(scopeOf) };
+      return { items: rows.map(toTemplate), canManage: mayManageTemplates(scopeOf), commonDefaults: { ...QUOTE_COMMON_DEFAULTS } };
     });
   }
 
@@ -207,8 +208,9 @@ export class QuotesService {
 
   // Giá trị điền sẵn từ khách, người liên hệ, cơ hội, nhân viên lập + mặc định cá nhân, loại báo giá (mục 4.3). Dùng cho GET …/defaults và cho
   // POST …/quotes (Q5: phiên bản 1 chép đúng các giá trị này). Người gọi đã kiểm quyền, trạng thái cơ hội và loại báo giá.
-  // Mục 29: người lập đã có dòng mặc định cho CHÍNH loại báo giá này => câu chào, điều khoản, thông tin tài khoản, ghi chú nội bộ lấy từ dòng đó
-  // (cả bốn ô, kể cả ô đang để trống); chưa có dòng => như cũ (câu chào + điều khoản của loại, thông tin tài khoản của mặc định cá nhân, không ghi chú).
+  // Mục 37 (Owner 30/12/2026, thay mục 29): câu chào và thông tin tài khoản LUÔN là mặc định chung của công ty (QUOTE_COMMON_DEFAULTS) cho mọi loại,
+  // mọi tài khoản. Điều khoản và ghi chú nội bộ: người lập đã có dòng ghi nhớ cho CHÍNH loại báo giá này => lấy từ dòng đó (báo giá gần nhất của họ),
+  // kể cả khi đang để trống; chưa có dòng => điều khoản của loại, không ghi chú.
   // note: null = không có ghi chú (cùng dạng với phiên bản — ô trống lưu NULL).
   async prefillIn(tx: Tx, actor: Actor, o: { customerId: string; contactId: string | null; projectName: string | null }, t: TemplateRow) {
     const today = await todayVn(tx);
@@ -219,7 +221,7 @@ export class QuotesService {
       ? await tx.contact.findFirst({ where: { id: o.contactId, customerId: o.customerId, deletedAt: null }, select: { fullName: true, phone: true, email: true } })
       : await tx.contact.findFirst({ where: { customerId: o.customerId, deletedAt: null, isPrimary: true }, orderBy: { createdAt: 'asc' }, select: { fullName: true, phone: true, email: true } });
     const me = await tx.employee.findUnique({ where: { id: actor.employeeId }, select: { fullName: true, positionTitle: true, phone: true, email: true } });
-    const mine = await tx.quoteUserDefault.findUnique({ where: { employeeId: actor.employeeId }, select: { quoterTitle: true, quoterPhone: true, quoterEmail: true, paymentInfo: true } });
+    const mine = await tx.quoteUserDefault.findUnique({ where: { employeeId: actor.employeeId }, select: { quoterTitle: true, quoterPhone: true, quoterEmail: true } });
     const perTemplate = (await tx.quoteUserTemplateDefault.findUnique({ where: { employeeId_templateId: { employeeId: actor.employeeId, templateId: t.id } }, select: TEMPLATE_DEFAULT_SELECT })) as TemplateDefaultRow | null;
     return {
       template: toTemplate(t),
@@ -231,8 +233,8 @@ export class QuotesService {
       },
       projectName: cut(o.projectName, 200),
       quoter: { name: cut(me?.fullName, 200) ?? '', title: cut(mine?.quoterTitle ?? me?.positionTitle, 120), phone: cut(mine?.quoterPhone ?? me?.phone, 30), email: cut(mine?.quoterEmail ?? me?.email, 254) },
-      intro: perTemplate ? perTemplate.intro : t.intro, terms: perTemplate ? perTemplate.terms : t.defaultTerms,
-      paymentInfo: perTemplate ? perTemplate.paymentInfo : (mine?.paymentInfo ?? ''), note: perTemplate && perTemplate.note !== '' ? perTemplate.note : null,
+      intro: QUOTE_COMMON_DEFAULTS.intro, terms: perTemplate ? perTemplate.terms : t.defaultTerms,
+      paymentInfo: QUOTE_COMMON_DEFAULTS.paymentInfo, note: perTemplate && perTemplate.note !== '' ? perTemplate.note : null,
     };
   }
 }

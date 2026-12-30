@@ -26,7 +26,8 @@ export const mayQuickCreate = (ui) => { const s = scopeOfUi(ui)('quote.create');
 // Q3: chờ chừng này rồi mới tự gửi lại (cùng bản chụp, cùng khoá) — một lần duy nhất cho mỗi khoá.
 export const QUICK_AUTO_RETRY_MS = 1000;
 const card = (ui) => ({ padding: ui.mobile ? 14 : 20, display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 });
-const NOTE_KEYS = ['intro', 'terms', 'paymentInfo', 'note'];
+// Mục 37 (Owner 30/12/2026): chỉ điều khoản + ghi chú nội bộ được ghi nhớ theo loại báo giá của từng tài khoản; câu chào + thông tin tài khoản là mặc định chung.
+const NOTE_KEYS = ['terms', 'note'];
 const trimmed = (x) => String(x == null ? '' : x).trim();
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const warnRow = { font: 'var(--type-sm)', color: 'var(--warning-text)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' };
@@ -44,7 +45,7 @@ export function QuoteNewPage({ ui }) {
   const [newCust, setNewCust] = React.useState(null);
   const [cust, setCust] = React.useState(() => takeCustomerPreset());   // khách chọn sẵn khi mở từ chi tiết khách hàng (đổi được)
   const [f, setF] = React.useState(EMPTY_QUICK);
-  const [tpl, setTpl] = React.useState({ status: 'loading', items: [], error: null });
+  const [tpl, setTpl] = React.useState({ status: 'loading', items: [], error: null, common: null });
   const [mine, setMine] = React.useState({ status: 'idle', items: [], error: null });   // cơ hội đang mở của khách mà mình lập báo giá được
   const [errs, setErrs] = React.useState({});
   // AI đọc tệp (Owner chốt 10/12/2026): mỗi lần điền là một đối tượng mới; aiUndo tăng = Hoàn tác; aiResult = ô / dòng vừa điền (để khung báo lại).
@@ -84,7 +85,7 @@ export function QuoteNewPage({ ui }) {
   React.useEffect(() => { let live = true; quotes.templates().then((r) => {
     if (!live) return;
     const items = r.ok ? r.data.items || [] : [];
-    setTpl(r.ok ? { status: 'ready', items, error: null } : { status: 'error', items: [], error: r.error });
+    setTpl(r.ok ? { status: 'ready', items, error: null, common: r.data.commonDefaults || null } : { status: 'error', items: [], error: r.error, common: null });
     // Mở trang là thấy ngay bảng nhập: chọn sẵn "Báo giá chung" (không có thì loại đầu tiên của máy chủ); người dùng đổi được.
     if (items.length) setF((x) => (x.templateId ? x : { ...x, templateId: defaultTemplateId(items) }));
   }); return () => { live = false; }; }, [quotes]);
@@ -115,8 +116,9 @@ export function QuoteNewPage({ ui }) {
     return Object.keys(o).length ? o : null;
   }, [ui.me, mine0]);
   const [prefill, setPrefill] = React.useState(null);
-  // Mục 29 (Owner 04/12/2026): câu chào, điều khoản, thông tin tài khoản, ghi chú nội bộ được ghi nhớ theo TỪNG loại báo giá của chính người dùng.
-  // Chọn loại => tải mặc định đã ghi nhớ (nếu có) và điền vào các ô còn nguyên; chưa có thì giữ câu chào / điều khoản của loại.
+  // Mục 37 (Owner 30/12/2026, thay mục 29): điều khoản và ghi chú nội bộ được ghi nhớ theo TỪNG loại báo giá của chính người dùng (báo giá gần nhất).
+  // Câu chào và thông tin tài khoản KHÔNG ghi nhớ: luôn là mặc định chung của công ty, sửa trên báo giá nào chỉ áp dụng cho báo giá đó.
+  // Chọn loại => tải phần đã ghi nhớ (nếu có) và điền vào các ô còn nguyên; chưa có thì giữ điều khoản của loại.
   const [tdef, setTdef] = React.useState(null);
   React.useEffect(() => {
     let live = true; setTdef(null);
@@ -149,7 +151,7 @@ export function QuoteNewPage({ ui }) {
   // Bản nháp tại chỗ theo loại đang chọn (đổi loại => dựng lại vì cột riêng và cách tính VAT khác nhau).
   // Ngày báo giá mặc định = hôm nay (giờ Việt Nam), hiệu lực đến = hôm nay + số ngày hiệu lực của loại; cả hai sửa được.
   const today = React.useMemo(() => todayVN(), []);
-  const draft = React.useMemo(() => (template ? draftFromTemplate(template, today) : null), [template, today]);
+  const draft = React.useMemo(() => (template ? draftFromTemplate(template, today, tpl.common) : null), [template, today, tpl.common]);
 
   // Lưu xong (201, hoặc 200 replayed của lần gửi lại): báo và MỞ báo giá ngay; ghi nhớ mặc định chạy sau, không chờ (PR289-R1-STATE-01):
   // thao tác phụ lỗi / treo không chặn việc mở báo giá, không đổi trạng thái lưu nên không thể gửi lại hay tạo báo giá thứ hai.
@@ -176,8 +178,8 @@ export function QuoteNewPage({ ui }) {
         inBackground(() => quotes.saveMyDefaults(next), { tone: 'warning', title: 'Chưa ghi nhớ được thông tin người báo giá', message: 'Báo giá đã lưu. Lần sau các ô người báo giá vẫn hiện giá trị cũ.' });
       }
     }
-    // Mục 29: người dùng đã sửa câu chào / điều khoản / thông tin tài khoản / ghi chú nội bộ => ghi nhớ bốn giá trị của báo giá VỪA LƯU cho đúng loại này.
-    const base = noteFill || { intro: draft ? draft.intro : '', terms: draft ? draft.terms : '', paymentInfo: '', note: '' };
+    // Mục 37: điều khoản / ghi chú nội bộ của báo giá VỪA LƯU khác với phần đang ghi nhớ => ghi nhớ lại cho đúng loại này (báo giá cuối của tài khoản).
+    const base = noteFill || { terms: draft ? draft.terms : '', note: '' };
     const v1 = (data.versions || [])[0];
     const tid = sent.quote && sent.quote.templateId;
     if (v1 && tid && typeof quotes.saveMyTemplateDefaults === 'function' && NOTE_KEYS.some((k) => trimmed(form[k]) !== trimmed(base[k]))) {
@@ -422,7 +424,7 @@ export function QuoteNewPage({ ui }) {
       {draft ? (
         <QuoteEditor ui={ui} q={null} v={draft} priceTemplateId={f.templateId || null} linesRef={linesRef} submit={submit} busy={qs.phase === 'sending'} locked={locked} saveDisabled={blocked || (!!cust && mine.status === 'loading') || (isNew && !meta)} saveLabel="Lưu báo giá" prefill={allFill} clientTop={clientTop} headFields={headFields}
           minRows={ui.mobile ? 0 : SHEET_ROWS} onHead={onHead} aiFill={aiFill} aiUndo={aiUndo} onAiFilled={onAiFilled} onAiUndone={onAiUndone}
-          notesNote="Bốn ô trên được ghi nhớ riêng cho loại báo giá đang chọn: bạn sửa rồi lưu báo giá thì lần sau lập báo giá cùng loại sẽ tự điền lại như vậy."
+          notesNote="Điều khoản và Ghi chú nội bộ được ghi nhớ riêng cho tài khoản của bạn theo từng loại báo giá: lần sau lập báo giá cùng loại sẽ tự điền như báo giá gần nhất. Thông tin tài khoản và Câu chào là mặc định chung cho mọi loại báo giá; sửa ở đây chỉ áp dụng cho báo giá này."
           quoterNote="Tự điền theo tài khoản đang đăng nhập, sửa được. Chức vụ, điện thoại, email bạn sửa ở đây sẽ được ghi nhớ làm mặc định cho các báo giá sau."
           autoFillNote="Các ô dưới đây IN TRÊN tờ báo giá. Chọn khách có sẵn thì các ô tự điền — sửa được khi tờ báo giá cần ghi khác hồ sơ. Ngày báo giá (dưới bảng dòng hàng) mặc định là hôm nay, hiệu lực tự cộng theo loại báo giá — đều sửa được. Ô để trống ở khối người báo giá (cuối trang) sẽ được điền từ hồ sơ của bạn khi lưu." />
       ) : (

@@ -49,7 +49,7 @@ const echoQuote = (body, base = null) => {
 };
 const quickOk = (body, replayed = false) => res(replayed ? 200 : 201, { data: echoQuote(body), replayed });
 const fail = (status, code, details) => res(status, { error: { code, message: 'x', ...(details ? { details } : {}) } });
-const server = ({ templates = TPL, opps = [], quickWrite = (n, body) => quickOk(body), tdefaults = {}, defaults = null } = {}) => {
+const server = ({ templates = TPL, opps = [], quickWrite = (n, body) => quickOk(body), tdefaults = {}, defaults = null, common = null } = {}) => {
   const calls = [];
   const f = async (url, init = {}) => {
     const method = init.method || 'GET'; const u = new URL(url); const p = u.pathname.replace('/api/v1', ''); const body = init.body ? JSON.parse(init.body) : null;
@@ -62,7 +62,7 @@ const server = ({ templates = TPL, opps = [], quickWrite = (n, body) => quickOk(
     if (p === '/customers/' + CID + '/contacts') return res(200, { data: { items: [{ id: 'k1', code: 'LH-1', fullName: 'Chị Bình', phone: '0900000001', email: null, isPrimary: true, version: 1 }] } });
     if (p === '/quotes/my-defaults') return method === 'PUT' ? res(200, { data: { saved: true, ...body, updatedAt: null } }) : defaults ? res(200, { data: defaults }) : res(404, { error: { code: 'NOT_FOUND', message: 'x' } });
     if (/^\/quotes\/my-template-defaults\/[^/]+$/.test(p)) { const id = p.split('/')[3]; return method === 'PUT' ? res(200, { data: { saved: true, templateId: id, ...body, updatedAt: null } }) : res(200, { data: tdefaults[id] ? { saved: true, templateId: id, updatedAt: null, ...tdefaults[id] } : { saved: false, templateId: id, intro: '', terms: '', paymentInfo: '', note: '', updatedAt: null } }); }
-    if (p === '/quotes/templates') return res(200, { data: { items: templates, canManage: false } });
+    if (p === '/quotes/templates') return res(200, { data: { items: templates, canManage: false, ...(common ? { commonDefaults: common } : {}) } });
     if (p === '/quotes') return page([]);
     return res(404, { error: { code: 'NOT_FOUND', message: 'x' } });
   };
@@ -782,7 +782,8 @@ describe('Báo giá — trang "Tạo báo giá"', () => {
     } finally { await m.unmount(); }
   });
 
-describe('Tạo báo giá — khối câu chào / điều khoản: bố cục và ghi nhớ theo loại báo giá (mục 29)', () => {
+describe('Tạo báo giá — khối câu chào / điều khoản: bố cục, mặc định chung và ghi nhớ điều khoản theo loại báo giá (mục 29, mục 37)', () => {
+  const COMMON = { intro: 'Chào chung của công ty', paymentInfo: 'TK chung của công ty' };
   const SAVED = { intro: 'Chào theo gas', terms: 'Điều khoản gas', paymentInfo: 'TK gas', note: 'Nội bộ gas' };
   const four = (d) => [inputByLabel(d, /^Câu chào/).value, inputByLabel(d, /^Điều khoản/).value, inputByLabel(d, /^Thông tin tài khoản/).value, inputByLabel(d, /^Ghi chú nội bộ/).value];
   it('bố cục: Điều khoản trước; Thông tin tài khoản và Ghi chú nội bộ cùng một hàng; Câu chào ở dưới cùng của khối; có ghi chú về việc ghi nhớ theo loại', async () => {
@@ -796,24 +797,25 @@ describe('Tạo báo giá — khối câu chào / điều khoản: bố cục v�
       assert.deepEqual(order, order.slice().sort((a, b) => a - b));
       const row = findAll(d, (e) => e.attributes['data-row'] === 'payment-note')[0];
       assert.ok(row, 'có hàng chung'); assert.deepEqual(byTag(row, 'label').map((l) => text(l)), ['Thông tin tài khoản', 'Ghi chú nội bộ (không in)']);
-      assert.match(text(d), /ghi nhớ riêng cho loại báo giá/);
+      assert.match(text(d), /ghi nhớ riêng cho tài khoản của bạn theo từng loại báo giá/);
+      assert.match(text(d), /Thông tin tài khoản và Câu chào là mặc định chung cho mọi loại báo giá/);
       // Owner 17/12/2026: Câu chào chỉ một dòng (ô một hàng, không phải ô nhiều dòng) cho đỡ tốn chỗ.
       assert.equal(inputByLabel(d, /^Câu chào/).tagName, 'INPUT', 'Câu chào là ô một dòng');
     } finally { await m.unmount(); }
   });
-  it('chọn loại đã có mặc định của tôi => bốn ô tự điền theo loại đó; loại chưa có => lấy câu chào / điều khoản của loại', async () => {
-    const f = server({ tdefaults: { 't-gas': SAVED } }); const m = await openPage(f);
+  it('mục 37: câu chào + thông tin tài khoản LUÔN là mặc định chung cho mọi loại (kể cả loại đã có dòng ghi nhớ); điều khoản + ghi chú nội bộ theo dòng ghi nhớ của loại, chưa có => điều khoản của loại', async () => {
+    const f = server({ tdefaults: { 't-gas': SAVED }, common: COMMON }); const m = await openPage(f);
     try {
       const d = m.container;
       await pickField(d, /Loại báo giá/, /Gas lạnh/);
-      assert.deepEqual(four(d), ['Chào theo gas', 'Điều khoản gas', 'TK gas', 'Nội bộ gas']);
+      assert.deepEqual(four(d), ['Chào chung của công ty', 'Điều khoản gas', 'TK chung của công ty', 'Nội bộ gas']);
       await pickField(d, /Loại báo giá/, /Ống gió vải/);
-      assert.deepEqual(four(d), ['Kính gửi Quý khách', 'Giá chưa gồm vận chuyển', '', '']);
+      assert.deepEqual(four(d), ['Chào chung của công ty', 'Giá chưa gồm vận chuyển', 'TK chung của công ty', '']);
       await pickField(d, /Loại báo giá/, /Gas lạnh/);
-      assert.deepEqual(four(d), ['Chào theo gas', 'Điều khoản gas', 'TK gas', 'Nội bộ gas'], 'đổi qua lại vẫn đúng theo từng loại');
+      assert.deepEqual(four(d), ['Chào chung của công ty', 'Điều khoản gas', 'TK chung của công ty', 'Nội bộ gas'], 'đổi qua lại vẫn đúng theo từng loại');
     } finally { await m.unmount(); }
   });
-  it('sửa một ô trong khối rồi lưu báo giá => tự ghi nhớ cho ĐÚNG loại đó (bốn giá trị của báo giá vừa lưu); không sửa gì => không ghi', async () => {
+  it('sửa Điều khoản rồi lưu báo giá => tự ghi nhớ điều khoản + ghi chú nội bộ cho ĐÚNG loại đó; không sửa gì, hoặc chỉ sửa Câu chào / Thông tin tài khoản => không ghi', async () => {
     const f = server(); const m = await openPage(f);
     try {
       const d = m.container;
@@ -823,7 +825,7 @@ describe('Tạo báo giá — khối câu chào / điều khoản: bố cục v�
       await press(d, /^Lưu báo giá$/);
       const w = f.writes(); const last = w[w.length - 1];
       assert.deepEqual([last.method, last.p], ['PUT', '/quotes/my-template-defaults/t-gas']);
-      assert.deepEqual(last.body, { intro: 'Kính gửi Quý khách', terms: 'Bảo hành 6 tháng', paymentInfo: 'STK 000111', note: '' });
+      assert.deepEqual(last.body, { terms: 'Bảo hành 6 tháng', note: '' });
       assert.deepEqual(m.nav, ['/quotes/' + f.quick()[0].body.clientQuoteId]);
     } finally { await m.unmount(); }
     const g = server(); const k = await openPage(g);
@@ -834,6 +836,18 @@ describe('Tạo báo giá — khối câu chào / điều khoản: bố cục v�
       await press(d, /^Lưu báo giá$/);
       assert.equal(g.writes().filter((c) => /my-template-defaults/.test(c.p)).length, 0);
     } finally { await k.unmount(); }
+    // Mục 37: câu chào / thông tin tài khoản sửa trên báo giá nào chỉ áp dụng cho báo giá đó — không ghi nhớ.
+    const h = server({ common: COMMON }); const n = await openPage(h);
+    try {
+      const d = n.container;
+      await chooseCustomer(d); await chooseType(d, /Cung cấp thiết bị/);
+      await pickField(d, /Loại báo giá/, /Gas lạnh/); await fill(d, /Hạng mục/, 'Nạp gas');
+      await fill(d, /^Câu chào/, 'Kính gửi anh Cường'); await fill(d, /^Thông tin tài khoản/, 'TK khác cho lần này');
+      await press(d, /^Lưu báo giá$/);
+      assert.equal(h.writes().filter((c) => /my-template-defaults/.test(c.p)).length, 0);
+      const sent = JSON.stringify(h.quick()[0].body);
+      assert.ok(sent.includes('Kính gửi anh Cường') && sent.includes('TK khác cho lần này'), 'giá trị đã sửa vẫn được gửi lên cho báo giá này');
+    } finally { await n.unmount(); }
   });
 });
 describe('Tạo báo giá — tự tính giá theo đường kính + chiều dài (mục 28)', () => {

@@ -43,11 +43,13 @@ export function eligibleOpportunities(items, mayQuote) {
 export const DEFAULT_VALID_DAYS = 15;
 import { starterOf } from './quoteSheet.js';
 export const addDays = (ymd, n) => { const ms = Date.parse(String(ymd || '') + 'T00:00:00Z'); return Number.isFinite(ms) ? new Date(ms + n * 864e5).toISOString().slice(0, 10) : ''; };
-export function draftFromTemplate(tpl, today = null) {
-  const x = tpl || {};
+// common (mục 37, Owner 30/12/2026): mặc định chung của công ty { intro, paymentInfo } do máy chủ trả ở GET /quotes/templates — câu chào và thông tin
+// tài khoản của MỌI loại báo giá lấy từ đây; chưa đọc được thì câu chào của loại, thông tin tài khoản trống (như trước).
+export function draftFromTemplate(tpl, today = null, common = null) {
+  const x = tpl || {}; const c = common || {};
   const validDays = Number.isInteger(x.defaultValidDays) && x.defaultValidDays > 0 ? x.defaultValidDays : DEFAULT_VALID_DAYS;
   return { versionNo: 1, status: 'DRAFT', vatMode: x.vatMode === 'LINE' ? 'LINE' : 'QUOTE', costVisible: true, columns: Array.isArray(x.columns) ? x.columns : [], fixedLabels: x.fixedLabels || {},
-    quoteDate: today || null, validUntil: today ? addDays(today, validDays) || null : null, validDays, projectName: null, client: {}, quoter: {}, intro: x.intro || '', terms: x.defaultTerms || '', paymentInfo: '', note: '', lines: [], pricing: x.pricing || null, starter: starterOf(x) };
+    quoteDate: today || null, validUntil: today ? addDays(today, validDays) || null : null, validDays, projectName: null, client: {}, quoter: {}, intro: typeof c.intro === 'string' ? c.intro : x.intro || '', terms: x.defaultTerms || '', paymentInfo: typeof c.paymentInfo === 'string' ? c.paymentInfo : '', note: '', lines: [], pricing: x.pricing || null, starter: starterOf(x) };
 }
 
 // Các ô chữ của biểu mẫu soạn mà máy chủ có thể đã điền sẵn.

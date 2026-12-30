@@ -6,6 +6,7 @@ import type { PrismaService } from '../src/prisma/prisma.service';
 import { as, leaks, makeApp, TestApp } from './helpers/test-app';
 import { assertTestConnection, caught, createTestPrisma } from './helpers/test-db';
 import { ensureFixtures, Fixtures, makeContact, makeCustomer, makeOpportunity, uniq } from './helpers/fixtures';
+import { QUOTE_COMMON_DEFAULTS as COMMON } from '../src/modules/quotes/quote-common-defaults';
 
 const Q = '/api/v1/quotes';
 const O = '/api/v1/opportunities';
@@ -81,7 +82,7 @@ describe('POST /opportunities/:id/quotes — tạo báo giá', () => {
     expect(d.versions).toHaveLength(1);
     expect(latest(d)).toMatchObject({
       versionNo: 1, status: 'DRAFT', codeSnapshot: d.code, itemName: 'Ống gió vải tầng 3', printTemplate: 'siscom-v3', templateName: 'Ống gió ' + TAG, title: 'BẢNG BÁO GIÁ ỐNG GIÓ',
-      columns: COLS, vatMode: 'QUOTE', intro: 'Kính gửi Quý khách', terms: 'Điều khoản thử', projectName: 'Toà nhà ' + TAG,
+      columns: COLS, vatMode: 'QUOTE', intro: COMMON.intro, paymentInfo: COMMON.paymentInfo, terms: 'Điều khoản thử', projectName: 'Toà nhà ' + TAG, // mục 37: câu chào + thông tin tài khoản = mặc định chung
       client: { company: 'Công ty Ánh Dương ' + TAG, name: 'Chị Liên Hệ' }, subtotalVnd: '0', totalVnd: '0', lines: [], costVisible: true,
     });
     expect(t.audit.entries.map((e) => e.action)).toEqual(['quote.create']);

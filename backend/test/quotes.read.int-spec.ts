@@ -5,6 +5,7 @@ import type { PrismaService } from '../src/prisma/prisma.service';
 import { ACCT, as, leaks, makeApp, SALES, TECH, TestApp } from './helpers/test-app';
 import { assertTestConnection, createTestPrisma } from './helpers/test-db';
 import { ensureFixtures, Fixtures, makeContact, makeCustomer, makeEmployee, makeOpportunity, uniq } from './helpers/fixtures';
+import { QUOTE_COMMON_DEFAULTS as COMMON } from '../src/modules/quotes/quote-common-defaults';
 
 const Q = '/api/v1/quotes';
 const O = '/api/v1/opportunities';
@@ -238,6 +239,7 @@ describe('loại báo giá và mặc định cá nhân (C12)', () => {
     expect(items.some((x) => x.id === tplOff)).toBe(false);
     expect(items.every((x) => x.isActive)).toBe(true);
     expect(r.body.data.canManage).toBe(false);
+    expect(r.body.data.commonDefaults).toEqual({ intro: COMMON.intro, paymentInfo: COMMON.paymentInfo }); // mục 37: trang Tạo báo giá đọc mặc định chung ở đây
     expect(Object.keys(items.find((x) => x.id === tpl)!).sort()).toEqual(['code', 'columns', 'defaultTerms', 'defaultValidDays', 'defaultVat', 'fixedLabels', 'id', 'intro', 'isActive', 'name', 'pricing', 'sortOrder', 'starter', 'title', 'vatMode', 'version']);
     expect(err(await a('salesA').get(Q + '/templates?all=1'))).toEqual({ s: 403, code: 'FORBIDDEN' });
     const all = await a('crmAdmin').get(Q + '/templates?all=1');
@@ -272,7 +274,8 @@ describe('GET /opportunities/:id/quotes/defaults — giá trị điền sẵn', 
     expect(d.projectName).toBe('Toà nhà thử ' + TAG);
     expect(d.quoter).toMatchObject({ title: 'Kinh doanh dự án' });
     expect(typeof d.quoter['name']).toBe('string');
-    expect(d).toMatchObject({ intro: 'Kính gửi', terms: 'Điều khoản thử', vatPercent: 8, printTemplate: 'siscom-v3', paymentInfo: 'TK thử của A ' + TAG });
+    // Mục 37 (Owner 30/12/2026): câu chào + thông tin tài khoản = mặc định chung của công ty, không theo loại báo giá / mặc định cá nhân.
+    expect(d).toMatchObject({ intro: COMMON.intro, terms: 'Điều khoản thử', vatPercent: 8, printTemplate: 'siscom-v3', paymentInfo: COMMON.paymentInfo });
     expect(d.template).toMatchObject({ id: tpl, columns: COLS });
     expect((new Date(d.validUntil).getTime() - new Date(d.quoteDate).getTime()) / 86_400_000).toBe(20);
     // mục 29: chưa có mặc định theo loại => note null, ba ô còn lại như cũ
