@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { Actor, Permission, Scope } from '../../common/auth/actor';
 import type { OppRef } from '../opportunities/opportunities.access';
 import { allowsQuoteWrite, mayHaveDefaults, mayManageTemplates, mayUseTemplates, quoteReadWhere, readsQuotesOf, seesCost } from './quotes.access';
+import { QUOTE_COMMON_DEFAULTS } from './quote-common-defaults';
 import { LineRow, toLine, toLineWithCost, toQuoteListItem, toTemplate, toTemplateDefault, toVersionDetail, VersionDetailRow, versionState } from './quotes.mapper';
 
 const A: Actor = { employeeId: 'emp-a', departmentId: 'd1' };
@@ -221,5 +222,22 @@ describe('Báo giá Q4 — route và ràng buộc tĩnh', () => {
     const svc = readFileSync(join(dir, 'quotes.service.ts'), 'utf8').replace(/\/\/[^\n]*/g, '');
     expect(svc.match(/this\.prisma\./g)).toEqual(['this.prisma.']);
     expect(svc).toMatch(/this\.prisma\.\$transaction\(fn, \{ isolationLevel: Prisma\.TransactionIsolationLevel\.RepeatableRead/);
+  });
+});
+
+describe('Mặc định chung của công ty cho báo giá (mục 37, Owner 30/12/2026)', () => {
+  it('câu chào và thông tin tài khoản: chuỗi không rỗng, vừa cột của phiên bản báo giá (300 / 2000 ký tự), không sửa được lúc chạy', () => {
+    const C = QUOTE_COMMON_DEFAULTS;
+    expect(Object.keys(C).sort()).toEqual(['intro', 'paymentInfo']);
+    expect(C.intro.trim().length).toBeGreaterThan(0); expect(C.intro.length).toBeLessThanOrEqual(300);
+    expect(C.paymentInfo.trim().length).toBeGreaterThan(0); expect(C.paymentInfo.length).toBeLessThanOrEqual(2000);
+    expect(Object.isFrozen(C)).toBe(true);
+  });
+  it('prefillIn và GET /quotes/templates dùng mặc định chung; câu chào / thông tin tài khoản không còn lấy từ dòng ghi nhớ theo loại hay mặc định cá nhân', () => {
+    const src = readFileSync(join(__dirname, 'quotes.service.ts'), 'utf8');
+    expect(src).toContain('intro: QUOTE_COMMON_DEFAULTS.intro, terms: perTemplate ? perTemplate.terms : t.defaultTerms');
+    expect(src).toContain('paymentInfo: QUOTE_COMMON_DEFAULTS.paymentInfo, note:');
+    expect(src).toContain('commonDefaults: { ...QUOTE_COMMON_DEFAULTS }');
+    expect(src).not.toMatch(/perTemplate\.intro|perTemplate\.paymentInfo|mine\?\.paymentInfo/);
   });
 });

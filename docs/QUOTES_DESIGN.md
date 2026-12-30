@@ -1106,3 +1106,19 @@ Mỗi loại báo giá tự đặt tên cho 8 cột cố định của bảng h�
 - `backend/scripts/ci/unapply-after-q2.sh`.
 
 Sửa CI cần Owner duyệt riêng.
+
+## 37. Câu chào và Thông tin tài khoản: mặc định chung; Điều khoản nhớ theo loại của từng tài khoản (Owner yêu cầu 30/12/2026 — thay cách nhớ ở mục 29)
+
+**Yêu cầu của Owner (30/12/2026).** Mọi loại báo giá luôn có sẵn hai thông tin giống nhau là *Thông tin tài khoản* và *Câu chào*; khi cần thì sửa. Riêng *Điều khoản* thì luôn lấy theo báo giá gần nhất của từng loại, mỗi tài khoản nhớ riêng.
+
+| # | Quy tắc | Kiểm ở |
+|---|---|---|
+| 1 | **Mặc định chung của công ty** nằm ở `backend/src/modules/quotes/quote-common-defaults.ts` (`QUOTE_COMMON_DEFAULTS = { intro, paymentInfo }`). Không có bảng mới, không có migration | `quotes.read.spec` |
+| 2 | `prefillIn` (dùng cho `GET …/quotes/defaults` và `POST …/quotes`): `intro` và `paymentInfo` **luôn** lấy từ mặc định chung — không còn lấy từ `quote_template.intro`, `quote_user_default.payment_info` hay dòng `quote_user_template_default` | `quotes.read.int-spec`, `quotes.templates.int-spec` |
+| 3 | `terms` và `note`: như mục 29 — có dòng `quote_user_template_default` của chính người lập cho loại đó thì lấy từ dòng (kể cả rỗng); chưa có thì `default_terms` của loại, không ghi chú | `quotes.templates.int-spec` |
+| 4 | `GET /quotes/templates` trả thêm `commonDefaults: { intro, paymentInfo }` (chỉ thêm trường, không đổi trường cũ). Trang "Tạo báo giá" dùng nó để điền bản nháp tại chỗ cho mọi loại | `quotes.read.int-spec`, `quoteQuickCreate.test`, `quoteQuickCreateUi.test` |
+| 5 | Trang "Tạo báo giá": sau khi tạo báo giá, nếu *Điều khoản* hoặc *Ghi chú nội bộ* khác phần đang nhớ thì gọi `PUT /quotes/my-template-defaults/:templateId` với `{ terms, note }`. Sửa *Câu chào* / *Thông tin tài khoản* **không** ghi nhớ: chỉ áp dụng cho báo giá đang lập | `quoteQuickCreateUi.test` |
+
+**Không đổi:** bảng, cột, hai đường `my-template-defaults` (vẫn nhận đủ bốn trường; `intro` / `paymentInfo` trong dòng cũ được giữ nguyên nhưng không còn dùng để điền sẵn), báo giá đã lập, bản in, tệp xuất.
+
+**Hệ quả cần biết.** Ô *Câu chào* ở trang "Loại báo giá" và ô *Thông tin tài khoản* ở "Mặc định của tôi" không còn tác dụng khi lập báo giá mới (giao diện đã ghi chú). Muốn đổi mặc định chung thì sửa tệp ở dòng 1 và triển khai lại; nếu Owner muốn Quản trị tự sửa trên CRM thì cần thêm bảng cấu hình (migration, quyền) — chưa làm.

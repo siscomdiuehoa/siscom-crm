@@ -232,7 +232,7 @@ export class QuotesWriteService {
 
   // ───── POST /opportunities/:opportunityId/quotes ─────
   // Báo giá mới + phiên bản 1 (nháp, chưa có dòng); các ô ở mục 4.3 chép từ khách / người liên hệ / cơ hội / người lập / mặc định cá nhân / loại báo giá.
-  // Mục 29: người lập có dòng mặc định cho loại báo giá này => câu chào, điều khoản, thông tin tài khoản, ghi chú nội bộ lấy từ dòng đó (prefillIn).
+  // Mục 37: câu chào + thông tin tài khoản = mặc định chung của công ty; điều khoản + ghi chú nội bộ = dòng người lập đã ghi nhớ cho loại này (prefillIn).
   async create(ctx: RequestCtx, opportunityId: string, dto: CreateQuoteDto) {
     const { actor } = ctx;
     const scopeOf = this.scopeOf(actor);

@@ -67,7 +67,7 @@ function TemplateForm({ ui, t, onDone, onReload }) {
         : <Input label="Mã loại" required maxLength={30} placeholder="ví dụ: ong-gio" hint="Chữ thường không dấu, số, gạch nối. Đặt một lần, sau này không đổi được." value={f.code} onChange={setText('code')} error={errors.code} disabled={saving} />}
       <Input label="Tên loại báo giá" required maxLength={120} placeholder="ví dụ: Ống gió vải" value={f.name} onChange={setText('name')} error={errors.name} disabled={saving} />
       <Input label="Dòng tiêu đề in" required maxLength={200} placeholder="ví dụ: BẢNG BÁO GIÁ ỐNG GIÓ VẢI" value={f.title} onChange={setText('title')} error={errors.title} disabled={saving} />
-      <Input label="Câu chào" multiline rows={2} maxLength={300} value={f.intro} onChange={setText('intro')} error={errors.intro} disabled={saving} />
+      <Input label="Câu chào" multiline rows={2} maxLength={300} hint="Hiện không dùng khi lập báo giá mới: mọi loại báo giá dùng câu chào chung của công ty." value={f.intro} onChange={setText('intro')} error={errors.intro} disabled={saving} />
       <Input label="Điều khoản mặc định" multiline rows={5} maxLength={4000} hint="Được chép vào báo giá mới; người soạn vẫn sửa được trên từng báo giá." value={f.defaultTerms} onChange={setText('defaultTerms')} error={errors.defaultTerms} disabled={saving} />
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div style={{ flex: '1 1 150px', minWidth: 0 }}><Input label="Số ngày hiệu lực" required inputMode="numeric" maxLength={3} suffix="ngày" value={f.defaultValidDays} onChange={setText('defaultValidDays')} error={errors.defaultValidDays} disabled={saving} /></div>
@@ -239,7 +239,7 @@ export function MyQuoteDefaultsPage({ ui }) {
   return (
     <section className="sg-card sg-solid" style={{ ...card(ui), maxWidth: 720 }}>
       <h2 style={{ margin: 0, font: 'var(--type-h3)' }}>Mặc định của tôi</h2>
-      <div role="note" style={note}>Các thông tin này được điền sẵn vào khối "Báo giá bởi" và "Thông tin tài khoản" khi anh/chị lập báo giá mới, và vẫn sửa được trên từng báo giá. Báo giá đã lập không thay đổi. Chỉ mình anh/chị xem và sửa được.</div>
+      <div role="note" style={note}>Các thông tin này được điền sẵn vào khối "Báo giá bởi" khi anh/chị lập báo giá mới, và vẫn sửa được trên từng báo giá. Báo giá đã lập không thay đổi. Chỉ mình anh/chị xem và sửa được.</div>
       {st.status === 'loading' ? <div role="status" style={{ color: 'var(--text-2)', padding: '12px 0' }}>Đang tải…</div> : null}
       {st.status === 'error' ? <ApiErrorBox error={st.error} onRetry={load} /> : null}
       {st.status === 'ready' ? (
@@ -250,7 +250,7 @@ export function MyQuoteDefaultsPage({ ui }) {
             <div style={{ flex: '1 1 200px', minWidth: 0 }}><Input label="Điện thoại" type="tel" maxLength={30} value={f.quoterPhone} onChange={setText('quoterPhone')} error={errors.quoterPhone} disabled={saving} /></div>
             <div style={{ flex: '1 1 240px', minWidth: 0 }}><Input label="Email" maxLength={254} inputMode="email" value={f.quoterEmail} onChange={setText('quoterEmail')} error={errors.quoterEmail} disabled={saving} /></div>
           </div>
-          <Input label="Thông tin tài khoản" multiline rows={4} maxLength={2000} hint="Số tài khoản, ngân hàng, chủ tài khoản — in ở cuối báo giá." value={f.paymentInfo} onChange={setText('paymentInfo')} error={errors.paymentInfo} disabled={saving} />
+          <Input label="Thông tin tài khoản" multiline rows={4} maxLength={2000} hint="Hiện không dùng khi lập báo giá mới: mọi báo giá dùng thông tin tài khoản chung của công ty, sửa được trên từng báo giá." value={f.paymentInfo} onChange={setText('paymentInfo')} error={errors.paymentInfo} disabled={saving} />
           {error ? <ApiErrorBox error={error} /> : null}
           <div><Button icon="save" loading={saving} onClick={save}>Lưu mặc định</Button></div>
         </>
