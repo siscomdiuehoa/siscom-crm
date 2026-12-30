@@ -25,8 +25,9 @@ describe('mergeScopes', () => {
     const r = mergeScopes([role('x', true, [['employee.manage', 'ALL'], ['customer.read', 'GLOBAL'], ['activity.read', 'OWN']])]);
     expect(r.scopes).toEqual({ 'activity.read': 'OWN' });
   });
-  it('KNOWN gồm 8 quyền B1 + 9 quyền activity.* (A4) + customer.export (FV-4A) + 10 quyền opportunity.* (Sales S5) + access.approve (P1) + 9 quyền quote.* (Báo giá Q3) + 6 quyền ai.* (AI R1-2)', () => {
-    expect(KNOWN.size).toBe(44);
+  it('KNOWN gồm 8 quyền B1 + 9 quyền activity.* (A4) + customer.export (FV-4A) + 10 quyền opportunity.* (Sales S5) + access.approve (P1) + 9 quyền quote.* (Báo giá Q3) + 6 quyền ai.* (AI R1-2) + 6 quyền contract.* (Hợp đồng đợt 1)', () => {
+    expect(KNOWN.size).toBe(50);
+    expect(KNOWN.has('contract.pay_void')).toBe(true);
     expect(KNOWN.has('ai.sales.use')).toBe(true);
     expect(KNOWN.has('knowledge.read')).toBe(false);
     expect(KNOWN.has('quote.cost')).toBe(true);

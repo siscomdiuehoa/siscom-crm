@@ -539,9 +539,21 @@ export class QuotesWriteService {
     const scopeOf = this.scopeOf(actor);
     if (scopeOf('quote.decide') === null) throw quoteErrors.forbidden();
     return this.inTx(async (tx) => {
+      const warnings = await this.acceptInTx(tx, ctx, id, no, dto.version);
+      return { ...(await this.reads.detailIn(tx, actor, scopeOf, id)), warnings };
+    });
+  }
+  // Cùng thao tác "Được chấp nhận" nhưng chạy TRONG giao dịch của bên gọi (Hợp đồng đợt 1: tạo hợp đồng từ phiên bản Đã gửi — đặc tả mục 7).
+  // Cùng mã quyền (quote.decide), cùng điều kiện (đang theo đuổi, mỗi cơ hội một phiên bản được chấp nhận), cùng nhật ký. version = null: bỏ qua
+  // khoá lạc quan (bên gọi không có version của báo giá); dòng báo giá vẫn được khoá FOR UPDATE trong loadQuote. Trả về danh sách cảnh báo.
+  async acceptInTx(tx: Tx, ctx: RequestCtx, id: string, no: number, version: number | null): Promise<string[]> {
+    const { actor } = ctx;
+    const scopeOf = this.scopeOf(actor);
+    if (scopeOf('quote.decide') === null) throw quoteErrors.forbidden();
+    {
       const { q, opp } = await this.loadQuote(tx, actor, scopeOf, id, 'quote.decide');
       const v = this.decidable(q, no);
-      if (q.version !== dto.version) throw quoteErrors.versionConflict(q.version);
+      if (version !== null && q.version !== version) throw quoteErrors.versionConflict(q.version);
       if (!q.isPrimary) throw quoteErrors.notPrimary();
       if (await this.oppHasAccepted(tx, opp.id)) throw quoteErrors.alreadyAccepted();
       const cur = await tx.quoteVersion.findUniqueOrThrow({ where: { id: v.id }, select: { validUntil: true } });
@@ -551,8 +563,8 @@ export class QuotesWriteService {
       const synced = await this.syncOpportunityAmount(tx, ctx, opp.id);
       const warnings = cur.validUntil && ymd(cur.validUntil)! < today ? ['EXPIRED'] : [];
       await this.record(tx, ctx, 'quote.version.accept', q, 'Báo giá ' + q.code + ' v' + no + ' được chấp nhận', { versionNo: no, expired: warnings.length > 0, syncedToOpportunity: synced });
-      return { ...(await this.reads.detailIn(tx, actor, scopeOf, id)), warnings };
-    });
+      return warnings;
+    }
   }
 
   // ───── POST /quotes/:id/versions/:no/reject ─────

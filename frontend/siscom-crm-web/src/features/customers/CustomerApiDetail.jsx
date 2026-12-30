@@ -1,4 +1,5 @@
 import React from 'react';
+import { ContractsPanel } from '../contracts/ContractsPanel.jsx';
 import { Badge, Button, Avatar, Icon, Tabs, Modal, Input, Checkbox, IconButton } from '../../ds/index.js';
 import * as U from '../../data/util.js';
 import { useCustomerApiState } from './useCustomerApi.js';
@@ -178,6 +179,8 @@ export default function CustomerApiDetail({ ui, id }) {
   const acts = useCustomerApiState(canReadActivity ? actl : null);
   // Sales S11: tab "Cơ hội" chỉ khi máy chủ cấp opportunity.read (fail-closed); không có => trang như trước, không gọi API cơ hội.
   const canOpps = !!ctl.opportunities && !!(ui.me && ui.me.permissions && ui.me.permissions['opportunity.read']);
+  // Hợp đồng đợt 1: tab "Hợp đồng" chỉ khi máy chủ cấp contract.read (fail-closed; không quyền => không gọi /contracts).
+  const canContracts = !!ctl.contracts && typeof ui.can === 'function' && !!ui.can('contract.read');
   const [tab, setTab] = React.useState('info');
   React.useEffect(() => { setTab('info'); }, [id]);
   React.useEffect(() => { if (canReadActivity && detailReady) actl.load(id, {}); }, [actl, id, canReadActivity, detailReady]);
@@ -216,11 +219,13 @@ export default function CustomerApiDetail({ ui, id }) {
           <Button icon="pencil" disabled={!canEdit} onClick={() => canEdit && setEdit(true)}>Sửa thông tin</Button>
         </div>
       </section>
-      {canReadActivity || canOpps ? <Tabs variant="line" value={tab} onChange={setTab} items={[{ id: 'info', label: 'Thông tin', icon: 'building-2' }].concat(canReadActivity ? [{ id: 'activities', label: 'Hoạt động', icon: 'list-checks', count: actCount }] : [], canReadActivity && canReadContact ? [{ id: 'contacts', label: 'Người liên hệ', icon: 'contact' }] : [], canOpps ? [{ id: 'opps', label: 'Cơ hội', icon: 'target' }] : []).map((t) => (ui.mobile ? { ...t, icon: undefined, label: t.id === 'contacts' ? 'Liên hệ' : t.label } : t))} /> : null}
+      {canReadActivity || canOpps || canContracts ? <Tabs variant="line" value={tab} onChange={setTab} items={[{ id: 'info', label: 'Thông tin', icon: 'building-2' }].concat(canReadActivity ? [{ id: 'activities', label: 'Hoạt động', icon: 'list-checks', count: actCount }] : [], canReadActivity && canReadContact ? [{ id: 'contacts', label: 'Người liên hệ', icon: 'contact' }] : [], canOpps ? [{ id: 'opps', label: 'Cơ hội', icon: 'target' }] : [], canContracts ? [{ id: 'contracts', label: 'Hợp đồng', icon: 'file-pen-line' }] : []).map((t) => (ui.mobile ? { ...t, icon: undefined, label: t.id === 'contacts' ? 'Liên hệ' : t.label } : t))} /> : null}
       {canReadActivity && tab === 'activities' ? <ActivitiesPanel ui={ui} customerId={id} /> : null}
       {canReadActivity && tab === 'contacts' && canReadContact ? <ContactsPanel ui={ui} id={id} canUpdate={canUpdateContact} canAdd={canUpdateContact && !!ui.can('contact.create', c)} /> : null}
       {canOpps && tab === 'opps' ? <CustomerOpportunitiesPanel ui={ui} customer={{ id, code: customerDisplayCode(c), name: c.short || c.name, ownerId: c.ownerId || null }} /> : null}
-      {(!canReadActivity && !canOpps) || tab === 'info' ? <section className="sg-card sg-solid" style={{ padding: '16px 20px 8px' }}>
+      {canContracts && tab === 'contracts' ? <ContractsPanel ui={ui} query={{ customerId: id }} emptyText="Hợp đồng thường tạo từ báo giá đã gửi. Không có báo giá trên CRM thì tạo tay ở đây."
+        action={ui.can('contract.create') ? <Button size="sm" variant="secondary" icon="plus" onClick={() => ui.navigate('/contracts/manual/' + id)}>Tạo hợp đồng</Button> : null} /> : null}
+      {(!canReadActivity && !canOpps && !canContracts) || tab === 'info' ? <section className="sg-card sg-solid" style={{ padding: '16px 20px 8px' }}>
         <h3 style={{ margin: '0 0 4px', font: 'var(--type-h4)' }}>Thông tin doanh nghiệp</h3>
         <InfoRow icon="hash" label="Mã số thuế">{c.taxId ? <span style={{ font: 'var(--type-mono)' }}>{c.taxId}</span> : null}</InfoRow>
         <InfoRow icon="map-pin" label="Địa chỉ">{[c.address, c.city].filter(Boolean).join(', ') || null}</InfoRow>

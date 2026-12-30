@@ -70,6 +70,13 @@ export const BIZ: Record<string, Partial<Record<Exclude<BootstrapRoleCode, 'sysa
   'ai.approval.decide':        { admin: 'ALL', sale: 'OWN' },
   'ai.audit.read':             { admin: 'ALL' },
   'ai.usage.read':             { admin: 'ALL', accountant: 'ALL' },
+  // Hợp đồng đợt 1 (đặc tả DAC-TA_HOP-DONG_2026-12-23 mục 8; contract-permissions.spec.ts giữ các nguồn khớp nhau).
+  'contract.read':             { admin: 'ALL', sale: 'OWN', accountant: 'ALL' },
+  'contract.create':           { admin: 'ALL', sale: 'OWN' },
+  'contract.update':           { admin: 'ALL', sale: 'OWN' },
+  'contract.pay':              { admin: 'ALL', sale: 'OWN', accountant: 'ALL' },
+  'contract.pay_void':         { admin: 'ALL', accountant: 'ALL' },
+  'contract.manage':           { admin: 'ALL' },
 };
 // Quyền hệ thống của M1: sysadmin (mã vai trò `admin`) = nhóm REQUEST; crm_admin = APPROVE (access.approve) + đọc.
 const SYS_ADMIN = ['employee.read', 'employee.manage', 'role.read', 'role.manage', 'auth.credential.manage', 'auth.reset.request', 'access.request', 'audit.read'];

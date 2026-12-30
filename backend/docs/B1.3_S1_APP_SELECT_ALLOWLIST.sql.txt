@@ -32,7 +32,10 @@ INSERT INTO b3_al_allow (t) VALUES
  ('ai_agent'), ('ai_agent_version'), ('ai_approval'), ('ai_budget'), ('ai_conversation'), ('ai_message'), ('ai_model'), ('ai_run'), ('ai_tool_call'),
  -- Bang gia (20261211000000_price_list; docs/PRICE_LIST_DESIGN.md muc 2.3): 6 bang nghiep vu - app doc + ghi theo V5 muc 2g. Gia nhap / he so la
  --   Restricted (QD-11) nhung app CAN doc de tinh don gia o may chu; che o tang ung dung (chi quote.cost). Khong chua mat khau / token / khoa.
- ('price_factor'), ('price_factor_log'), ('price_item'), ('price_list'), ('price_list_version'), ('price_node');
+ ('price_factor'), ('price_factor_log'), ('price_item'), ('price_list'), ('price_list_version'), ('price_node'),
+ -- Hop dong dot 1 (20261223000000_contracts; DAC-TA_HOP-DONG_2026-12-23): 4 bang nghiep vu - app doc + ghi theo V5 muc 2h. Gia tri hop dong va lan thu
+ --   la du lieu noi bo: gioi han theo ma contract.* o tang ung dung, KHONG gui AI. Khong chua mat khau / token / khoa.
+ ('contract'), ('contract_change'), ('contract_installment'), ('contract_payment');
 
 -- AL1: moi quan he (bang/view/matview/foreign/partition) trong public ma app SELECT duoc (ke ca theo cot) PHAI nam trong danh sach
 INSERT INTO b3_al_res SELECT count(*) = 0,

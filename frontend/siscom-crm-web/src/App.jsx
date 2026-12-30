@@ -26,6 +26,11 @@ import { QuotePrintRoute } from './features/quotes/QuotePrint.jsx';
 import { MyQuoteDefaultsRoute, QuoteTemplatesRoute } from './features/quotes/QuoteSetup.jsx';
 import { PriceListsRoute } from './features/quotes/PriceListPage.jsx';
 import { parseQuotesRoute, quotesNav } from './features/quotes/quotesModel.js';
+import { contractsNav, parseContractsRoute } from './features/contracts/contractsModel.js';
+import { ContractsListRoute } from './features/contracts/ContractsPage.jsx';
+import { ContractRoute } from './features/contracts/ContractView.jsx';
+import { ContractNewRoute } from './features/contracts/ContractNewPage.jsx';
+import { ContractManualRoute } from './features/contracts/ContractManualPage.jsx';
 import { canManageAccounts, accountsNav } from './features/accounts/accountsModel.js';
 import ApiModeUnsupported, { API_UNSUPPORTED_NOTE } from './features/apiMode/ApiModeUnsupported.jsx';
 import ChangePasswordDialog from './features/auth/ChangePasswordDialog.jsx';
@@ -52,6 +57,7 @@ function parseRoute(h) {
   const p = (h || '').replace(/^#\/?/, '').split('/');
   if (p[0] === 'activities') return parseTasksRoute(p); // B3 A8: #/activities[/:filter], #/activities/view/:id
   if (p[0] === 'pipeline') return parseOpportunitiesRoute(p); // Sales S10: #/pipeline, #/pipeline/view/:id
+  if (p[0] === 'contracts') return parseContractsRoute(p); // Hợp đồng đợt 1: #/contracts, #/contracts/:id, #/contracts/new/:quoteId/:no
   if (p[0] === 'quotes') return parseQuotesRoute(p); // Báo giá Q7 / Q8a: #/quotes, #/quotes/:id, #/quotes/:id/print[/:no]
   if (p[0] === 'customers' && p[1]) { let id = p[1]; try { id = decodeURIComponent(id); } catch (e) { /* malformed %-escape: keep the raw text; the id check rejects it, the app must not crash */ } return { page: 'customers', id }; }
   return { page: p[0] || 'dashboard' };
@@ -125,7 +131,9 @@ function SiscomCrmApp({ session = null, customerApi = undefined } = {}) {
   const ACCOUNTS = API_ON && CUSTOMER_API.accounts && canManageAccounts((p) => (me && me.permissions ? me.permissions[p] : null)) ? CUSTOMER_API.accounts : null;
   // Báo giá Q8a: không có quote.read => thanh bên không có mục "Báo giá" (mục 10).
   const QUOTES_ON = !!(API_ON && CUSTOMER_API.quotes && API_CAN('quote.read'));
-  const NAV = React.useMemo(() => { const base = quotesNav(accountsNav(NAV0, !!ACCOUNTS), API_ON, QUOTES_ON); if (!TASKS) return base; const i = base.findIndex((n) => n.id === 'customers'); return [...base.slice(0, i + 1), { id: 'activities', label: 'Công việc', icon: 'list-checks' }, ...base.slice(i + 1)]; }, [NAV0, TASKS, ACCOUNTS, API_ON, QUOTES_ON]);
+  // Hợp đồng đợt 1: không có contract.read => thanh bên không có mục "Hợp đồng".
+  const CONTRACTS_ON = !!(API_ON && CUSTOMER_API.contracts && API_CAN('contract.read'));
+  const NAV = React.useMemo(() => { const base = contractsNav(quotesNav(accountsNav(NAV0, !!ACCOUNTS), API_ON, QUOTES_ON), API_ON, CONTRACTS_ON); if (!TASKS) return base; const i = base.findIndex((n) => n.id === 'customers'); return [...base.slice(0, i + 1), { id: 'activities', label: 'Công việc', icon: 'list-checks' }, ...base.slice(i + 1)]; }, [NAV0, TASKS, ACCOUNTS, API_ON, QUOTES_ON, CONTRACTS_ON]);
   // Sales S10: mục "Cơ hội kinh doanh" mở màn hình thật CHỈ khi máy chủ cấp mã đọc cơ hội (đầy đủ hoặc theo việc); không có => giữ trạng thái "chưa vận hành" như cũ.
   const OPPS = API_ON && CUSTOMER_API.opportunities && canSeeOpportunities((p) => (me && me.permissions ? me.permissions[p] : null)) ? CUSTOMER_API.opportunities : null;
   const tasksState = useCustomerApiState(TASKS);
@@ -229,6 +237,14 @@ function SiscomCrmApp({ session = null, customerApi = undefined } = {}) {
     else if (route.sub === 'price-lists') body = <PriceListsRoute ui={ui} allowed={!!(CUSTOMER_API.quotes && API_CAN('quote.cost'))} />;
     else if (route.create) body = <QuoteNewRoute ui={ui} allowed={allowed} />;
     else body = !route.id ? <QuotesListRoute ui={ui} allowed={allowed} /> : route.print ? <QuotePrintRoute ui={ui} id={route.id} no={route.print} allowed={allowed} /> : <QuoteRoute ui={ui} id={route.id} allowed={allowed} />;
+  }
+  // Hợp đồng đợt 1: có contract.read => trang thật; không (gõ thẳng địa chỉ) => "không có quyền", không gọi máy chủ. Tạo cần thêm contract.create.
+  else if (route.page === 'contracts' && API_ON) {
+    title = 'Hợp đồng'; crumbs = ['SISCOM CRM', 'Kinh doanh', 'Hợp đồng'];
+    if (route.create) body = <ContractNewRoute ui={ui} quoteId={route.create.quoteId} versionNo={route.create.versionNo} allowed={CONTRACTS_ON && API_CAN('contract.create')} />;
+    else if (route.manual) body = <ContractManualRoute ui={ui} customerId={route.manual.customerId} allowed={CONTRACTS_ON && API_CAN('contract.create')} />;
+    else if (route.id) body = <ContractRoute ui={ui} id={route.id} allowed={CONTRACTS_ON} />;
+    else body = <ContractsListRoute ui={ui} allowed={CONTRACTS_ON} />;
   }
   else if (route.page === 'accounts' && API_ON) { title = 'Tài khoản'; crumbs = ['SISCOM CRM', 'Vận hành', 'Tài khoản']; body = <AccountsRoute ui={ui} allowed={!!ACCOUNTS} />; }
   else if (route.page === 'customers' && route.id && CUSTOMER_API) { title = 'Chi tiết khách hàng'; crumbs = ['SISCOM CRM', 'Khách hàng', 'Chi tiết']; body = <CustomerApiDetail ui={ui} id={route.id} />; }

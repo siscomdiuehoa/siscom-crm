@@ -19,7 +19,10 @@ export type Permission =
   | 'access.approve'
   // AI R1-2 (docs/SISCOM_AI_R1_DB_PLAN.md mục 5.1): MỖI mã cấp riêng. use = được trò chuyện với Agent; agent.manage = cấu hình Agent / model / hạn mức;
   // approval.decide = duyệt đề xuất của AI; audit.read = xem nhật ký AI đầy đủ; usage.read = xem số liệu dùng / chi phí (không nội dung).
-  | 'ai.sales.use' | 'ai.knowledge.use' | 'ai.agent.manage' | 'ai.approval.decide' | 'ai.audit.read' | 'ai.usage.read';
+  | 'ai.sales.use' | 'ai.knowledge.use' | 'ai.agent.manage' | 'ai.approval.decide' | 'ai.audit.read' | 'ai.usage.read'
+  // Hợp đồng đợt 1 (đặc tả DAC-TA_HOP-DONG_2026-12-23 mục 8): MỖI mã cấp riêng. pay = ghi nhận tiền về; pay_void = huỷ một lần thu;
+  // manage = sửa giá trị / đợt sau khi đã thu, huỷ hợp đồng, đổi người phụ trách.
+  | 'contract.read' | 'contract.create' | 'contract.update' | 'contract.pay' | 'contract.pay_void' | 'contract.manage';
 // B3 A4: 9 mã quyền hoạt động (dùng cho kiểm nhất quán KNOWN / ALL_PERMS / BIZ / script cấp quyền 2 người).
 export const ACTIVITY_PERMISSIONS: readonly Permission[] = ['activity.read', 'activity.create', 'activity.create_tech', 'activity.update', 'activity.update_own', 'activity.assign', 'activity.delete', 'activity.assign_external', 'activity.transfer_request'];
 // Sales S5: 10 mã quyền cơ hội (kiểm nhất quán Permission / KNOWN / BIZ / script cấp quyền 2 người). opportunity.export KHÔNG tồn tại ở đợt này (§5.2).
@@ -28,6 +31,8 @@ export const OPPORTUNITY_PERMISSIONS: readonly Permission[] = ['opportunity.read
 export const QUOTE_PERMISSIONS: readonly Permission[] = ['quote.read', 'quote.create', 'quote.update', 'quote.send', 'quote.decide', 'quote.delete', 'quote.export', 'quote.template', 'quote.cost'];
 // AI R1-2: 6 mã quyền AI (kiểm nhất quán Permission / KNOWN / BIZ / AGENT_USE_PERMISSION / script cấp quyền 2 người - ai-permissions.spec.ts).
 export const AI_PERMISSIONS: readonly Permission[] = ['ai.sales.use', 'ai.knowledge.use', 'ai.agent.manage', 'ai.approval.decide', 'ai.audit.read', 'ai.usage.read'];
+// Hợp đồng đợt 1: 6 mã quyền hợp đồng (kiểm nhất quán Permission / KNOWN / BIZ / script cấp quyền 2 người - contract-permissions.spec.ts).
+export const CONTRACT_PERMISSIONS: readonly Permission[] = ['contract.read', 'contract.create', 'contract.update', 'contract.pay', 'contract.pay_void', 'contract.manage'];
 export type Scope = 'ALL' | 'DEPARTMENT' | 'OWN';
 
 export interface Actor {

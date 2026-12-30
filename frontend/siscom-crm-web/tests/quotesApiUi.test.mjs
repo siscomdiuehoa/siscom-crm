@@ -5,6 +5,7 @@ import { describe, it, before, after } from 'node:test';
 import './quotesListPrintUi.test.mjs'; // Q8a: chạy kèm trong CI (không đổi danh sách tệp của CI)
 import './quoteQuickCreate.test.mjs'; // "Tạo báo giá" một bước (mục 27): chạy kèm trong CI
 import './quoteExport.test.mjs'; // Q9 / Q10 xuất PDF / Excel (mục 35): chạy kèm trong CI
+import './contractsApiUi.test.mjs'; // Hợp đồng đợt 1: chạy kèm trong CI (không đổi danh sách tệp của CI)
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import React from 'react';
